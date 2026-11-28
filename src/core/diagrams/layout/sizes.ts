@@ -40,7 +40,8 @@ export function nodeTextRequest(node: DNode, style: ResolvedStyle): TextRequest 
 		return requestForLabel(node.label, fontKeyFor(node.style.bold, node.style.italic), node.style.fontSize ?? NOTE_FONT_SIZE, NOTE_WRAP, "shape");
 	}
 	if (node.role === "sticky") {
-		return requestForLabel(node.label, fontKeyFor(node.style.bold, node.style.italic), node.style.fontSize ?? style.fontSize, STICKY_TEXT_WRAP);
+		// Sticky text uses the shape text style too (150 %, -1.1 %; live probe 2026-11-28).
+		return requestForLabel(node.label, fontKeyFor(node.style.bold, node.style.italic), node.style.fontSize ?? style.fontSize, STICKY_TEXT_WRAP, "shape");
 	}
 	const info = shapeInfo(node.shape);
 	if (info.render === "filled-circle" || info.render === "small-circle" || info.render === "bullseye" || info.render === "bar") return null;

@@ -37,8 +37,6 @@ import type { Rect, Size } from "./types.js";
 
 export const SEQ = {
 	participantMinW: 120,
-	participantPadX: 16,
-	participantPadY: 12,
 	minColumnGap: 48,
 	messageFont: 14,
 	messageWrap: 280,

@@ -103,7 +103,7 @@ export const styleSchema = z.object({
 		.enum(["open", "filled"])
 		.optional()
 		.describe("Flowchart/JSON arrowheads. Default open (FigJam's default)."),
-	maxNodeWidth: z.number().int().min(120).max(640).optional().describe("Text wraps beyond this. Default 260."),
+	maxNodeWidth: z.number().int().min(120).max(640).optional().describe("Text wraps beyond this. Default 260. Diamonds and ellipses wrap narrower and may come out wider."),
 });
 
 export type StyleOptions = z.infer<typeof styleSchema>;
