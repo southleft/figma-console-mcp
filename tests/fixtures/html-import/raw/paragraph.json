@@ -1,0 +1,41 @@
+{
+	"v": 1,
+	"url": "https://example.com/docs",
+	"title": "Paragraph",
+	"lang": "en",
+	"viewport": { "w": 800, "h": 600, "dpr": 1 },
+	"doc": { "w": 800, "h": 600 },
+	"canvas": { "bg": "rgb(255, 255, 255)", "from": "html" },
+	"roots": [0],
+	"nodes": [
+		{ "i": 0, "p": -1, "k": "el", "tag": "html", "r": [0, 0, 800, 600], "s": 1, "sig": "1" },
+		{ "i": 1, "p": 0, "k": "el", "tag": "body", "r": [0, 0, 800, 600], "s": 1, "sig": "2" },
+		{
+			"i": 2, "p": 1, "k": "el", "tag": "p", "r": [24, 24, 600, 24], "s": 1, "sig": "3",
+			"text": {
+				"chars": "Read docs here now",
+				"runs": [[0, 5, 0, 2], [5, 9, 1, 3], [9, 14, 2, 4, "https://example.com/guide"], [14, 18, 3, 5]],
+				"lines": 1, "rect": [24, 27, 151.2, 18], "ta": "start", "ti": "0px", "ws": "normal"
+			}
+		},
+		{ "i": 3, "p": 2, "k": "el", "tag": "strong", "r": [67, 27, 37, 18], "s": 0, "sig": "4", "inl": 1 },
+		{ "i": 4, "p": 2, "k": "el", "tag": "a", "a": { "href": "https://example.com/guide" }, "r": [104, 27, 40, 18], "s": 0, "sig": "5", "inl": 1 },
+		{ "i": 5, "p": 2, "k": "el", "tag": "em", "r": [144, 27, 31, 18], "s": 0, "sig": "6", "inl": 1 }
+	],
+	"styles": [{}, { "d": "block" }],
+	"runStyles": [
+		{ "ff": "Georgia, serif", "fz": "16px", "fwt": "400", "fst": "normal", "lh": "24px", "ls": "normal", "c": "rgb(0, 0, 0)", "tfc": "rgb(0, 0, 0)", "tt": "none", "tdl": "none", "tds": "solid", "tdc": "rgb(0, 0, 0)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(0, 0, 0)", "va": "baseline" },
+		{ "ff": "Georgia, serif", "fz": "16px", "fwt": "700", "fst": "normal", "lh": "24px", "ls": "normal", "c": "rgb(0, 0, 0)", "tfc": "rgb(0, 0, 0)", "tt": "none", "tdl": "none", "tds": "solid", "tdc": "rgb(0, 0, 0)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(0, 0, 0)", "va": "baseline" },
+		{ "ff": "Georgia, serif", "fz": "16px", "fwt": "400", "fst": "normal", "lh": "24px", "ls": "normal", "c": "rgb(37, 99, 235)", "tfc": "rgb(37, 99, 235)", "tt": "none", "tdl": "underline", "tds": "solid", "tdc": "rgb(37, 99, 235)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(37, 99, 235)", "va": "baseline" },
+		{ "ff": "Georgia, serif", "fz": "16px", "fwt": "400", "fst": "italic", "lh": "24px", "ls": "normal", "c": "rgb(0, 0, 0)", "tfc": "rgb(0, 0, 0)", "tt": "none", "tdl": "none", "tds": "solid", "tdc": "rgb(0, 0, 0)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(0, 0, 0)", "va": "baseline" }
+	],
+	"svgs": [],
+	"images": [],
+	"palette": { "root": [], "scopes": [] },
+	"truncatedAt": [],
+	"overlaysHidden": [],
+	"counts": {},
+	"warnings": [],
+	"pseudoStyles": [],
+	"opacityHidden": []
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cascade hints</title>
+<style>
+  /* Offline fixture for CSS custom-property attribution (html.md §4.4.10, §5.3.4). */
+  @layer base, utilities;
+  :root {
+    --fg: #111827;
+    --muted: #6b7280;
+    --brand: #4f46e5;
+    --util: #059669;
+    --base: #dc2626;
+    --loud: #7c3aed;
+    --inline: #0ea5e9;
+    --space-4: 1rem;
+    --radius: 8px;
+    --line: #e5e7eb;
+  }
+  body { color: var(--fg); font-family: system-ui, sans-serif; margin: 0; padding: 24px; background-color: #ffffff; }
+  @layer base { .tw { color: var(--base); } }
+  @layer utilities { .tw { color: var(--util); } }
+  .loud { color: var(--loud) !important; }
+  .card {
+    background-color: var(--brand);
+    padding: var(--space-4) var(--space-4);
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    width: 240px;
+  }
+  .theme-alt { --brand: #be185d; }
+</style>
+</head>
+<body>
+  <p id="inherit">Inherited body color</p>
+  <p id="tw" class="tw">Utility layer wins</p>
+  <p id="loud" class="loud" style="color: var(--inline)">Important beats inline</p>
+  <div id="card" class="card"><span id="in-card">Card text</span></div>
+  <section class="theme-alt"><div id="alt" class="card"><span>Alt card</span></div></section>
+</body>
+</html>

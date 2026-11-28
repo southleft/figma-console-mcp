@@ -305,6 +305,39 @@ sequenceDiagram
     A-->>U: Display
 ```
 
+### Web Page Import Flow
+
+`figma_import_html` renders the page in a real browser on the server side and builds the result through the same Desktop Bridge plugin as every other write tool. The plugin needs no new code or message types: the server sends generated scripts through the existing `EXECUTE_CODE` path.
+
+```mermaid
+sequenceDiagram
+    participant A as AI
+    participant M as MCP
+    participant C as Chrome
+    participant B as Bridge
+    participant F as Figma
+
+    A->>M: figma_import_html()
+    M->>B: Probe script (file, page, tokens)
+    B-->>M: Design file, variables, styles
+    M->>C: Launch, load page (CDP)
+    C-->>M: DOM snapshot, styles, images
+    M->>M: Layout check, token match, layer plan
+    M->>B: Build scripts (chunked)
+    B->>F: Create frames
+    F-->>B: Node ids
+    B-->>M: Built
+    M-->>A: Frames, tokens, warnings
+```
+
+1. **Probe.** A plugin script checks that the active file is a Design file and reads its local variables, text styles and effect styles. It changes nothing in the file unless the call opts in to library variables, which Figma can only read by importing them. A probe failure stops the import before any browser starts.
+2. **Capture.** Local Mode launches the installed Chrome, Chromium, Edge or Brave headless, with a new temporary profile, and drives it over the Chrome DevTools Protocol on a pipe (`--remote-debugging-pipe`), never a debugging port. Attach mode connects to your own Chrome instead. Cloud Mode opens a page in Cloudflare Browser Rendering through `@cloudflare/puppeteer` and drives it with the same CDP code. Every request goes through request interception (`Fetch`) for the URL policy and, in Cloud Mode, the private-address check.
+3. **Read the page.** The collector runs in an isolated JavaScript world, so page scripts can't change what it reads. Boxes and computed styles come from Chrome (`DOMSnapshot.captureSnapshot`), and the CSS custom properties behind values from Chrome's cascade (`CSS.getMatchedStylesForNode`).
+4. **Plan.** On the server: each container's auto layout is simulated and kept only if it reproduces the rendered positions, values are matched to the file's tokens, and the result becomes a list of build operations.
+5. **Build.** The operations go to the plugin in chunks, each a fixed script whose page-derived text travels only inside a JSON string literal. A failed build is removed unless `onError: "keep"`.
+
+The browser is closed and its profile deleted on every exit path. See [Security](/security#web-page-capture) for the isolation and URL rules.
+
 ---
 
 ## Cloud Write Relay
@@ -480,7 +513,10 @@ figma-console-mcp/
 ├── src/
 │   ├── local.ts                          # Main MCP server (local mode)
 │   ├── index.ts                          # Cloudflare Workers entry (remote mode)
+│   ├── cloud-html-capture.ts             # Web page capture in Browser Rendering (Cloud)
 │   ├── core/
+│   │   ├── html-import-tools.ts          # figma_import_html registration
+│   │   ├── html-import/                  # Capture pipeline (cdp/, local/ Node-only)
 │   │   ├── cloud-websocket-relay.ts      # PluginRelayDO Durable Object
 │   │   ├── cloud-websocket-connector.ts  # CloudWebSocketConnector (IFigmaConnector)
 │   │   ├── write-tools.ts               # Shared write tool registration

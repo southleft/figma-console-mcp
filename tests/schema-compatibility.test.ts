@@ -611,3 +611,30 @@ describe("Code Connect tool schemas are Gemini-safe", () => {
 		});
 	}
 });
+
+// ============================================================================
+// figma_import_html: its real schema, built per mode (Local and Cloud).
+// ============================================================================
+import { buildImportHtmlInput } from "../src/core/html-import/schema";
+
+describe("figma_import_html schema is Gemini-safe", () => {
+	for (const isRemoteMode of [false, true]) {
+		it(`${isRemoteMode ? "Cloud" : "Local"}: no z.any()-shaped nodes, tuples, unions, records or propertyNames`, () => {
+			const json = zodToJsonSchema(buildImportHtmlInput({ isRemoteMode }));
+			expect(containsAnyTypeSchema(json)).toEqual([]);
+			const issues: string[] = [];
+			const walk = (node: unknown, path: string): void => {
+				if (!node || typeof node !== "object") return;
+				if (!Array.isArray(node)) {
+					const n = node as Record<string, unknown>;
+					if (Array.isArray(n.items)) issues.push(`${path}: tuple items`);
+					for (const k of ["anyOf", "oneOf", "allOf", "propertyNames", "patternProperties"]) if (k in n) issues.push(`${path}: ${k}`);
+					if (n.type === "object" && n.additionalProperties && typeof n.additionalProperties === "object") issues.push(`${path}: record`);
+				}
+				for (const [k, v] of Object.entries(node as Record<string, unknown>)) walk(v, `${path}.${k}`);
+			};
+			walk(json, "root");
+			expect(issues).toEqual([]);
+		});
+	}
+});

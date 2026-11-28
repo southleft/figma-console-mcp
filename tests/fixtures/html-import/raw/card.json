@@ -1,0 +1,54 @@
+{
+	"v": 1,
+	"url": "https://example.com/cards",
+	"title": "Card",
+	"lang": "en",
+	"viewport": { "w": 800, "h": 600, "dpr": 1 },
+	"doc": { "w": 800, "h": 600 },
+	"canvas": { "bg": "rgb(248, 250, 252)", "from": "body" },
+	"roots": [0],
+	"nodes": [
+		{ "i": 0, "p": -1, "k": "el", "tag": "html", "r": [0, 0, 800, 600], "s": 1, "sig": "1" },
+		{ "i": 1, "p": 0, "k": "el", "tag": "body", "r": [0, 0, 800, 600], "s": 4, "sig": "2" },
+		{ "i": 2, "p": 1, "k": "el", "tag": "article", "a": { "cls": "card" }, "r": [40, 40, 320, 302], "cr": [57, 57, 286, 268], "s": 2, "sig": "3" },
+		{ "i": 3, "p": 2, "k": "img", "tag": "img", "a": { "alt": "Mountains at dawn" }, "r": [57, 57, 286, 160], "s": 3, "sig": "4", "img": 0 },
+		{
+			"i": 4, "p": 2, "k": "el", "tag": "h3", "r": [57, 233, 286, 28], "s": 1, "sig": "5",
+			"text": { "chars": "Card title", "runs": [[0, 10, 0, 4]], "lines": 1, "rect": [57, 235, 92.4, 24], "ta": "start", "ti": "0px", "ws": "normal" }
+		},
+		{
+			"i": 5, "p": 2, "k": "el", "tag": "p", "r": [57, 277, 286, 48], "s": 1, "sig": "6",
+			"text": { "chars": "Some body copy that wraps onto two lines.", "runs": [[0, 41, 1, 5]], "lines": 2, "rect": [57, 280, 270, 42], "ta": "start", "ti": "0px", "ws": "normal" }
+		}
+	],
+	"styles": [
+		{},
+		{ "d": "block" },
+		{
+			"d": "block",
+			"pt": "16px", "pr": "16px", "pb": "16px", "pl": "16px",
+			"btw": "1px", "brw": "1px", "bbw": "1px", "blw": "1px",
+			"bts": "solid", "brs": "solid", "bbs": "solid", "bls": "solid",
+			"btc": "rgb(229, 231, 235)", "brc": "rgb(229, 231, 235)", "bbc": "rgb(229, 231, 235)", "blc": "rgb(229, 231, 235)",
+			"rtl": "12px", "rtr": "12px", "rbr": "12px", "rbl": "12px",
+			"bg": "rgb(255, 255, 255)",
+			"sh": "rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.06) 0px 2px 4px -2px",
+			"ox": "hidden", "oy": "hidden"
+		},
+		{ "d": "block", "rtl": "8px", "rtr": "8px", "rbr": "8px", "rbl": "8px", "of": "cover" },
+		{ "d": "block", "bg": "rgb(248, 250, 252)" }
+	],
+	"runStyles": [
+		{ "ff": "Inter, sans-serif", "fz": "20px", "fwt": "600", "fst": "normal", "lh": "28px", "ls": "normal", "c": "rgb(17, 24, 39)", "tfc": "rgb(17, 24, 39)", "tt": "none", "tdl": "none", "tds": "solid", "tdc": "rgb(17, 24, 39)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(17, 24, 39)", "va": "baseline" },
+		{ "ff": "Inter, sans-serif", "fz": "16px", "fwt": "400", "fst": "normal", "lh": "24px", "ls": "normal", "c": "rgb(75, 85, 99)", "tfc": "rgb(75, 85, 99)", "tt": "none", "tdl": "none", "tds": "solid", "tdc": "rgb(75, 85, 99)", "tdt": "auto", "tuo": "auto", "tdsi": "auto", "fvc": "normal", "tsh": "none", "tsw": "0px", "tsc": "rgb(75, 85, 99)", "va": "baseline" }
+	],
+	"svgs": [],
+	"images": [{ "url": "https://example.com/mountains.jpg", "kind": "img", "natural": [1200, 800] }],
+	"palette": { "root": [], "scopes": [] },
+	"truncatedAt": [],
+	"overlaysHidden": [],
+	"counts": {},
+	"warnings": [],
+	"pseudoStyles": [],
+	"opacityHidden": []
+}

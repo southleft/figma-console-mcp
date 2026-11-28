@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen Sink — HTML import fixture</title>
+<style>
+	:root {
+		--color-brand: #4f46e5;
+		--color-fg: #111827;
+		--color-muted: #6b7280;
+		--color-bg: #ffffff;
+		--color-card: #f9fafb;
+		--space-2: 8px;
+		--space-4: 16px;
+		--space-6: 24px;
+		--radius-md: 8px;
+		--radius-full: 9999px;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--color-fg: #f9fafb;
+			--color-muted: #9ca3af;
+			--color-bg: #0b1020;
+			--color-card: #151b2e;
+		}
+	}
+	* { box-sizing: border-box; }
+	html { background: var(--color-bg); }
+	body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--color-fg); line-height: 1.5; counter-reset: badge; }
+	.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+	header.header--overlay { position: sticky; top: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-6); background: rgba(255, 255, 255, 0.9); border-bottom: 1px solid #e5e7eb; }
+	header nav { display: flex; gap: var(--space-4); align-items: center; }
+	header nav a { color: var(--color-fg); text-decoration: none; }
+	.btn { display: inline-flex; align-items: center; gap: var(--space-2); padding: 10px 18px; border-radius: var(--radius-full); border: 0; background: var(--color-brand); color: white; font: inherit; font-weight: 600; }
+	.btn-secondary { background: transparent; color: var(--color-brand); border: 2px solid var(--color-brand); }
+	.hero { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; padding: 64px var(--space-6); }
+	.hero h1 { font-size: 48px; line-height: 1.1; margin: 0 0 var(--space-4); }
+	.hero p { color: var(--color-muted); font-size: 18px; }
+	.hero p a { color: var(--color-brand); }
+	.hero .actions { display: flex; gap: var(--space-4); }
+	.hero img { width: 100%; height: 280px; object-fit: cover; border-radius: 16px; }
+	.badge { position: relative; display: inline-block; padding: 2px 10px; border-radius: var(--radius-full); background: #eef2ff; color: var(--color-brand); font-size: 12px; transform: rotate(-3deg); }
+	.badge::before { counter-increment: badge; content: "#" counter(badge) " "; font-weight: 700; }
+	.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 0 var(--space-6) 48px; }
+	.card { background: var(--color-card); border: 1px solid #e5e7eb; border-radius: var(--radius-md); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06); padding: var(--space-6); }
+	.card svg { width: 32px; height: 32px; color: var(--color-brand); }
+	.card h3 { margin: var(--space-2) 0; }
+	.card p { margin: 0; color: var(--color-muted); }
+	.pricing { display: flex; flex-wrap: wrap; gap: var(--space-4); padding: 0 var(--space-6) 48px; }
+	.pricing .plan { flex: 1 1 260px; padding: var(--space-6); border-radius: var(--radius-md); border: 1px solid #e5e7eb; }
+	.gradient-title { font-size: 40px; font-weight: 800; background: linear-gradient(90deg, #4f46e5, #ec4899); -webkit-background-clip: text; background-clip: text; color: transparent; padding: 0 var(--space-6); }
+	form { display: grid; gap: var(--space-4); max-width: 480px; padding: 0 var(--space-6) 48px; }
+	input[type="email"], select, textarea { padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+	.lists { display: flex; gap: 48px; padding: 0 var(--space-6); }
+	table { border-collapse: collapse; margin: var(--space-6); }
+	td, th { border: 1px solid #e5e7eb; padding: 6px 12px; }
+	.truncate { width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 var(--space-6); }
+	.clamp { width: 320px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: var(--space-4) var(--space-6); }
+	footer { background: #111827; color: #e5e7eb; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; padding: 48px var(--space-6); margin-top: 48px; }
+	footer a { color: #e5e7eb; }
+	.back-to-top { position: fixed; right: 24px; bottom: 24px; width: 44px; height: 44px; border-radius: 50%; background: var(--color-brand); color: white; display: flex; align-items: center; justify-content: center; }
+	.cookie-banner { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px; background: #1f2937; color: white; }
+	.hl { background: #fef08a; border-radius: 3px; padding: 0 2px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<symbol id="icon-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z" fill="currentColor"/></symbol>
+	<symbol id="icon-star" viewBox="0 0 24 24"><path d="m12 2 3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</svg>
+<span class="sr-only">Skip to content</span>
+<header class="header--overlay">
+	<a href="/" aria-label="Home"><svg width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="#4f46e5"/><path d="M8 14h12" stroke="white" stroke-width="3"/></svg></a>
+	<nav>
+		<a href="#features">Features</a>
+		<a href="#pricing">Pricing</a>
+		<a href="#docs">Docs</a>
+		<button class="btn" type="button">Sign up</button>
+	</nav>
+</header>
+<main>
+	<section class="hero">
+		<div>
+			<span class="badge">New</span>
+			<h1>Build pages that import cleanly into Figma</h1>
+			<p>Capture any page with <strong>real text</strong>, <em>styled runs</em> and <a href="https://example.com/docs?ref=fixture">working links</a>, plus <span class="hl">highlighted</span> words.</p>
+			<div class="actions">
+				<button class="btn" type="button">Get started</button>
+				<button class="btn btn-secondary" type="button">Learn more</button>
+			</div>
+		</div>
+		<img alt="Abstract gradient" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc2NDAnIGhlaWdodD0nNDAwJz48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9J2cnIHgxPScwJyB5MT0nMCcgeDI9JzEnIHkyPScxJz48c3RvcCBvZmZzZXQ9JzAnIHN0b3AtY29sb3I9JyM0ZjQ2ZTUnLz48c3RvcCBvZmZzZXQ9JzEnIHN0b3AtY29sb3I9JyNlYzQ4OTknLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0nNjQwJyBoZWlnaHQ9JzQwMCcgZmlsbD0ndXJsKCNnKScvPjwvc3ZnPg==">
+	</section>
+	<section id="features" class="features">
+		<div class="card"><svg aria-hidden="true"><use href="#icon-bolt"/></svg><h3>Fast</h3><p>Headless Chrome renders the page.</p></div>
+		<div class="card"><svg aria-hidden="true"><use href="#icon-star"/></svg><h3>Faithful</h3><p>Auto layout is checked against the browser.</p></div>
+		<div class="card"><svg aria-hidden="true"><use href="#icon-bolt"/></svg><h3>Bound</h3><p>Tokens snap to your variables.</p></div>
+	</section>
+	<h2 class="gradient-title">Simple pricing</h2>
+	<section id="pricing" class="pricing">
+		<div class="plan"><h3>Free</h3><p>$0 / month</p></div>
+		<div class="plan"><h3>Pro</h3><p>$12 / month</p></div>
+		<div class="plan"><h3>Team</h3><p>$40 / month</p></div>
+	</section>
+	<form>
+		<input type="email" placeholder="you@example.com">
+		<select><option>Monthly</option><option selected>Yearly</option></select>
+		<label><input type="checkbox" checked> Send me updates</label>
+		<textarea rows="3" placeholder="Anything else?"></textarea>
+		<button class="btn" type="submit">Subscribe</button>
+	</form>
+	<div class="lists">
+		<ul><li>Alpha</li><li>Beta</li><li>Gamma</li></ul>
+		<ol start="3"><li>Third</li><li>Fourth</li></ol>
+	</div>
+	<table>
+		<tr><th>Plan</th><th>Seats</th></tr>
+		<tr><td>Pro</td><td>1</td></tr>
+	</table>
+	<p class="truncate">This sentence is long enough that it has to be truncated with an ellipsis.</p>
+	<p class="clamp">This paragraph is clamped to two lines, so the rest of this rather long text is hidden behind a line clamp at the end of the second line.</p>
+</main>
+<footer>
+	<div><strong>Kitchen Sink</strong><p>Fixture for figma_import_html.</p></div>
+	<div><a href="#about">About</a><br><a href="#careers">Careers</a></div>
+	<div><a href="#privacy">Privacy</a><br><a href="#terms">Terms</a></div>
+</footer>
+<a class="back-to-top" href="#top" aria-label="Back to top">↑</a>
+<div class="cookie-banner" id="cookie-consent">We use cookies. <button type="button">OK</button></div>
+</body>
+</html>

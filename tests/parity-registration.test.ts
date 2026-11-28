@@ -6,6 +6,8 @@
  *
  * Asset import/export: figma_import_svg, figma_import_image, figma_export_assets
  * (src/core/asset-tools.ts registers all three).
+ * Web page / HTML import: figma_import_html (src/core/html-import-tools.ts), in
+ * the same "assets" toolset; Cloud captures through src/cloud-html-capture.ts.
  * FigJam diagrams: figjam_generate_diagram, figjam_replace_diagram,
  * figjam_read_diagram (src/core/diagram-tools.ts).
  *
@@ -30,6 +32,9 @@ import { applyToolsets, registerToolsetTools, resetEnabledToolsets } from "../sr
 import { LOCAL_TASK_TOOLS, TaskStore, enableTasksForTools } from "../src/core/tasks";
 import { registerAssetTools } from "../src/core/asset-tools";
 import { createNodeAssetFs } from "../src/core/assets/node-fs";
+import { registerHtmlImportTools } from "../src/core/html-import-tools";
+import { resetPipelineStateForTests } from "../src/core/html-import/pipeline";
+import { acquireCloudImportSlot, createCloudCaptureBackend, resetCloudHtmlImportForTests } from "../src/cloud-html-capture";
 import { DIAGRAM_TASK_TOOLS, registerDiagramTools } from "../src/core/diagram-tools";
 import { ProbeCache } from "../src/core/diagrams/pipeline";
 import { registerCodeConnectTools } from "../src/core/codeconnect-tools";
@@ -41,16 +46,30 @@ import { containsAnyTypeSchema } from "./helpers/schema";
 import { FakeFigJam } from "./diagrams/fake-figjam";
 
 const ASSET_TOOLS = ["figma_export_assets", "figma_import_image", "figma_import_svg"];
+const HTML_TOOL = "figma_import_html";
+/** Everything the "assets" toolset holds, as both server modes register it. */
+const ASSETS_TOOLSET = [...ASSET_TOOLS, HTML_TOOL].sort();
 const DIAGRAM_TOOLS = ["figjam_generate_diagram", "figjam_read_diagram", "figjam_replace_diagram"];
-const PARITY_TOOLS = [...ASSET_TOOLS, ...DIAGRAM_TOOLS].sort();
+const PARITY_TOOLS = [...ASSET_TOOLS, HTML_TOOL, ...DIAGRAM_TOOLS].sort();
 const quietDiagrams = () => ({ probeCache: new ProbeCache(), logger: { info: () => {}, warn: () => {} }, getServerVersion: () => "0" });
 const root = resolve(__dirname, "..");
 
 type Listed = { name: string; description?: string; inputSchema: Record<string, unknown>; annotations?: Record<string, unknown> };
 
+/** The Worker bindings HTML import reads, faked: no browser, an in-memory quota store. */
+function fakeCloudEnv() {
+	const kv = new Map<string, string>();
+	return {
+		BROWSER: {},
+		OAUTH_TOKENS: { get: async (k: string) => kv.get(k) ?? null, put: async (k: string, v: string) => void kv.set(k, v) },
+	};
+}
+
 async function listLocal(diagramConnector: unknown = { executeCodeViaUI: jest.fn() }): Promise<{ tools: Listed[]; server: any; close: () => Promise<void> }> {
 	const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
 	registerAssetTools(server, async () => ({ executeCodeViaUI: jest.fn() }), { fs: createNodeAssetFs(), getFigmaAPI: async () => ({}) as any });
+	// No capture backend: the handler answers CAPTURE_UNAVAILABLE after validation.
+	registerHtmlImportTools(server, async () => ({ executeCodeViaUI: jest.fn() }) as any, { protectedLocalPorts: () => [] });
 	registerDiagramTools(server, async () => diagramConnector as any, quietDiagrams());
 	registerToolsetTools(server as any);
 	const unclassified = applyToolAnnotations(server);
@@ -70,9 +89,21 @@ async function listLocal(diagramConnector: unknown = { executeCodeViaUI: jest.fn
 	};
 }
 
-async function listCloud(connector: unknown = { executeCodeViaUI: jest.fn() }) {
+async function listCloud(
+	connector: unknown = { executeCodeViaUI: jest.fn() },
+	html: { resolveHost?: (host: string) => Promise<string[]>; launch?: jest.Mock } = {},
+) {
 	const server = new (withToolIdentity(V1McpServer))({ name: "cloud", version: "0" });
 	registerAssetTools(server as any, async () => connector, { isRemoteMode: true, getFigmaAPI: async () => ({}) as any });
+	// As src/index.ts wires it: the real Browser Rendering backend and quota over fake bindings.
+	const env = fakeCloudEnv();
+	const launch = html.launch ?? jest.fn(async () => Promise.reject(new Error("no browser in tests")));
+	const resolveHost = html.resolveHost ?? (async () => Promise.reject(new Error("no DNS in tests")));
+	registerHtmlImportTools(server as any, async () => connector as any, {
+		isRemoteMode: true,
+		getCaptureBackend: () => createCloudCaptureBackend(env, { resolveHost, launch: launch as any }),
+		acquireSlot: () => acquireCloudImportSlot(env, "per-user-token"),
+	});
 	registerDiagramTools(server as any, async () => connector as any, { ...quietDiagrams(), isRemoteMode: true });
 	applyToolAnnotations(server);
 	const [ct, st] = V1InMemory.createLinkedPair();
@@ -154,7 +185,11 @@ function reachableFrom(entry: string): Set<string> {
 	return new Set([...seen].map((f) => f.replace(`${root}/`, "")));
 }
 
-beforeEach(() => resetEnabledToolsets());
+beforeEach(() => {
+	resetEnabledToolsets();
+	resetPipelineStateForTests();
+	resetCloudHtmlImportForTests();
+});
 
 describe("asset import/export: registration", () => {
 	it("Local registers the three tools, all classified", async () => {
@@ -171,8 +206,9 @@ describe("asset import/export: registration", () => {
 			figma_import_svg: { dryRun: "yes" },
 			figma_import_image: { scaleMode: "STRETCH" },
 			figma_export_assets: { format: "GIF" },
+			figma_import_html: { viewports: "wide" },
 		};
-		for (const name of ASSET_TOOLS) {
+		for (const name of ASSETS_TOOLSET) {
 			const res = await client.callTool({ name, arguments: BAD[name] });
 			expect({ name, isError: res.isError }).toEqual({ name, isError: true });
 		}
@@ -209,7 +245,7 @@ describe("asset import/export: schemas", () => {
 		const local = await listLocal();
 		const cloud = await listCloud();
 		for (const tools of [local.tools, cloud.tools]) {
-			for (const t of tools.filter((x) => ASSET_TOOLS.includes(x.name))) {
+			for (const t of tools.filter((x) => ASSETS_TOOLSET.includes(x.name))) {
 				expect(JSON.stringify(t.inputSchema)).not.toContain("propertyNames");
 				expect({ name: t.name, issues: containsAnyTypeSchema(t.inputSchema) }).toEqual({ name: t.name, issues: [] });
 			}
@@ -227,6 +263,8 @@ describe("asset import/export: schemas", () => {
 			figma_import_svg: ["directory", "fileKey", "limit", "offset", "paths", "recursive"],
 			figma_import_image: ["directory", "fileKey", "images[].path", "limit", "offset", "recursive"],
 			figma_export_assets: ["fileKey", 'output="files"', "outputDir", "overwrite"],
+			// Built per mode (integration D6): Cloud's schema has no fileKey at all.
+			figma_import_html: [],
 			// Diagrams build Cloud schemas without fileKey (diagrams.md §17), so they keep none.
 			figjam_generate_diagram: [],
 			figjam_replace_diagram: [],
@@ -284,6 +322,7 @@ describe("asset import/export: schemas", () => {
 				outputDir: { outputDir: "/tmp/out" },
 				overwrite: { overwrite: true },
 			},
+			figma_import_html: {},
 		};
 		for (const [name, probes] of Object.entries(PROBES)) {
 			expect(Object.keys(probes).sort()).toEqual([...EXCEPTIONS[name]].sort());
@@ -329,7 +368,7 @@ describe("asset import/export: hints, figma_call, toolsets, tasks", () => {
 		applyToolsets(server, new Set(["core"]));
 		const res = await server._registeredTools.figma_enable_toolsets.handler({ toolsets: ["assets"] }, {});
 		const body = JSON.parse(res.content[0].text);
-		expect(body.tools.sort()).toEqual(ASSET_TOOLS);
+		expect(body.tools.sort()).toEqual(ASSETS_TOOLSET);
 		expect(body.note).toContain("figma_import_svg and figma_export_assets can delete or overwrite, so they can't run through figma_call.");
 		await close();
 	});
@@ -904,5 +943,226 @@ describe("Code Connect: Local/Cloud boundary", () => {
 			}
 		}
 		await close();
+	});
+});
+
+// ── Web page / HTML import (figma_import_html) ──────────────────────────────
+
+/** The text of one call: from `start` to the `);` that closes it (balanced parentheses). */
+function callText(src: string, start: number): string {
+	let depth = 0;
+	for (let i = src.indexOf("(", start); i < src.length; i++) {
+		if (src[i] === "(") depth++;
+		else if (src[i] === ")" && --depth === 0) return src.slice(start, i + 1);
+	}
+	throw new Error("unbalanced call");
+}
+
+function callsOf(src: string, name: string): string[] {
+	const out: string[] = [];
+	for (let at = src.indexOf(`${name}(`); at >= 0; at = src.indexOf(`${name}(`, at + 1)) out.push(callText(src, at));
+	return out;
+}
+
+describe("HTML import: registration", () => {
+	it("Local registers figma_import_html, classified, in the assets toolset", async () => {
+		const { tools, server, close } = await listLocal();
+		expect(tools.map((t) => t.name)).toContain(HTML_TOOL);
+		const { TOOLSETS, toolsetOf } = await import("../src/core/toolsets");
+		expect(toolsetOf(HTML_TOOL)).toBe("assets");
+		expect(TOOLSETS.assets.description).toMatch(/web pages/);
+		// Not a core tool: with only core enabled it is hidden until the toolset is turned on.
+		applyToolsets(server, new Set(["core"]));
+		expect(server._registeredTools[HTML_TOOL].enabled).toBe(false);
+		await close();
+	});
+
+	it("src/local.ts wires the launched-Chrome and attach backends, protected ports from the real port range, before annotations/tasks/toolsets", () => {
+		const src = readFileSync(resolve(root, "src/local.ts"), "utf8");
+		const calls = callsOf(src, "registerHtmlImportTools");
+		expect(calls).toHaveLength(1);
+		const [call] = calls as [string];
+		const at = src.indexOf(call);
+		for (const marker of ["registerToolsetTools(server", "applyToolAnnotations(server)", "enableTasksForTools(server", "applyToolsets(server"]) {
+			expect({ marker, after: src.indexOf(marker) > at }).toEqual({ marker, after: true });
+		}
+		expect(call).toMatch(/^registerHtmlImportTools\(server, \(\) => this\.getDesktopConnector\(\),/);
+		expect(call).toMatch(/process\.env\.FIGMA_HTML_IMPORT_CDP_URL && t\.kind === "url"\s*\?\s*createAttachCaptureBackend\(\)\s*:\s*createLocalCaptureBackend\(\)/);
+		// The bridge range follows FIGMA_WS_PORT (the preferred port), plus the bound port and the
+		// MCP HTTP port; never a hardcoded 9223–9232.
+		expect(call).toMatch(/protectedBridgePorts\(\{\s*preferredPort: this\.wsPreferredPort,\s*boundPort: this\.wsActualPort,\s*httpPort: this\.httpEndpoint\?\.port \?\? null,?\s*\}\)/);
+		expect(call).toContain("getPortRange(DEFAULT_WS_PORT)");
+		expect(call).not.toMatch(/\b92(2[3-9]|3[0-2])\b/);
+		expect(call).not.toContain("isRemoteMode");
+	});
+
+	it("src/local.ts closes every capture (Chrome and its profile, attach tabs) on shutdown, before the bridge stops", () => {
+		const src = readFileSync(resolve(root, "src/local.ts"), "utf8");
+		const start = src.indexOf("async shutdown(): Promise<void> {");
+		expect(start).toBeGreaterThan(0);
+		const body = src.slice(start, src.indexOf("\n\t}\n", start));
+		const close = body.indexOf("closeAllLocalCaptures()");
+		expect(close).toBeGreaterThan(0);
+		expect(close).toBeLessThan(body.indexOf("this.wsServer.stop()"));
+		expect(close).toBeGreaterThan(body.indexOf("defaultTaskStore.abortAll()"));
+	});
+
+	it("both Cloud paths in src/index.ts register it with Browser Rendering and the per-user quota", () => {
+		const src = readFileSync(resolve(root, "src/index.ts"), "utf8");
+		const calls = callsOf(src, "registerHtmlImportTools");
+		expect(calls).toHaveLength(2); // Durable Object /sse and stateless /mcp
+		for (const c of calls) {
+			expect(c).toContain("isRemoteMode: true");
+			expect(c).toMatch(/getCaptureBackend: \(\) => createCloudCaptureBackend\(/);
+			expect(c).toMatch(/acquireSlot: \(\) =>\s*acquireCloudImportSlot\(/);
+			expect(c).not.toContain("protectedLocalPorts");
+		}
+		// /sse: this session's own token from props (undefined on the deprecated server-wide token,
+		// which the slot refuses with CLOUD_AUTH_REQUIRED); /mcp: the request's bearer token.
+		expect(calls[0]).toContain("figmaAccessToken");
+		expect(calls[1]).toContain("acquireCloudImportSlot(env, bearerToken)");
+		const mcpStart = src.indexOf('if (url.pathname === "/mcp")');
+		const mcpEnd = src.indexOf("statelessServer.connect(", mcpStart);
+		expect(src.slice(mcpStart, mcpEnd)).toContain("registerHtmlImportTools(statelessServer");
+		expect(cloudToolNames().has(HTML_TOOL)).toBe(true);
+	});
+
+	it("the Worker has the Browser Rendering binding, the CPU limit large imports need, and the env flags", () => {
+		const wrangler = readFileSync(resolve(root, "wrangler.jsonc"), "utf8")
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/^\s*\/\/.*$/gm, "")
+			.replace(/,(\s*[}\]])/g, "$1"); // JSONC allows trailing commas
+		const config = JSON.parse(wrangler);
+		expect(config.browser).toEqual({ binding: "BROWSER" });
+		expect(config.limits.cpu_ms).toBeGreaterThanOrEqual(120000);
+		const env = readFileSync(resolve(root, "src/browser-manager.ts"), "utf8");
+		expect(env).toMatch(/HTML_IMPORT_CLOUD\?: string;/);
+		expect(env).toMatch(/HTML_IMPORT_DAILY_LIMIT\?: string;/);
+	});
+});
+
+describe("HTML import: schemas, hints, figma_call, tasks", () => {
+	it("the Cloud schema leaves out fileKey and the file:// wording; Local keeps both", async () => {
+		const local = await listLocal();
+		const cloud = await listCloud();
+		const schemaOf = (tools: Listed[]) => tools.find((t) => t.name === HTML_TOOL)?.inputSchema as any;
+		expect(schemaOf(local.tools).properties.fileKey).toBeDefined();
+		expect(schemaOf(local.tools).properties.url.description).toContain("file://");
+		expect(schemaOf(cloud.tools).properties.fileKey).toBeUndefined();
+		expect(JSON.stringify(schemaOf(cloud.tools))).not.toMatch(/file:\/\/|FIGMA_HTML_IMPORT/);
+		await local.close();
+		await cloud.close();
+	});
+
+	it("hints: an additive, non-idempotent write that reaches arbitrary web origins", async () => {
+		const { tools, close } = await listLocal();
+		const t = tools.find((x) => x.name === HTML_TOOL);
+		expect(t?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
+		await close();
+	});
+
+	it("figma_call runs it (it never deletes or overwrites) and the enable note doesn't name it", async () => {
+		const { server, close } = await listLocal();
+		applyToolsets(server, new Set(["core"]));
+		const enabled = JSON.parse((await server._registeredTools.figma_enable_toolsets.handler({ toolsets: ["assets"] }, {})).content[0].text);
+		expect(enabled.tools).toContain(HTML_TOOL);
+		expect(enabled.note).not.toContain(HTML_TOOL);
+		const res = await server._registeredTools.figma_call.handler({ tool: HTML_TOOL, arguments: "{}" }, {});
+		const body = JSON.parse(res.content[0].text);
+		// Reached the tool's own validation, so figma_call ran it.
+		expect(body.code).toBe("INVALID_INPUT");
+		expect(body.error).toMatch(/Pass url or html/);
+		await close();
+	});
+
+	it("runs its own MCP task in the handler, so it is not in LOCAL_TASK_TOOLS (no double wrap)", () => {
+		expect(LOCAL_TASK_TOOLS).not.toContain(HTML_TOOL);
+		const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
+		registerHtmlImportTools(server, async () => ({}) as any);
+		expect(enableTasksForTools(server, LOCAL_TASK_TOOLS, { store: new TaskStore() })).not.toContain(HTML_TOOL);
+	});
+});
+
+describe("HTML import: Cloud refuses private and loopback targets", () => {
+	const callCloud = async (args: Record<string, unknown>, html: Parameters<typeof listCloud>[1] = {}) => {
+		const connector = { executeCodeViaUI: jest.fn() };
+		const launch = jest.fn(async () => Promise.reject(new Error("no browser in tests")));
+		const cloud = await listCloud(connector, { launch, ...html });
+		const res = await cloud.client.callTool({ name: HTML_TOOL, arguments: args });
+		await cloud.close();
+		const body = JSON.parse((res.content as Array<{ text: string }>)[0]?.text ?? "{}");
+		return { res, body, connector, launch };
+	};
+
+	it.each([
+		"http://localhost:3000/",
+		"http://127.0.0.1:9223/",
+		"http://[::1]:8080/",
+		"http://10.0.0.5/admin",
+		"http://192.168.1.20/",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://0x7f000001/",
+		"http://printer.local/",
+		"http://intranet/",
+	])("%s → PRIVATE_ADDRESS_BLOCKED before Figma or the browser", async (url) => {
+		const resolveHost = jest.fn(async () => ["93.184.215.14"]);
+		const { res, body, connector, launch } = await callCloud({ url }, { resolveHost });
+		expect(res.isError).toBe(true);
+		expect(body.code).toBe("PRIVATE_ADDRESS_BLOCKED");
+		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+		expect(launch).not.toHaveBeenCalled();
+		expect(resolveHost).not.toHaveBeenCalled(); // literals and special names never reach DNS
+	});
+
+	it("a public name whose DNS answers include a private address is refused (DoH resolver wired)", async () => {
+		const resolveHost = jest.fn(async () => ["93.184.215.14", "10.0.0.7"]);
+		const { res, body, connector, launch } = await callCloud({ url: "https://preview.example-shop.com/" }, { resolveHost });
+		expect(res.isError).toBe(true);
+		expect(body.code).toBe("PRIVATE_ADDRESS_BLOCKED");
+		expect(resolveHost).toHaveBeenCalledWith("preview.example-shop.com");
+		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+		expect(launch).not.toHaveBeenCalled();
+	});
+
+	it("fails closed when DNS can't be checked, and refuses file:// and a private baseUrl", async () => {
+		const dns = await callCloud({ url: "https://example.org/" }, { resolveHost: async () => Promise.reject(new Error("DoH down")) });
+		expect(dns.body.code).toBe("DNS_UNVERIFIED");
+		const file = await callCloud({ url: "file:///etc/passwd" });
+		expect(file.body.code).toBe("URL_SCHEME_NOT_ALLOWED");
+		const base = await callCloud({ html: "<p>x</p>", baseUrl: "http://localhost:5173/" });
+		expect(base.body.code).toBe("PRIVATE_ADDRESS_BLOCKED");
+		for (const r of [dns, file, base]) {
+			expect(r.res.isError).toBe(true);
+			expect(r.connector.executeCodeViaUI).not.toHaveBeenCalled();
+			expect(r.launch).not.toHaveBeenCalled();
+		}
+	});
+});
+
+describe("HTML import: Local/Cloud boundary", () => {
+	it("the Worker entry reaches the tool and the Browser Rendering backend, never the Node-only local/ capture code", () => {
+		const fromWorker = reachableFrom("src/index.ts");
+		expect(fromWorker.has("src/core/html-import-tools.ts")).toBe(true);
+		expect(fromWorker.has("src/cloud-html-capture.ts")).toBe(true);
+		expect([...fromWorker].filter((f) => f.startsWith("src/core/html-import/local/"))).toEqual([]);
+		const fromLocal = reachableFrom("src/local.ts");
+		for (const f of ["local-backend.ts", "attach-backend.ts", "protected-ports.ts", "chrome-process.ts"]) {
+			expect({ f, reached: fromLocal.has(`src/core/html-import/local/${f}`) }).toEqual({ f, reached: true });
+		}
+		expect(fromLocal.has("src/cloud-html-capture.ts")).toBe(false);
+	});
+
+	it("the Worker-side HTML import modules' errors, hints and plugin script text name only tools Cloud registers", () => {
+		const cloud = cloudToolNames();
+		const files = [...reachableFrom("src/core/html-import-tools.ts"), ...reachableFrom("src/cloud-html-capture.ts")]
+			.filter((f) => /^src\/core\/html-import-tools\.ts$|^src\/cloud-html-capture\.ts$|^src\/core\/html-import\/(?!local\/)/.test(f))
+			.sort();
+		expect(files).toEqual(expect.arrayContaining(["src/core/html-import-tools.ts", "src/core/html-import/contract.ts", "src/core/html-import/errors.ts", "src/core/html-import/pipeline.ts", "src/cloud-html-capture.ts"]));
+		for (const file of [...new Set(files)]) {
+			const text = readFileSync(resolve(root, file), "utf8")
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/^\s*\/\/.*$/gm, "");
+			expect({ file, notInCloud: toolNamesIn(text).filter((n) => !cloud.has(n)) }).toEqual({ file, notInCloud: [] });
+		}
 	});
 });

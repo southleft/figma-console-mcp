@@ -23,6 +23,7 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 - **📸 Visual debugging** - Take screenshots for context
 - **✏️ Design creation** - Create UI components, frames, and layouts directly in Figma — including one-call component-set creation from a variant axes matrix
 - **🖼️ Icons, images and asset export** - Import SVG icons (one, a batch, or a whole folder) as editable vectors, icon components and variant sets built from file names, with color bound to a token; re-imports update icons in place. The AI can also write the SVG for a new icon or illustration. Place PNG, JPEG and GIF images, and export renders, code-ready icon SVGs and original images into your repo
+- **🌐 Web pages as editable layers** - Capture a live site, your localhost dev server or an HTML string as Figma frames at several viewport widths: auto layout only where it reproduces the page, real text, images and vectors, and colors, spacing and type bound to your file's tokens, with the values your system doesn't cover listed instead of invented
 - **🔧 Variable management** - Create, update, rename, and delete design tokens
 - **🕰 Version history & time-series awareness** - List versions, diff snapshots, generate markdown changelogs, trace property/variant introduction via binary-search blame, and fold per-component design + git history into generated component docs
 - **⚡ Real-time monitoring** - Watch console logs from the Desktop Bridge plugin
@@ -512,6 +513,7 @@ Figma Motion (Plugin API beta). Animations play in Figma's preview and in video 
 ### 📥 Import & Export (Local Mode + Cloud Mode)
 - `figma_import_svg` - **SVG markup, files or a whole icon folder → editable vectors, icon components and variant sets** (from file names like `24/outline/arrow-left.svg`), color bound to a COLOR variable. Re-importing updates existing icons in place so instances follow, asking first when they have instances or are published. Also how the AI draws a new icon or illustration: it writes the SVG and imports it. SVGs are sanitized first. Cloud Mode: inline markup only. Call it by name (not through `figma_call`)
 - `figma_import_image` - PNG, JPEG or GIF → new image layers, or the fill of existing layers; `@2x` files placed at 1x; folders in Local Mode. Cloud Mode: base64 data only
+- `figma_import_html` - **A web page, localhost app or HTML string → editable frames**, one per viewport width (1–4), with auto layout checked against the rendered page, states reached through actions (hover, open menu, dark mode), and colors, spacing, radii, type and shadows bound to the file's variables and styles; unmatched values are reported. Local Mode uses your installed Chrome or Edge and also loads localhost, `file://` inside `FIGMA_HTML_IMPORT_FILE_ROOTS` and signed-in pages (attach mode); Cloud Mode loads public URLs only
 - `figma_export_assets` - **Export for code**: PNG/JPG/SVG/PDF renders of up to 50 nodes (honoring their Export panel settings), code-ready icon SVGs (`currentColor`, no fixed size), the icons inside a screen, and original image files. Local Mode writes files into a folder you name; Cloud Mode returns inline content or Figma-hosted links. Call it by name (not through `figma_call`)
 
 ### 🔍 Design-Code Parity (All Modes)
@@ -666,6 +668,13 @@ Our icons changed in code: re-import them and update the existing components
 Draw a rocket icon in our icon style and add it to the icon set
 Export the icon set as SVGs with currentColor into src/assets/icons
 Export the icons and photos used in this screen
+```
+
+### Web Pages into Figma (Local Mode + Cloud Mode)
+```
+Import http://localhost:3000/pricing into Figma at desktop and mobile widths, bound to our tokens
+Do a dry run on https://example.com first and show me which colors have no matching token
+Capture our app's settings page with the user menu open, in dark mode
 ```
 
 ### Code Connect
@@ -842,6 +851,11 @@ The **Figma Desktop Bridge** plugin is the recommended way to connect Figma to t
 - `FIGMA_MCP_HTTP_TOKEN` — With `FIGMA_MCP_HTTP_PORT`, require `Authorization: Bearer <token>` on every HTTP request.
 - `FIGMA_CONSOLE_ASSET_TIMEOUT_SCALE` — Multiply how long SVG/image import and asset export wait for Figma at each step (default 1, from 0.05 to 10). Raise it on a slow machine or for a very large file.
 - `FIGMA_CODE_CONNECT_ROOT` — The repository the Code Connect tools work in when a call doesn't pass `repoRoot` (an absolute path).
+- `FIGMA_HTML_IMPORT_BROWSER` — The Chrome, Chromium, Edge or Brave executable `figma_import_html` uses. Default: found in the usual install locations (`CHROME_PATH` and `PUPPETEER_EXECUTABLE_PATH` are read too).
+- `FIGMA_HTML_IMPORT_BROWSER_ARGS` — Extra switches for that browser, space-separated (for example `--lang=de-DE`). Switches that would change how the capture browser is controlled or isolated (debugging ports, profile, headless mode, certificate checks, sandbox, site isolation, web security, file access, extensions, host mapping) are ignored, with a warning.
+- `FIGMA_HTML_IMPORT_FILE_ROOTS` — Folders (absolute, separated by `:`, or `;` on Windows) whose files `figma_import_html` may load as `file://` URLs. Off by default.
+- `FIGMA_HTML_IMPORT_CDP_URL` — Attach mode: capture `url` imports in your own Chrome, started with `--remote-debugging-port=9222` on a separate profile (for example `http://127.0.0.1:9222`). Loopback addresses only; each capture asks first when your client can show the question, otherwise setting this variable is your opt-in.
+- `FIGMA_HTML_IMPORT_CDP_ALLOW_ACTIONS` — With attach mode, set to `1` to allow `click`, `type` and `press` actions in your signed-in session (off by default).
 
 **Cloud Mode:** The plugin also supports a **Cloud Mode** toggle for pairing with web AI clients (Claude.ai, v0, Replit, Lovable). Toggle "Cloud Mode" in the plugin UI, enter the 6-character pairing code from your AI assistant, and click Connect. See [Cloud Mode](#-cloud-mode-web-ai-clients) for details.
 
@@ -987,6 +1001,7 @@ The two servers are complementary, and both can run in the same MCP client.
 - Code Connect files generated from your real components, a drift audit that can gate CI, and publishing through your repo's own CLI
 - Icon folders imported as token-bound components and variant sets (updated in place on re-import), and asset export into your repo
 - FigJam diagrams from Mermaid or JSON drawn on the open board, redrawn in place as the source changes (keeping what the team added), and read back as Mermaid
+- Web pages and HTML imported as editable frames at 1–4 viewport widths per call, with auto layout checked against the render, values bound to local variables, text styles and effect styles, and a report of unmatched values, from any MCP client or Cloud Mode (the official server's counterparts are `generate_figma_design` and `html_to_figma`)
 - Plugin console capture, selection tracking, and multi-file execution (Local Mode)
 
 **📖 [Full comparison](https://docs.figma-console-mcp.southleft.com/figma-mcp-vs-figma-console-mcp)**

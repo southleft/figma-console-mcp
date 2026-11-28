@@ -186,8 +186,8 @@ export const TOOLSETS: Record<string, Toolset> = {
 	},
 	assets: {
 		description:
-			"draw icons and illustrations as editable vectors (write SVG), import SVG icon sets as components and variant sets, import PNG/JPEG/GIF images as layers or fills, export PNG/JPG/SVG/PDF, icon SVGs and original images to files",
-		tools: ["figma_import_svg", "figma_import_image", "figma_export_assets"],
+			"draw icons and illustrations as editable vectors (write SVG), import SVG icon sets as components and variant sets, import PNG/JPEG/GIF images as layers or fills, capture web pages, localhost apps or HTML as editable layers bound to your tokens, export PNG/JPG/SVG/PDF, icon SVGs and original images to files",
+		tools: ["figma_import_svg", "figma_import_image", "figma_import_html", "figma_export_assets"],
 	},
 	figjam: {
 		description: "FigJam boards: stickies, shapes, connectors, tables, and diagrams from Mermaid or JSON (flowchart, sequence, state, ER, gantt, architecture)",

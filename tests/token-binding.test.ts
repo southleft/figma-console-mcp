@@ -15,6 +15,13 @@ describe("figma_bind_tokens field expansion", () => {
 	it("only lists fields Figma's setBoundVariable accepts", () => {
 		expect(BINDABLE_FIELDS).not.toContain("fills");
 		expect(BINDABLE_FIELDS).toContain("itemSpacing");
+		// Grid auto layout gaps (VariableBindableNodeField in the plugin typings).
+		expect(BINDABLE_FIELDS).toContain("gridRowGap");
+		expect(BINDABLE_FIELDS).toContain("gridColumnGap");
+		expect(expandBindings({ gridRowGap: "space/md", gridColumnGap: "space/lg" })).toEqual({
+			fields: { gridRowGap: "space/md", gridColumnGap: "space/lg" },
+			unknown: [],
+		});
 	});
 });
 

@@ -189,6 +189,50 @@ These apply only when you've set `FIGMA_MCP_HTTP_PORT` to share one server over 
 **Cause:** Plugin may be running in a different Figma file than expected.
 **Fix:** The MCP server routes commands to the active file. Make sure the Desktop Bridge Plugin is running in the file you want to work with. Use `figma_get_status` to see which file is connected.
 
+### Web Page Import (`figma_import_html`)
+
+Errors stop the import and name a code; warnings come back in the result's `warnings`. See [Web pages and HTML](/import-export#web-pages-and-html) for the full guide.
+
+#### `BROWSER_NOT_FOUND`: no Chrome was found
+**Cause:** Local Mode renders pages in a Chrome-based browser already on your computer, and none was found in the usual install locations. The error lists the paths it checked.
+**Fix:** Install Google Chrome, or set `FIGMA_HTML_IMPORT_BROWSER` to the executable of Chrome, Chromium, Edge or Brave and restart the MCP server. If that variable (or `CHROME_PATH` / `PUPPETEER_EXECUTABLE_PATH`) points to a file that doesn't exist, the error names the variable instead of falling back to another browser.
+
+#### `BROWSER_LAUNCH_FAILED` in Docker or CI
+**Cause:** Chrome's sandbox needs unprivileged user namespaces, which many containers don't allow.
+**Fix:** Allow user namespaces for the container, or run the MCP server as root there: on Linux as root, Chrome starts without its sandbox and the result says so (`NO_SANDBOX_ROOT`). Adding `--no-sandbox` through `FIGMA_HTML_IMPORT_BROWSER_ARGS` is ignored, with a `BROWSER_ARG_IGNORED` warning, like other switches that would weaken the capture browser's isolation.
+
+#### `BOT_CHALLENGE_DETECTED`: the frame shows a "checking your browser" page
+**Cause:** The site showed a bot check or CAPTCHA to the headless browser. The tool never tries to get around it, so the capture shows the check page.
+**Fix:** Import a page you control (a localhost dev server or a staging build), or capture it in your own signed-in Chrome with attach mode (`FIGMA_HTML_IMPORT_CDP_URL`, Local Mode). A 401 or 403 in an `HTTP_STATUS` warning means the page needs sign-in, which attach mode also covers.
+
+#### Fonts look different (`FONT_FALLBACK`, `FONT_LOAD_FAILED`)
+**Cause:** A font the page uses isn't available in your Figma, so the next font in the page's stack, or `fontFallback` (Inter by default), was used. `fonts.substitutions` in the result lists each one. In Cloud Mode the page also renders with the cloud browser's fonts (no Apple or Microsoft system fonts), so line breaks can differ from your machine.
+**Fix:** Install the font where Figma can use it and import again, or set the substitute yourself with `fontMap: [{ from: "Söhne", to: "Inter" }]`.
+
+#### Many frames lost auto layout
+**Cause:** Auto layout is kept only where a simulation of Figma's layout puts every child where the browser drew it (within 1 px by default). A container that doesn't pass keeps its children at their exact positions. `frames[].layoutFallbacks` counts the reasons, and `absoluteFrames` shows how many containers fell back.
+**Fix:** Try `autoLayout: "relaxed"` (within 4 px). Containers that still fall back usually use CSS that Figma's auto layout can't reproduce, such as floats, overlapping grid items or transforms.
+
+#### `FILE_URLS_DISABLED` or `FILE_OUTSIDE_ROOTS`
+**Cause:** `file://` pages are off until you name the folders they may come from, and a file must be inside one of those folders by its real path (symbolic links and `..` can't reach outside).
+**Fix:** Set `FIGMA_HTML_IMPORT_FILE_ROOTS` to the folder (absolute paths, separated by `:`, or `;` on Windows) and restart the MCP server. Or serve the folder (`npx serve ./site`) and import `http://localhost:3000/…`. Cloud Mode never loads `file://`.
+
+#### Only the first screenful of an app was captured (`INNER_SCROLL_CONTAINER`)
+**Cause:** The app scrolls an inner panel instead of the page, so the page itself is only one window tall.
+**Fix:** Pass `expandScrollContainers: true` to grow that panel to its full content before the capture.
+
+#### `PRIVATE_ADDRESS_BLOCKED` in Cloud Mode
+**Cause:** Cloud Mode renders on shared infrastructure and refuses `localhost`, private network, link-local and metadata addresses, including hosts whose DNS answer points at one.
+**Fix:** Import local and LAN dev servers from Local Mode.
+
+#### `FILE_CHANGED`: the Figma file changed during the import
+**Cause:** Another file became active, the target page was deleted, or an imported frame was deleted while the import was building.
+**Fix:** Keep the file open and in front until the import finishes, or pass `fileKey` (Local Mode) so the import stays on that file. The error says whether anything was left in the file; by default (`onError: "cleanup"`) the partial import is removed.
+
+#### Two copies of the same page after a retry
+**Cause:** Every call adds a new import; none replaces an earlier one. When a call times out on the client side (or with `TIMEOUT` / `TOTAL_TIMEOUT`), the first import may still have finished building.
+**Fix:** Before retrying, take a screenshot (`figma_capture_screenshot`) or look at the page. To remove the extra copy, delete its Section (named "HTML import · …" by default); if you imported into your own frame with `placement.parentId`, delete only the imported frames, not your container. A second call while an import is still running answers `BUSY` instead of starting another.
+
 ---
 
 ### The Simplest Workflow - No Navigation Needed!
@@ -477,6 +521,18 @@ FIGMA_MCP_HTTP_TOKEN=change-me
 
 # Personal Access Token for the Figma REST API (local mode only)
 FIGMA_ACCESS_TOKEN=figd_xxx
+
+# Web page import (figma_import_html, Local Mode)
+# Browser executable (default: found in the usual install locations)
+FIGMA_HTML_IMPORT_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# Extra Chrome switches, space-separated (isolation-changing switches are ignored)
+FIGMA_HTML_IMPORT_BROWSER_ARGS=--lang=de-DE
+# Folders whose files may be imported as file:// URLs (off when unset; ";" on Windows)
+FIGMA_HTML_IMPORT_FILE_ROOTS=/Users/me/sites:/Users/me/prototypes
+# Attach mode (opt-in): capture in your own Chrome, started with --remote-debugging-port=9222 on a separate profile
+# FIGMA_HTML_IMPORT_CDP_URL=http://127.0.0.1:9222
+# With attach mode, allow click/type/press actions in that signed-in session (off by default)
+# FIGMA_HTML_IMPORT_CDP_ALLOW_ACTIONS=1
 
 # Node environment
 NODE_ENV=production

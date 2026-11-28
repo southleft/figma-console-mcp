@@ -33,6 +33,8 @@ export interface Env {
 	FIGMA_OAUTH_CLIENT_ID?: string; // OAuth client ID for user authentication
 	FIGMA_OAUTH_CLIENT_SECRET?: string; // OAuth client secret for token exchange
 	CANONICAL_ORIGIN?: string; // Canonical origin for OAuth redirect URIs (e.g., https://figma-console-mcp.southleft.com)
+	HTML_IMPORT_CLOUD?: string; // "off" turns figma_import_html off on this server
+	HTML_IMPORT_DAILY_LIMIT?: string; // figma_import_html calls per signed-in user per UTC day (default 25)
 }
 
 /**

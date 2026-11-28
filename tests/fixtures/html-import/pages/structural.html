@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Structural selectors fixture</title>
+<style>
+	body { margin: 0; padding: 20px; font: 16px/1.5 Arial, sans-serif; }
+	.space-y-4 > * + * { margin-top: 16px; }
+	.space-y-4 > * { height: 40px; background: rgb(243, 244, 246); }
+	.card > p:first-child { color: rgb(220, 38, 38); margin-top: 0; }
+	.card > p:empty { display: none; }
+</style>
+</head>
+<body>
+<div class="space-y-4" id="list"><div>One</div><div>Two</div><div>Three</div></div>
+<div class="card"><p>First paragraph</p><p>Second</p><p></p></div>
+</body>
+</html>
