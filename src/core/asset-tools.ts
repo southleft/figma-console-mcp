@@ -69,7 +69,7 @@ import {
 	formatMB,
 	scaledTimeout,
 } from "./assets/limits.js";
-import { SVG_CHECKPOINT_BODY, SVG_CONTAINER_BODY, SVG_IMPORT_BODY, SVG_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
+import { LIBRARY_IMPORT_STALL_TEXT, SVG_CHECKPOINT_BODY, SVG_CONTAINER_BODY, SVG_IMPORT_BODY, SVG_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
 import {
 	Budget,
 	type BridgeOutcome,
@@ -706,6 +706,9 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 	let chunkIndex = 0;
 	const sentKeys = new Set<string>();
 	let inFlight: string[] = [];
+	// Set when a batch failed because Figma never finished importing the color variable: the
+	// batches after it would each wait as long, so they aren't sent.
+	let libraryStalled = false;
 
 	const editorMode = (EDITOR_SUPPORT as Record<string, { importMode: "frame" | "group" }>)[pre.editorType]?.importMode ?? "frame";
 	const colorOpts = n.color
@@ -760,6 +763,20 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 			};
 		}
 		if (!chunks) chunks = buildChunks(groups, n);
+		if (libraryStalled) {
+			for (; chunkIndex < chunks.length; chunkIndex++) {
+				for (const k of chunks[chunkIndex].keys) {
+					const it = byKey.get(k);
+					if (it && !it.status)
+						Object.assign(it, {
+							status: "failed",
+							stage: "import",
+							reason: "Not sent: Figma's team library didn't finish importing the color variable for an earlier batch, so nothing in this one was changed either. Try again in a moment, or use a local variable or color.value.",
+						});
+				}
+			}
+			return null;
+		}
 		if (chunkIndex >= chunks.length) return null;
 		const chunk = chunks[chunkIndex];
 		const final = chunkIndex === chunks.length - 1;
@@ -878,6 +895,7 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 			if (outcome.kind === "scriptError") Object.assign(it, { status: "failed", stage: "import", reason: `Figma reported an error for this batch: ${outcome.error}` });
 			else Object.assign(it, { status: "unknown", stage: "import", reason: "Figma didn't answer in time; this SVG may still be importing." });
 		}
+		if (outcome.kind === "scriptError" && outcome.error.includes(LIBRARY_IMPORT_STALL_TEXT)) libraryStalled = true;
 	};
 
 	const phase = await runWritePhase({ budget, signal, next, onOutcome });

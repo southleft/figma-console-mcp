@@ -10,6 +10,7 @@ import {
 	SVG_CONTAINER_BODY,
 	SVG_IMPORT_BODY,
 	SVG_PREFLIGHT_BODY,
+	LIBRARY_IMPORT_STALL_TEXT,
 	assetScript,
 	sandboxSafeJson,
 } from "../../src/core/assets/plugin-scripts";
@@ -1358,5 +1359,9 @@ describe("team library that never answers", () => {
 		expect(fake.currentPage.children.length).toBe(before);
 		// The busy marker is released, so the next run can start.
 		expect((globalThis as any).__figmaConsoleSvgImport).toBeUndefined();
+	});
+
+	it("the import body spells the stall text the write phase matches", () => {
+		expect(SVG_IMPORT_BODY).toContain(`"${LIBRARY_IMPORT_STALL_TEXT} within "`);
 	});
 });

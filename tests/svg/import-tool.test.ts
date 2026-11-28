@@ -314,6 +314,33 @@ describe("chunking", () => {
 	});
 });
 
+describe("a team library that never answers", () => {
+	it("stops after the first batch whose color-variable import stalls, instead of waiting once per batch", async () => {
+		process.env.FIGMA_CONSOLE_ASSET_TIMEOUT_SCALE = "0.05";
+		const fake = new FakeFigma();
+		fake.libraryCollections = [{ key: "LC", name: "Brand", libraryName: "Brand DS", vars: [{ key: "LIBKEY", name: "icon/default", resolvedType: "COLOR" }] }];
+		const importCalls: string[] = [];
+		const base = fake.api.bind(fake);
+		fake.api = () => {
+			const a = base();
+			a.variables.importVariableByKeyAsync = (key: string) => (importCalls.push(key), new Promise(() => {}));
+			return a;
+		};
+		const { conn, tool } = setup({ fake });
+		const t0 = Date.now();
+		const b = body(await tool({ svgs: Array.from({ length: 120 }, (_, i) => ({ markup: iconN(i), name: `n${i}` })), layout: { container: "none" }, color: { variableKey: "LIBKEY" } }));
+		// One batch waited (0.5 s at this scale); the other two were never sent.
+		expect(Date.now() - t0).toBeLessThan(5000);
+		expect(importCalls).toEqual(["LIBKEY"]);
+		expect(conn.labels()).toEqual(["Import SVG: check target", "Import SVG (50 items)"]);
+		expect(b.summary.created ?? 0).toBe(0);
+		expect(fake.currentPage.children).toHaveLength(0);
+		const reasons = new Set((b.results ?? b.items ?? []).map((r: any) => r.reason));
+		expect([...reasons].some((r) => String(r).includes("didn't finish importing the color variable within 1 s"))).toBe(true);
+		expect([...reasons].some((r) => String(r).startsWith("Not sent: Figma's team library didn't finish importing the color variable"))).toBe(true);
+	});
+});
+
 describe("files", () => {
 	it("reads paths and a directory page; files beyond the 64 MiB budget go to remaining at a group boundary", async () => {
 		const MiB = 1024 * 1024;

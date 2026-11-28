@@ -49,6 +49,13 @@ export function assetScript(label: string, payload: unknown, body: string): stri
 	return `// ${label}\nconst P = ${sandboxSafeJson(JSON.stringify(payload))};\n${body}`;
 }
 
+/**
+ * How the import step's error starts when importVariableByKeyAsync never answered. The write
+ * phase matches it to stop sending batches that would wait just as long (IMPORT_MAIN spells it
+ * out, since bodies can't interpolate; a test keeps the two equal).
+ */
+export const LIBRARY_IMPORT_STALL_TEXT = "Figma's team library didn't finish importing the color variable";
+
 /** Helpers shared by every import script (spec §2.9.1). Function declarations, so order doesn't matter. */
 export const SVG_HELPERS = String.raw`
 function msg(e) { return e && e.message ? e.message : String(e); }
@@ -372,9 +379,9 @@ if (P.matches.length) {
     index.get(n.name).push(n);
   }
   let counted = 0;
-  const deadline = Date.now() + 10000;
+  const countUntil = Date.now() + 10000;
   async function risk(target, publishTarget, cache) {
-    if (counted >= P.maxCounted || Date.now() >= deadline) return { instanceCount: null, publish: 'UNKNOWN', counted: false };
+    if (counted >= P.maxCounted || Date.now() >= countUntil) return { instanceCount: null, publish: 'UNKNOWN', counted: false };
     counted++;
     const inst = await within(target.getInstancesAsync(), 5000, null);
     let publish = cache ? cache.v : undefined;

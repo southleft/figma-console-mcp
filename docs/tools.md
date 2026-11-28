@@ -2069,7 +2069,7 @@ figma_get_library_variables({
 **Parameters:**
 - `libraryName` (optional): Case-insensitive substring filter on the source library's name
 - `collectionName` (optional): Case-insensitive substring filter on the collection name within a library
-- `resolvedType` (optional, `"COLOR" | "FLOAT" | "STRING" | "BOOLEAN"`): Filter to a single token type. Auto-prunes empty collections after filtering.
+- `resolvedType` (optional, `"COLOR" | "FLOAT" | "STRING" | "BOOLEAN"`): Filter to a single token type. Auto-prunes empty collections after filtering; a collection Figma didn't answer for is kept (marked `timedOut`), since its variables are unknown rather than absent.
 
 **Returns:**
 - `summary`: `{ totalCollections, totalVariables }`, plus `unreadCollections` when Figma didn't answer for some collections

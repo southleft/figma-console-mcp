@@ -432,15 +432,6 @@ export function registerLibraryTools(
 // figma.variables.* APIs and returns a plain JSON-serializable result.
 
 /**
- * JSON-stringify a value safely, returning a fallback on failure.
- * Used inside the Plugin sandbox script to defend against unserializable
- * objects (e.g., live Variable nodes returned by importVariableByKeyAsync).
- */
-function safeKey(value: string): string {
-	return JSON.stringify(value);
-}
-
-/**
  * Unwrap the Desktop Bridge envelope around an executeCodeViaUI() result.
  *
  * The bridge resolves to `{ success, result }` (built by handleResult() in
@@ -565,7 +556,7 @@ export function buildLibraryVariablesScript(
 							} catch (innerErr) {
 								const timedOut = !!(innerErr && innerErr.message === TIMEOUT);
 								out[i] = Object.assign(base, timedOut
-									? { timedOut: true, error: 'Figma\\'s team library didn\\'t answer within ' + Math.round(ms / 1000) + ' s, so this collection\\'s variables aren\\'t listed.' }
+									? { timedOut: true, error: 'Figma\\'s team library didn\\'t answer within ' + Math.max(1, Math.ceil(ms / 1000)) + ' s, so this collection\\'s variables aren\\'t listed.' }
 									: { error: innerErr && innerErr.message ? innerErr.message : String(innerErr) },
 									{ variables: [], variableCount: 0 });
 							}
@@ -608,7 +599,7 @@ export function buildImportLibraryVariableScript(
 					} catch (e) {
 						clearTimeout(timer);
 						if (e && e.message === TIMEOUT) {
-							return { __error: 'Figma didn\\'t finish importing the variable within ${Math.round(importMs / 1000)} s.', __timedOut: true };
+							return { __error: 'Figma didn\\'t finish importing the variable within ${Math.max(1, Math.ceil(importMs / 1000))} s.', __timedOut: true };
 						}
 						return { __error: (e && e.message) ? e.message : String(e) };
 					}
@@ -729,8 +720,9 @@ export function registerLibraryVariableTools(
 							c.collectionName.toLowerCase().includes(needle),
 					);
 				}
-				// Collections Figma didn't answer for in time, before the type
-				// filter drops them for having no variables.
+				// Collections Figma didn't answer for in time. The type filter keeps
+				// them (their variables are unknown, not absent), so totalCollections
+				// counts the same collections with or without it.
 				const unread = collections.filter((c: any) => c && c.timedOut === true);
 				if (resolvedType) {
 					collections = collections.map((c: any) => ({
@@ -739,7 +731,7 @@ export function registerLibraryVariableTools(
 							(v: any) => v.resolvedType === resolvedType,
 						),
 					}));
-					collections = collections.filter((c: any) => c.variables.length > 0);
+					collections = collections.filter((c: any) => c.variables.length > 0 || c.timedOut === true);
 					// Refresh counts after filtering
 					collections.forEach((c: any) => {
 						c.variableCount = c.variables.length;

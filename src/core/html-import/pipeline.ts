@@ -302,6 +302,15 @@ function bounded(c: Ctx, stageMs: number): number {
 	return Math.max(1000, Math.min(stageMs, remaining(c)));
 }
 
+/**
+ * The probe's team-library budget: the time its bridge timeout adds for library work, but never
+ * so much that the library work outlasts a bridge timeout bounded() shortened, leaving 5 s for the
+ * rest of the probe.
+ */
+export function probeLibraryBudgetMs(libraryExtraMs: number, probeTimeoutMs: number): number {
+	return Math.min(libraryExtraMs, Math.max(1000, probeTimeoutMs - 5000));
+}
+
 export async function runImport(
 	raw: unknown,
 	deps: PipelineDeps,
@@ -544,7 +553,6 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 				effectStyles: ds.effectStyles,
 				importLibrary,
 				maxLibraryVariables: ds.maxLibraryVariables,
-				libraryBudgetMs: L.probeLibraryExtraMs,
 			};
 		if (o.ds?.importLibrary && attachConfirm) {
 			// The fonts and placement come from this first probe; the second only adds the variables.
@@ -552,13 +560,15 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 			o.ds = { ...o.ds, importLibrary: false };
 		}
 		if (o.ds?.importLibrary) s.library = {};
+		const probeMs = bounded(
+			c,
+			L.probeTimeoutMs + (o.ds?.importLibrary ? L.probeLibraryExtraMs : 0),
+		);
+		if (o.ds) o.ds.libraryBudgetMs = probeLibraryBudgetMs(L.probeLibraryExtraMs, probeMs);
 		try {
 			probe = await runPluginScript<ProbeResult>(connector, PROBE_SCRIPT(o), {
 				stage: "PROBE",
-				timeoutMs: bounded(
-					c,
-					L.probeTimeoutMs + (o.ds?.importLibrary ? L.probeLibraryExtraMs : 0),
-				),
+				timeoutMs: probeMs,
 				...(routeKey ? { fileKey: routeKey } : {}),
 				...(req.placement.parentId ? { parentId: req.placement.parentId } : {}),
 				signal: c.signal,
@@ -610,16 +620,20 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 			check(c);
 			s.library = {};
 			let lib: ProbeResult;
+			const libProbeMs = bounded(c, L.probeTimeoutMs + L.probeLibraryExtraMs);
 			try {
 				lib = await runPluginScript<ProbeResult>(
 					connector,
 					PROBE_SCRIPT({
 						...deferredLibrary,
+						...(deferredLibrary.ds
+							? { ds: { ...deferredLibrary.ds, libraryBudgetMs: probeLibraryBudgetMs(L.probeLibraryExtraMs, libProbeMs) } }
+							: {}),
 						expect: { fileKey: probe.fileKey, fileName: probe.fileName },
 					}),
 					{
 						stage: "PROBE",
-						timeoutMs: bounded(c, L.probeTimeoutMs + L.probeLibraryExtraMs),
+						timeoutMs: libProbeMs,
 						// The probed file, never whichever is active after the dialog.
 						...(pinnedKey ? { fileKey: pinnedKey } : {}),
 						probedFileName: probe.fileName,

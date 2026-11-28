@@ -977,7 +977,8 @@ describe("Library Variable Tools — team library that never answers", () => {
 			expect(r[0]).toMatchObject({ collectionName: "Colors", variableCount: 1, variables: [{ key: "k-bg" }] });
 			expect(r[2]).toMatchObject({ libraryName: "Northright", variableCount: 1 });
 			expect(r[1]).toMatchObject({ timedOut: true, variableCount: 0, variables: [] });
-			expect(r[1].error).toMatch(/didn't answer within/);
+			// Never "within 0 s", however little budget the read had left.
+			expect(r[1].error).toMatch(/didn't answer within 1 s/);
 			expect(r[0].timedOut).toBeUndefined();
 		});
 
@@ -1016,7 +1017,7 @@ describe("Library Variable Tools — team library that never answers", () => {
 
 		it("gives up on an import that never answers", async () => {
 			const r = await runPluginScript(buildImportLibraryVariableScript("k-bg", 40), { variables: { importVariableByKeyAsync: never } });
-			expect(r).toEqual({ __error: "Figma didn't finish importing the variable within 0 s.", __timedOut: true });
+			expect(r).toEqual({ __error: "Figma didn't finish importing the variable within 1 s.", __timedOut: true });
 		});
 	});
 
@@ -1065,8 +1066,10 @@ describe("Library Variable Tools — team library that never answers", () => {
 			const result = await settleWithin(server._getTool("figma_get_library_variables").handler({ resolvedType: "COLOR" }), LIBRARY_LOOKUP_LIMITS.collectionMs);
 			const data = parseResult(result);
 			expect(result.isError).toBeUndefined();
-			expect(data.collections.map((c: any) => c.collectionKey)).toEqual(["C1", "C3"]);
-			expect(data.summary).toEqual({ totalCollections: 2, totalVariables: 2, unreadCollections: 1 });
+			// The type filter keeps the unread collection: its variables are unknown, not absent.
+			expect(data.collections.map((c: any) => c.collectionKey)).toEqual(["C1", "C2", "C3"]);
+			expect(data.collections[1]).toMatchObject({ timedOut: true, variables: [] });
+			expect(data.summary).toEqual({ totalCollections: 3, totalVariables: 2, unreadCollections: 1 });
 			expect(data.warnings).toHaveLength(1);
 			expect(data.warnings[0]).toContain("1 collection (Altitude / Spacing)");
 			expect(data.warnings[0]).toContain("The other collections are complete");
