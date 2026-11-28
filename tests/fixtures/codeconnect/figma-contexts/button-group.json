@@ -1,0 +1,83 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:90",
+	"type": "COMPONENT_SET",
+	"name": "ButtonGroup",
+	"key": "btngroup",
+	"remote": false,
+	"publishStatus": "CURRENT",
+	"properties": [
+		{
+			"name": "Orientation",
+			"base": "Orientation",
+			"type": "VARIANT",
+			"defaultValue": "Horizontal",
+			"options": [
+				"Horizontal",
+				"Vertical"
+			]
+		}
+	],
+	"variantCount": 2,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Button",
+			"depth": 1,
+			"type": "INSTANCE",
+			"mainComponent": {
+				"id": "10:31",
+				"name": "Variant=Primary, Size=Medium, State=Default",
+				"key": "btn-1",
+				"remote": false,
+				"setId": "10:30",
+				"setName": "Button",
+				"setKey": "btnset"
+			}
+		},
+		{
+			"path": [],
+			"name": "Button",
+			"depth": 1,
+			"type": "INSTANCE",
+			"mainComponent": {
+				"id": "10:34",
+				"name": "Variant=Secondary, Size=Medium, State=Default",
+				"key": "btn-2",
+				"remote": false,
+				"setId": "10:30",
+				"setName": "Button",
+				"setKey": "btnset"
+			}
+		},
+		{
+			"path": [],
+			"name": "Button",
+			"depth": 1,
+			"type": "INSTANCE",
+			"mainComponent": {
+				"id": "10:31",
+				"name": "Variant=Primary, Size=Medium, State=Default",
+				"key": "btn-1",
+				"remote": false,
+				"setId": "10:30",
+				"setName": "Button",
+				"setKey": "btnset"
+			}
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Button"
+	],
+	"resolvedFrom": "set",
+	"source": "bridge",
+	"fileName": "Acme UI",
+	"defaultVariant": {
+		"id": "10:91",
+		"name": "Orientation=Horizontal",
+		"values": {
+			"Orientation": "Horizontal"
+		}
+	}
+}

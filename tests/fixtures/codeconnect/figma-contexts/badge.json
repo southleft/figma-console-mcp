@@ -1,0 +1,57 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:20",
+	"type": "COMPONENT",
+	"name": "Badge",
+	"key": "badge",
+	"remote": false,
+	"publishStatus": "CURRENT",
+	"properties": [
+		{
+			"name": "Variant",
+			"base": "Variant",
+			"type": "VARIANT",
+			"defaultValue": "Neutral",
+			"options": [
+				"Neutral",
+				"Success",
+				"Danger"
+			]
+		},
+		{
+			"name": "Label#21:1",
+			"base": "Label",
+			"type": "TEXT",
+			"defaultValue": "Badge",
+			"drives": [
+				{
+					"field": "characters",
+					"layerPath": [
+						"Label"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		}
+	],
+	"variantCount": 1,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Label",
+			"depth": 1,
+			"type": "TEXT",
+			"boundTo": {
+				"characters": "Label"
+			},
+			"characters": "Badge"
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Label"
+	],
+	"resolvedFrom": "component",
+	"source": "bridge",
+	"fileName": "Acme UI"
+}

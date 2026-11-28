@@ -1,0 +1,7 @@
+{
+	"name": "cc-fixture-react-noinclude",
+	"private": true,
+	"dependencies": {
+		"react": "^18.3.1"
+	}
+}

@@ -276,6 +276,16 @@ Run an accessibility check on this page and show me all WCAG violations
 Audit the Button component for accessibility completeness and color-blind safety
 ```
 
+### Code Connect (generate, map and audit in Local & Cloud Mode; publish in Local Mode)
+
+```
+Connect the Button component set to our React Button with Code Connect
+```
+
+```
+Implement this frame using the components Code Connect maps it to
+```
+
 ### Icons and Assets (Local & Cloud Mode; files and folders in Local Mode)
 
 ```
@@ -334,7 +344,7 @@ Figma Console MCP offers three connection tiers with different capabilities:
   </Accordion>
 
   <Accordion title="Does this replace Figma's official MCP server?">
-    No. They're complementary, and you can run both in the same client. Figma's official MCP server focuses on design-to-code context, Code Connect, and creating content in Figma. Figma Console MCP focuses on design-system operations: token sync, parity and accessibility checks, health audits, component documentation, and version history. See [Figma MCP vs. Figma Console MCP](/figma-mcp-vs-figma-console-mcp).
+    No. They're complementary, and you can run both in the same client. Figma's official MCP server focuses on design-to-code context and creating content in Figma. Figma Console MCP focuses on design-system operations: token sync, parity and accessibility checks, Code Connect files generated from your code, health audits, component documentation, and version history. See [Figma MCP vs. Figma Console MCP](/figma-mcp-vs-figma-console-mcp).
   </Accordion>
 
   <Accordion title="What AI assistants work with this?">

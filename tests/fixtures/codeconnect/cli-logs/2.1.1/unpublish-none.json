@@ -1,0 +1,14 @@
+{
+  "scenario": "unpublish-none",
+  "cliVersion": "2.1.1",
+  "args": [
+    "unpublish"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nUsing label React\nUnpublishing Code Connect files from Figma...\nNo Code Connect mappings were found to delete.\n"
+}

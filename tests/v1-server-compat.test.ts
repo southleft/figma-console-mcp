@@ -9,6 +9,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerSlotTools } from "../src/core/slot-tools";
 import { registerAssetTools } from "../src/core/asset-tools";
 import { registerDiagramTools } from "../src/core/diagram-tools";
+import { registerCodeConnectTools } from "../src/core/codeconnect-tools";
+import { CLOUD_FILES_HINT } from "../src/core/codeconnect/tool-env";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeConnector, makeFigma } from "./codeconnect/fake-figma";
+import { acmeDocument } from "./codeconnect/figma-doc";
+import { FIXTURES } from "./codeconnect/helpers";
 import { withToolIdentity } from "../src/core/identity";
 
 describe("v1 McpServer runs the v2-style shared tool modules", () => {
@@ -91,6 +98,46 @@ describe("v1 McpServer runs the v2-style shared tool modules", () => {
 		expect(dry.isError).toBeFalsy();
 		expect(JSON.parse((dry.content as Array<{ text: string }>)[0].text)).toMatchObject({ success: true, dryRun: true, kind: "sequence" });
 		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+
+		await client.close();
+		await server.close();
+	});
+
+	it("lists, validates and calls the Code Connect tools as Cloud registers them (inline files, no CLI tools)", async () => {
+		const server = new (withToolIdentity(McpServer))({ name: "cloud", version: "0" });
+		const connector = fakeConnector(makeFigma(acmeDocument()).figma);
+		registerCodeConnectTools(server as any, { isRemoteMode: true, getDesktopConnector: async () => connector });
+
+		const [ct, st] = InMemoryTransport.createLinkedPair();
+		await server.connect(st);
+		const client = new Client({ name: "c", version: "0" });
+		await client.connect(ct);
+
+		const { tools } = await client.listTools();
+		expect(tools.map((t) => t.name).sort()).toEqual(["figma_audit_code_connect", "figma_generate_code_connect", "figma_get_code_connect_map"]);
+		for (const t of tools) expect(t.inputSchema.type).toBe("object");
+		const text = (r: { content: unknown }) => JSON.parse((r.content as Array<{ text: string }>)[0].text);
+
+		// Schema validation, then the Cloud rules: nothing to read is CC_DOCS_REQUIRED, before Figma is contacted.
+		expect((await client.callTool({ name: "figma_generate_code_connect", arguments: { targets: [] } })).isError).toBe(true);
+		const none = await client.callTool({ name: "figma_get_code_connect_map", arguments: { nodeId: "20:2" } });
+		expect(none.isError).toBe(true);
+		expect(text(none)).toMatchObject({
+			code: "CC_DOCS_REQUIRED",
+			error: "Pass files: your Code Connect file contents (and figma.config.json).",
+			hint: CLOUD_FILES_HINT,
+		});
+		expect(JSON.stringify(text(none))).not.toMatch(/repoRoot/);
+		expect(connector.calls).toHaveLength(0);
+
+		// A real call on inline files: the instance maps to the Button template and renders.
+		const files = [
+			{ path: "figma.config.json", content: JSON.stringify({ codeConnect: { include: ["src/**/*.figma.ts"], label: "React" } }) },
+			{ path: "src/Button.figma.ts", content: readFileSync(join(FIXTURES, "golden", "Button.figma.ts"), "utf8") },
+		];
+		const map = await client.callTool({ name: "figma_get_code_connect_map", arguments: { nodeId: "20:2", files } });
+		expect(map.isError).toBeFalsy();
+		expect(text(map).instances[0].codeConnect).toMatchObject({ componentName: "Button", label: "React" });
 
 		await client.close();
 		await server.close();

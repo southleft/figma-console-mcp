@@ -11,6 +11,10 @@
  *
  * listLocal() and listCloud() register every parity module, as the entry
  * points do; each feature's cases filter to its own tools.
+ *
+ * Code Connect: generate, map and audit (src/core/codeconnect-tools.ts, Local
+ * and Cloud); preview, publish and unpublish (src/core/codeconnect-cli-tools.ts,
+ * Local only).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -28,6 +32,11 @@ import { registerAssetTools } from "../src/core/asset-tools";
 import { createNodeAssetFs } from "../src/core/assets/node-fs";
 import { DIAGRAM_TASK_TOOLS, registerDiagramTools } from "../src/core/diagram-tools";
 import { ProbeCache } from "../src/core/diagrams/pipeline";
+import { registerCodeConnectTools } from "../src/core/codeconnect-tools";
+import { registerCodeConnectCliTools } from "../src/core/codeconnect-cli-tools";
+import { createNodeExecPort } from "../src/core/codeconnect/exec-port";
+import { notConnectedHint } from "../src/core/codeconnect/figma-context";
+import { CLOUD_FILES_HINT, CLOUD_GENERATE_HINT } from "../src/core/codeconnect/tool-env";
 import { containsAnyTypeSchema } from "./helpers/schema";
 import { FakeFigJam } from "./diagrams/fake-figjam";
 
@@ -608,5 +617,292 @@ describe("diagrams: Local/Cloud boundary", () => {
 				expect({ what, word, found: text.includes(word) }).toEqual({ what, word, found: false });
 			}
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Code Connect: figma_generate_code_connect, figma_get_code_connect_map and
+// figma_audit_code_connect (src/core/codeconnect-tools.ts, Local + Cloud);
+// figma_preview_code_connect, figma_publish_code_connect and
+// figma_unpublish_code_connect (src/core/codeconnect-cli-tools.ts, Local only).
+// ---------------------------------------------------------------------------
+
+const CC_CLOUD_TOOLS = ["figma_audit_code_connect", "figma_generate_code_connect", "figma_get_code_connect_map"];
+const CC_CLI_TOOLS = ["figma_preview_code_connect", "figma_publish_code_connect", "figma_unpublish_code_connect"];
+const CC_TOOLS = [...CC_CLOUD_TOOLS, ...CC_CLI_TOOLS].sort();
+
+/** As src/local.ts registers them: the process port injected, no default repo, no token. */
+async function listLocalCc(): Promise<{ tools: Listed[]; server: any; close: () => Promise<void> }> {
+	const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
+	const deps = {
+		getDesktopConnector: async () => ({ executeCodeViaUI: jest.fn() }),
+		isRemoteMode: false,
+		ports: { exec: createNodeExecPort },
+		envRoot: () => undefined,
+		getToken: () => undefined,
+	};
+	registerCodeConnectTools(server, deps);
+	registerCodeConnectCliTools(server, deps);
+	registerToolsetTools(server as any);
+	expect(applyToolAnnotations(server)).toEqual([]);
+	const [ct, st] = InMemoryTransport.createLinkedPair();
+	await server.connect(st);
+	const client = new Client({ name: "c", version: "0" });
+	await client.connect(ct);
+	const { tools } = await client.listTools();
+	return {
+		tools: tools as Listed[],
+		server,
+		close: async () => {
+			await client.close();
+			await server.close();
+		},
+	};
+}
+
+/** As src/index.ts registers them: v1 SDK, isRemoteMode, no ports, no CLI tools. */
+async function listCloudCc(connector: unknown = { executeCodeViaUI: jest.fn() }) {
+	const server = new (withToolIdentity(V1McpServer))({ name: "cloud", version: "0" });
+	registerCodeConnectTools(server as any, { isRemoteMode: true, getDesktopConnector: async () => connector as any });
+	applyToolAnnotations(server);
+	const [ct, st] = V1InMemory.createLinkedPair();
+	await server.connect(st);
+	const client = new V1Client({ name: "c", version: "0" });
+	await client.connect(ct);
+	const { tools } = await client.listTools();
+	return {
+		tools: tools as unknown as Listed[],
+		client,
+		close: async () => {
+			await client.close();
+			await server.close();
+		},
+	};
+}
+
+const ccText = (res: { content: unknown }) => JSON.parse((res.content as Array<{ text: string }>)[0].text);
+
+describe("Code Connect: registration", () => {
+	it("Local registers the six tools, all classified", async () => {
+		const { tools, close } = await listLocalCc();
+		expect(tools.map((t) => t.name).filter((n) => CC_TOOLS.includes(n)).sort()).toEqual(CC_TOOLS);
+		await close();
+	});
+
+	it("the CLI tools refuse to register in Cloud Mode even if called", () => {
+		const names: string[] = [];
+		registerCodeConnectCliTools({ registerTool: (n: string) => names.push(n) } as never, { isRemoteMode: true });
+		expect(names).toEqual([]);
+	});
+
+	it("Cloud registers only generate, map and audit on the v1 SDK, and a bad argument returns isError for each", async () => {
+		const connector = { executeCodeViaUI: jest.fn() };
+		const { tools, client, close } = await listCloudCc(connector);
+		expect(tools.map((t) => t.name).sort()).toEqual(CC_CLOUD_TOOLS);
+		for (const name of CC_CLI_TOOLS) expect(tools.map((t) => t.name)).not.toContain(name);
+		const BAD: Record<string, Record<string, unknown>> = {
+			figma_generate_code_connect: { targets: [] },
+			figma_get_code_connect_map: { maxInstances: 0 },
+			figma_audit_code_connect: { failOn: "sometimes" },
+		};
+		for (const name of CC_CLOUD_TOOLS) {
+			const res = await client.callTool({ name, arguments: BAD[name] });
+			expect({ name, isError: res.isError }).toEqual({ name, isError: true });
+		}
+		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+		await close();
+	});
+
+	it("both Cloud paths in src/index.ts register generate/map/audit in Cloud form; the CLI module is never imported", () => {
+		const src = readFileSync(resolve(root, "src/index.ts"), "utf8");
+		const calls = [...src.matchAll(/registerCodeConnectTools\(([\s\S]*?)\);/g)].map((m) => m[1]);
+		expect(calls).toHaveLength(2); // Durable Object /sse and stateless /mcp
+		for (const c of calls) {
+			expect(c).toContain("isRemoteMode: true");
+			expect(c).not.toMatch(/\bports\s*:|\bexec\s*:|\bfs\s*:/);
+		}
+		const mcpStart = src.indexOf('if (url.pathname === "/mcp")');
+		const mcpEnd = src.indexOf("statelessServer.connect(", mcpStart);
+		expect(src.slice(mcpStart, mcpEnd)).toContain("registerCodeConnectTools(statelessServer");
+		expect(src).not.toMatch(/codeconnect-cli-tools|registerCodeConnectCliTools|codeconnect\/exec-port/);
+		const cloud = cloudToolNames();
+		for (const name of CC_CLOUD_TOOLS) expect({ name, cloud: cloud.has(name) }).toEqual({ name, cloud: true });
+		for (const name of CC_CLI_TOOLS) expect({ name, cloud: cloud.has(name) }).toEqual({ name, cloud: false });
+	});
+
+	it("Local registers both modules with the process port before annotations, tasks and toolsets, and kills CLI children on shutdown", () => {
+		const src = readFileSync(resolve(root, "src/local.ts"), "utf8");
+		for (const call of ["registerCodeConnectTools(server, ccDeps)", "registerCodeConnectCliTools(server, ccDeps)"]) {
+			const at = src.indexOf(call);
+			expect({ call, found: at > 0 }).toEqual({ call, found: true });
+			for (const marker of ["registerToolsetTools(server", "applyToolAnnotations(server)", "enableTasksForTools(server", "applyToolsets(server"]) {
+				expect({ call, marker, after: src.indexOf(marker) > at }).toEqual({ call, marker, after: true });
+			}
+		}
+		const deps = src.slice(src.indexOf("const ccDeps = {"), src.indexOf("registerCodeConnectTools(server, ccDeps)"));
+		expect(deps).toContain("isRemoteMode: false");
+		expect(deps).toContain("ports: { exec: createNodeExecPort }");
+		expect(deps).toContain("getConnectedFiles: () => this.wsServer?.getConnectedFiles() ?? []");
+		const shutdown = src.slice(src.indexOf("async shutdown(): Promise<void> {"));
+		const kill = shutdown.indexOf("killAllCliChildren();");
+		expect(kill).toBeGreaterThan(shutdown.indexOf("defaultTaskStore.abortAll();"));
+		expect(kill).toBeLessThan(shutdown.indexOf("await this.wsServer.stop();"));
+	});
+});
+
+describe("Code Connect: schemas", () => {
+	it("are Gemini-safe in both modes (no propertyNames, no z.any()-shaped nodes)", async () => {
+		const local = await listLocalCc();
+		const cloud = await listCloudCc();
+		for (const tools of [local.tools, cloud.tools]) {
+			for (const t of tools.filter((x) => CC_TOOLS.includes(x.name))) {
+				expect(JSON.stringify(t.inputSchema)).not.toContain("propertyNames");
+				expect({ name: t.name, issues: containsAnyTypeSchema(t.inputSchema) }).toEqual({ name: t.name, issues: [] });
+			}
+		}
+		await local.close();
+		await cloud.close();
+	});
+
+	it("Cloud schemas leave out the repository and write fields; fileKey stays because it works in Cloud", async () => {
+		const LOCAL_ONLY = ["fileKey", "repoRoot", "project", "paths", "directory", "outputDir", "overwrite", "write", "manifestPath", "contractsDir"];
+		// fileKey picks the Figma file: in Cloud the paired plugin is checked against it, else the file is read over REST.
+		const EXCEPTIONS: Record<string, string[]> = {
+			figma_generate_code_connect: ["fileKey"],
+			figma_get_code_connect_map: ["fileKey"],
+			figma_audit_code_connect: ["fileKey"],
+		};
+		const fieldsOf = (schema: any): string[] =>
+			Object.keys(schema?.properties ?? {}).filter((k) => LOCAL_ONLY.includes(k)).sort();
+		const { tools, client, close } = await listCloudCc();
+		for (const t of tools) expect({ name: t.name, localOnly: fieldsOf(t.inputSchema) }).toEqual({ name: t.name, localOnly: EXCEPTIONS[t.name] });
+		// Nothing nested carries them either (targets[] has nodeId/figmaUrl/codeComponent/propMap/outputPath).
+		const generate = tools.find((t) => t.name === "figma_generate_code_connect")?.inputSchema as any;
+		expect(fieldsOf(generate.properties.targets.items)).toEqual([]);
+		// Local keeps them.
+		const local = await listLocalCc();
+		const localGenerate = local.tools.find((t) => t.name === "figma_generate_code_connect")?.inputSchema as any;
+		expect(fieldsOf(localGenerate)).toEqual(["contractsDir", "fileKey", "manifestPath", "overwrite", "project", "repoRoot", "write"]);
+		await local.close();
+
+		// A client that sends repoRoot anyway never reaches a repository: the field is dropped and the
+		// call asks for files, in Cloud words.
+		const res = await client.callTool({ name: "figma_get_code_connect_map", arguments: { nodeId: "1:2", repoRoot: "/tmp/repo" } });
+		expect(res.isError).toBe(true);
+		expect(ccText(res)).toMatchObject({
+			code: "CC_DOCS_REQUIRED",
+			error: "Pass files: your Code Connect file contents (and figma.config.json).",
+			hint: CLOUD_FILES_HINT,
+		});
+		const audit = await client.callTool({ name: "figma_audit_code_connect", arguments: { repoRoot: "/tmp/repo" } });
+		expect(ccText(audit)).toMatchObject({ code: "CC_DOCS_REQUIRED", hint: CLOUD_FILES_HINT });
+		const gen = await client.callTool({ name: "figma_generate_code_connect", arguments: { targets: [{ nodeId: "1:2" }], repoRoot: "/tmp/repo", write: true } });
+		expect(ccText(gen).code).toBe("CC_DOCS_REQUIRED");
+		expect(ccText(gen).error).toMatch(/^Pass codeSource/);
+		expect(ccText(gen).hint).toBe(CLOUD_GENERATE_HINT);
+		// Neither the errors nor the listing name a Local-only field or setting.
+		for (const r of [res, audit, gen]) expect(JSON.stringify(ccText(r))).not.toMatch(/repoRoot|FIGMA_CODE_CONNECT_ROOT|FIGMA_ACCESS_TOKEN/);
+		for (const t of tools) {
+			expect({ name: t.name, listing: JSON.stringify({ d: t.description, s: t.inputSchema }).match(/repoRoot|FIGMA_CODE_CONNECT_ROOT|FIGMA_ACCESS_TOKEN/g) }).toEqual({
+				name: t.name,
+				listing: null,
+			});
+		}
+		await close();
+	});
+
+	it("Cloud's not-connected errors name pairing and the sign-in, not FIGMA_ACCESS_TOKEN", async () => {
+		// No bridge reachable and no REST access: the call fails before anything is read.
+		const { client, close } = await listCloudCc(null);
+		const files = [{ path: "src/Button.figma.ts", content: "// url=https://www.figma.com/design/abc/x?node-id=1-2\nimport figma from 'figma'\nexport default { example: figma.code`<Button />` }" }];
+		const res = await client.callTool({ name: "figma_get_code_connect_map", arguments: { nodeId: "1:2", files } });
+		expect(ccText(res)).toMatchObject({ code: "CC_NOT_CONNECTED", hint: notConnectedHint({ isRemoteMode: true }) });
+		expect(JSON.stringify(ccText(res))).not.toMatch(/FIGMA_ACCESS_TOKEN/);
+		expect(notConnectedHint({ isRemoteMode: true })).toContain("figma_pair_plugin");
+		expect(notConnectedHint({ isRemoteMode: false })).toContain("FIGMA_ACCESS_TOKEN");
+		await close();
+	});
+});
+
+describe("Code Connect: hints, figma_call, toolsets, tasks", () => {
+	it("hints follow the tool kinds; all six are open world", async () => {
+		const { tools, close } = await listLocalCc();
+		const hints = Object.fromEntries(tools.filter((t) => CC_TOOLS.includes(t.name)).map((t) => [t.name, t.annotations]));
+		for (const name of ["figma_get_code_connect_map", "figma_audit_code_connect"]) {
+			expect({ name, ...hints[name] }).toMatchObject({ name, readOnlyHint: true, destructiveHint: false, openWorldHint: true });
+		}
+		expect(hints.figma_generate_code_connect).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true });
+		for (const name of CC_CLI_TOOLS) {
+			expect({ name, ...hints[name] }).toMatchObject({ name, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+		}
+		await close();
+	});
+
+	it("figma_call refuses generate and the three CLI tools, and runs map and audit", async () => {
+		const { server, close } = await listLocalCc();
+		applyToolsets(server, new Set(["core", "codeconnect"]));
+		const reg = server._registeredTools;
+		const call = async (tool: string, args = "{}") => {
+			const res = await reg.figma_call.handler({ tool, arguments: args }, {});
+			return JSON.parse(res.content[0].text);
+		};
+		for (const tool of ["figma_generate_code_connect", ...CC_CLI_TOOLS]) {
+			expect({ tool, error: (await call(tool, '{"mode":"files"}')).error }).toEqual({ tool, error: expect.stringMatching(/can delete or overwrite/) });
+		}
+		// Reaches each read tool's own handler (nothing to read without a repo or files), so figma_call ran it.
+		for (const tool of ["figma_get_code_connect_map", "figma_audit_code_connect"]) {
+			expect({ tool, code: (await call(tool)).code }).toEqual({ tool, code: "CC_DOCS_REQUIRED" });
+		}
+		await close();
+	});
+
+	it("figma_enable_toolsets names the four Code Connect tools that must be called by name", async () => {
+		const { server, close } = await listLocalCc();
+		applyToolsets(server, new Set(["core"]));
+		for (const name of CC_TOOLS) expect({ name, enabled: server._registeredTools[name].enabled }).toEqual({ name, enabled: false });
+		const res = await server._registeredTools.figma_enable_toolsets.handler({ toolsets: ["codeconnect"] }, {});
+		const body = JSON.parse(res.content[0].text);
+		expect(body.tools.sort()).toEqual(CC_TOOLS);
+		expect(body.note).toContain(
+			"figma_generate_code_connect, figma_preview_code_connect, figma_publish_code_connect and figma_unpublish_code_connect can delete or overwrite, so they can't run through figma_call.",
+		);
+		expect(body.note).toContain("include codeconnect in FIGMA_TOOLSETS");
+		await close();
+	});
+
+	it("run their MCP tasks in the handler, so none is in LOCAL_TASK_TOOLS (no double wrap)", () => {
+		for (const name of CC_TOOLS) expect(LOCAL_TASK_TOOLS).not.toContain(name);
+		const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
+		const deps = { isRemoteMode: false, ports: { exec: createNodeExecPort }, envRoot: () => undefined };
+		registerCodeConnectTools(server, deps);
+		registerCodeConnectCliTools(server, deps);
+		expect(enableTasksForTools(server, LOCAL_TASK_TOOLS, { store: new TaskStore() }).filter((n) => CC_TOOLS.includes(n))).toEqual([]);
+	});
+});
+
+describe("Code Connect: Local/Cloud boundary", () => {
+	it("the Worker entry reaches the shared module but never the CLI tools or the process port", () => {
+		const fromWorker = reachableFrom("src/index.ts");
+		expect(fromWorker.has("src/core/codeconnect-tools.ts")).toBe(true); // sanity: the walk reaches the module
+		for (const file of ["src/core/codeconnect-cli-tools.ts", "src/core/codeconnect/exec-port.ts", "src/core/codeconnect/cli-workspace.ts"]) {
+			expect({ file, reached: fromWorker.has(file) }).toEqual({ file, reached: false });
+		}
+		const fromLocal = reachableFrom("src/local.ts");
+		for (const file of ["src/core/codeconnect-tools.ts", "src/core/codeconnect-cli-tools.ts", "src/core/codeconnect/exec-port.ts"]) {
+			expect({ file, reached: fromLocal.has(file) }).toEqual({ file, reached: true });
+		}
+	});
+
+	it("Cloud descriptions and schemas name only tools Cloud registers, and no toolset settings", async () => {
+		const cloud = cloudToolNames();
+		const { tools, close } = await listCloudCc();
+		for (const t of tools) {
+			const text = JSON.stringify({ d: t.description, s: t.inputSchema });
+			expect({ name: t.name, notInCloud: toolNamesIn(text).filter((n) => !cloud.has(n)) }).toEqual({ name: t.name, notInCloud: [] });
+			for (const word of ["figma_enable_toolsets", "figma_call", "FIGMA_TOOLSETS", ...CC_CLI_TOOLS]) {
+				expect({ name: t.name, word, found: text.includes(word) }).toEqual({ name: t.name, word, found: false });
+			}
+		}
+		await close();
 	});
 });

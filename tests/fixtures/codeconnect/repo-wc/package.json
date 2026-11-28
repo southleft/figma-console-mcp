@@ -1,0 +1,8 @@
+{
+	"name": "cc-fixture-wc",
+	"private": true,
+	"customElements": "custom-elements.json",
+	"dependencies": {
+		"lit": "^3.1.0"
+	}
+}

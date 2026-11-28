@@ -163,6 +163,14 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
 	// Writes markdown to outputPath when given; otherwise returns it.
 	figma_generate_component_doc: "file",
 
+	// ── Code Connect ─────────────────────────────────────────────────────────
+	figma_generate_code_connect: "file", // writes .figma.ts files with write: true; otherwise returns them
+	figma_get_code_connect_map: "read",
+	figma_audit_code_connect: "read",
+	figma_preview_code_connect: "destructive", // runs the repo's Code Connect CLI (repo code) with the Figma token
+	figma_publish_code_connect: "destructive", // replaces published Dev Mode snippets
+	figma_unpublish_code_connect: "destructive",
+
 	// ── Nodes & layout ───────────────────────────────────────────────────────
 	figma_create_child: "create",
 	figma_clone_node: "create",
@@ -272,6 +280,14 @@ const OPEN_WORLD_TOOLS = new Set<string>([
 	"figma_resolve_components",
 	"figma_get_library_analytics",
 	"figma_export_assets", // output "urls" renders through REST
+	// Code Connect: generate, map and audit read Figma over REST when the file isn't open in the
+	// bridge; preview, publish and unpublish reach Figma's servers through the repo's CLI.
+	"figma_generate_code_connect",
+	"figma_get_code_connect_map",
+	"figma_audit_code_connect",
+	"figma_preview_code_connect",
+	"figma_publish_code_connect",
+	"figma_unpublish_code_connect",
 ]);
 
 export function hintsFor(name: string): ToolHints | undefined {

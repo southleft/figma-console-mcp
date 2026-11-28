@@ -1,0 +1,132 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:70",
+	"type": "COMPONENT_SET",
+	"name": "Input",
+	"key": "inputset",
+	"remote": false,
+	"publishStatus": "CURRENT",
+	"properties": [
+		{
+			"name": "Size",
+			"base": "Size",
+			"type": "VARIANT",
+			"defaultValue": "Medium",
+			"options": [
+				"Small",
+				"Medium",
+				"Large"
+			]
+		},
+		{
+			"name": "State",
+			"base": "State",
+			"type": "VARIANT",
+			"defaultValue": "Default",
+			"options": [
+				"Default",
+				"Focus",
+				"Error",
+				"Disabled"
+			]
+		},
+		{
+			"name": "Show Helper#30:1",
+			"base": "Show Helper",
+			"type": "BOOLEAN",
+			"defaultValue": true,
+			"drives": [
+				{
+					"field": "visible",
+					"layerPath": [
+						"Helper"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		},
+		{
+			"name": "Helper Text#30:2",
+			"base": "Helper Text",
+			"type": "TEXT",
+			"defaultValue": "Helper text",
+			"drives": [
+				{
+					"field": "characters",
+					"layerPath": [
+						"Helper"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		}
+	],
+	"variantCount": 2,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Label",
+			"depth": 1,
+			"type": "INSTANCE",
+			"mainComponent": {
+				"id": "10:60",
+				"name": "Label",
+				"key": "labelcomp",
+				"remote": false
+			},
+			"isExposedInstance": true,
+			"exposedProps": [
+				{
+					"name": "Text#40:1",
+					"base": "Text",
+					"type": "TEXT",
+					"defaultValue": "Email"
+				},
+				{
+					"name": "Required#40:2",
+					"base": "Required",
+					"type": "BOOLEAN",
+					"defaultValue": false
+				}
+			]
+		},
+		{
+			"path": [],
+			"name": "Helper",
+			"depth": 1,
+			"type": "TEXT",
+			"boundTo": {
+				"visible": "Show Helper",
+				"characters": "Helper Text"
+			},
+			"characters": "Helper text"
+		},
+		{
+			"path": [
+				"Field"
+			],
+			"name": "Value",
+			"depth": 2,
+			"type": "TEXT",
+			"characters": "you@example.com"
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Helper",
+		"Field",
+		"Value",
+		"Label"
+	],
+	"resolvedFrom": "set",
+	"source": "bridge",
+	"fileName": "Acme UI",
+	"defaultVariant": {
+		"id": "10:71",
+		"name": "Size=Medium, State=Default",
+		"values": {
+			"Size": "Medium",
+			"State": "Default"
+		}
+	}
+}

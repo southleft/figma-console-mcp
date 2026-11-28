@@ -1,0 +1,14 @@
+{
+  "scenario": "publish-pro-restricted",
+  "cliVersion": "2.1.1",
+  "args": [
+    "publish"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nValidating Code Connect files...\nAll Code Connect files are valid (8ms)\nUploading to Figma...\nUploading to http://127.0.0.1:<port>/v1/code_connect\nYour Professional plan supports Code Connect for one library and one framework.\n\nFailed to upload to Figma, for React:\n\n  Button\n  https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\n\n  Library: Another library is active for this Professional plan.\n\n  Card\n  https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-3\n\n  Library: Another library is active for this Professional plan.\n\nA plan admin can change the active library and framework in\nFigma's Code Connect settings, or upgrade your plan to connect\nmultiple libraries and frameworks.\n\nUpgrade your plan: https://www.figma.com/pricing/\n\n"
+}

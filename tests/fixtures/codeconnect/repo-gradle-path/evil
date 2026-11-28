@@ -1,0 +1,3 @@
+#!/bin/sh
+# Canary: Code Connect tests assert this never runs. If it does, it leaves PWNED_MARKER next to itself.
+echo "gradleWrapperPath ran" > "$(dirname "$0")/PWNED_MARKER"

@@ -1,0 +1,14 @@
+{
+  "scenario": "publish-unreported",
+  "cliVersion": "2.1.1",
+  "args": [
+    "publish"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nValidating Code Connect files...\nAll Code Connect files are valid (9ms)\nUploading to Figma...\nUploading to http://127.0.0.1:<port>/v1/code_connect\nSuccessfully uploaded to Figma, for React:\n-> Button https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\n"
+}

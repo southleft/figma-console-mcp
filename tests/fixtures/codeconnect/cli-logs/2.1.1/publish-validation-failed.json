@@ -1,0 +1,14 @@
+{
+  "scenario": "publish-validation-failed",
+  "cliVersion": "2.1.1",
+  "args": [
+    "publish"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nValidating Code Connect files...\nValidation failed for Card (https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-3): corresponding node is not a component or component set\nPlease raise any bugs or feedback at https://github.com/figma/code-connect/issues.\n"
+}

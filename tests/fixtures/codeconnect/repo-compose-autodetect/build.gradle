@@ -1,0 +1,4 @@
+// Present only so the Code Connect CLI's parser auto-detection picks "compose" here.
+plugins {
+    id 'com.android.library'
+}

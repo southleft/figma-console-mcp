@@ -1,0 +1,34 @@
+{
+	"schemaVersion": "1.0.0",
+	"modules": [
+		{
+			"kind": "javascript-module",
+			"path": "src/acme-button.ts",
+			"declarations": [
+				{
+					"kind": "class",
+					"name": "AcmeButton",
+					"tagName": "acme-button",
+					"customElement": true,
+					"attributes": [
+						{ "name": "size", "fieldName": "size", "type": { "text": "'sm' | 'md' | 'lg'" }, "default": "'md'" },
+						{ "name": "disabled", "fieldName": "disabled", "type": { "text": "boolean" }, "default": "false" },
+						{ "name": "variant", "fieldName": "variant", "type": { "text": "'primary' | 'secondary'" }, "default": "'primary'" }
+					],
+					"members": [
+						{ "kind": "field", "name": "size", "type": { "text": "'sm' | 'md' | 'lg'" }, "default": "'md'", "attribute": "size" },
+						{ "kind": "field", "name": "disabled", "type": { "text": "boolean" }, "default": "false", "attribute": "disabled" },
+						{ "kind": "field", "name": "variant", "type": { "text": "'primary' | 'secondary'" }, "default": "'primary'", "attribute": "variant" }
+					],
+					"slots": [
+						{ "name": "", "description": "Button label" },
+						{ "name": "icon", "description": "Leading icon" }
+					]
+				}
+			],
+			"exports": [
+				{ "kind": "custom-element-definition", "name": "acme-button", "declaration": { "name": "AcmeButton", "module": "src/acme-button.ts" } }
+			]
+		}
+	]
+}

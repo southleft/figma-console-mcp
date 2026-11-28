@@ -1,0 +1,18 @@
+{
+  "scenario": "unpublish-node",
+  "cliVersion": "2.1.1",
+  "args": [
+    "unpublish",
+    "--node",
+    "https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2",
+    "--label",
+    "React"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\nUnpublishing Code Connect files from Figma...\n\nSuccessfully deleted 1 Code Connect mapping(s):\nhttps://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2 (React)\n"
+}

@@ -1,0 +1,6 @@
+{
+	"codeConnect": {
+		"include": ["src/**/*.figma.ts"],
+		"label": "Web Components"
+	}
+}

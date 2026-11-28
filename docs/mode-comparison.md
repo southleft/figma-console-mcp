@@ -111,6 +111,8 @@ The MCP server has **three execution modes** and **four setup methods**:
 | **Image import** (`figma_import_image`) | ❌ | ⚠️ | ✅ | Desktop Bridge. Cloud Mode takes base64 data only (up to 50 images per call); Local Mode also reads image files and folders |
 | **FigJam diagrams** (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`) | ❌ | ✅ | ✅ | Desktop Bridge, in an open FigJam board. Cloud Mode has lower node and layout-density limits, has no `fileKey`, and needs `discardEdits: true` to replace a diagram people edited (it can't ask the user). Local Mode asks first when the client can show the question, and runs large builds as MCP tasks |
 | **Asset export** (`figma_export_assets`) | ❌ | ⚠️ | ✅ | Renders through the Desktop Bridge. Cloud Mode returns inline content or Figma-hosted links (`output: "urls"`); only Local Mode writes files |
+| **Code Connect: generate, map, audit** (`figma_generate_code_connect`, `figma_get_code_connect_map`, `figma_audit_code_connect`) | ⚠️ | ✅ | ✅ | Remote reads Figma over REST only. Remote and Cloud work on Code Connect file contents you pass (`files`, `codeSource`) and write nothing; Local Mode reads and writes your repo (`repoRoot`) |
+| **Code Connect: preview, publish, unpublish** (`figma_preview_code_connect`, `figma_publish_code_connect`, `figma_unpublish_code_connect`) | ❌ | ❌ | ✅ | Local-only — runs the Code Connect CLI installed in your repo |
 | **Design System Reads** | ✅ | ✅ | ✅ | Variables, components, styles via Figma API |
 | **Codebase → Design System Extraction** (`figma_ds_*`) | ❌ | ❌ | ✅ | Local-only — reads and writes your local filesystem |
 | **Design-System Health Report** (`figma_audit_design_system_report`) | ❌ | ❌ | ✅ | Local-only |
@@ -249,6 +251,13 @@ See the [Import & Export guide](/import-export).
 - Long builds answer with an MCP task handle when the client supports tasks
 
 See the [FigJam guide](/figjam#diagrams-from-mermaid-or-json).
+
+**Code Connect (Local Mode only):**
+- Reading and writing Code Connect files in your repo (`repoRoot`, `project`, `write`, `overwrite`; Cloud Mode passes file contents in `files` and gets content back)
+- `// source=` links built from the repo's git remote (Cloud Mode: pass `repoUrl`)
+- Preview, publish and unpublish, which run your repo's own Code Connect CLI
+
+See the [Code Connect guide](/code-connect).
 
 ---
 

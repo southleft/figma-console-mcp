@@ -15,7 +15,7 @@
  *   - Worker-only packages stay out of `dependencies`.
  */
 
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { dirname, resolve } from "node:path";
 
@@ -31,25 +31,38 @@ const LOADED_BY_NAME = new Set([
 /** Used only by the Cloudflare Worker entry (src/index.ts), built from this repo */
 const WORKER_ONLY = ["@cloudflare/puppeteer", "agents"];
 
+/**
+ * Runtime import specifiers in a source file (`import type` / `export type` are
+ * erased at compile time and skipped).
+ *
+ * Static imports and re-exports start a line (Biome formats every module that
+ * way), so text inside a string or a comment that only looks like one ("Template
+ * files can only import 'figma' (import figma from 'figma')", a generated plugin
+ * script's "…could not export ' + n.name + '…") isn't read as an import. Dynamic
+ * import() and require() can sit mid-line, but not right after a quote, a dot or
+ * a word character, and never in a comment line; a template interpolation such as
+ * require('${name}') in an error message is never a specifier either.
+ */
+function runtimeSpecifiers(src: string): string[] {
+	const STATIC = /^[ \t]*(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s*)?['"]([^'"]+)['"]/gm;
+	const DYNAMIC = /(?<![\w$.'"`])(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+	const code = src.replace(/^[ \t]*\/\/.*$/gm, "");
+	const specs: string[] = [];
+	for (const m of code.matchAll(STATIC)) if (!m[1]) specs.push(m[2]);
+	for (const m of code.matchAll(DYNAMIC)) specs.push(m[1]);
+	// A module specifier never contains whitespace or an interpolation.
+	return specs.filter((spec) => !/\s|\$\{/.test(spec));
+}
+
 /** Bare package names imported at RUNTIME by the local entry's source graph */
 function runtimeImportsOfLocalEntry(): Map<string, string> {
 	const seen = new Set<string>();
 	const bare = new Map<string, string>();
-	const IMPORT = /(?:^|[\s;])(import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s*)?['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|require\s*\(\s*['"]([^'"]+)['"]\s*\)/gm;
 
 	const visit = (file: string) => {
 		if (seen.has(file) || !existsSync(file)) return;
 		seen.add(file);
-		const src = readFileSync(file, "utf8");
-		// Collect before recursing: a shared /g regex's lastIndex would be clobbered
-		// by the nested visit() calls and silently skip imports.
-		for (const m of [...src.matchAll(IMPORT)]) {
-			if (m[2]) continue; // `import type` / `export type` — erased at compile time
-			const spec = m[3] ?? m[4] ?? m[5];
-			if (!spec) continue;
-			// A module specifier never contains whitespace. Text inside a string that only looks
-			// like an import (a generated plugin script's "…could not export ' + n.name + '…") isn't one.
-			if (/\s/.test(spec)) continue;
+		for (const spec of runtimeSpecifiers(readFileSync(file, "utf8"))) {
 			if (spec.startsWith(".")) {
 				const target = resolve(dirname(file), spec).replace(/\.js$/, ".ts");
 				visit(target.endsWith(".ts") ? target : `${target}.ts`);
@@ -88,6 +101,47 @@ describe("published dependencies match the npm runtime", () => {
 		const unused = [...dependencies].filter((d) => !imports.has(d) && !LOADED_BY_NAME.has(d));
 		// uuid predates this check and is unused everywhere — tracked separately
 		expect(unused.filter((d) => d !== "uuid")).toEqual([]);
+	});
+
+	it("Code Connect adds no package: its modules load only zod, Node built-ins and each other", () => {
+		// The CLI it runs is the repo's own @figma/code-connect, never a dependency of this package,
+		// and the tests' TypeScript checks use the existing devDependency.
+		const files = [
+			...readdirSync(resolve(root, "src/core/codeconnect")).map((f) => `src/core/codeconnect/${f}`),
+			"src/core/codeconnect-tools.ts",
+			"src/core/codeconnect-cli-tools.ts",
+		].filter((f) => f.endsWith(".ts"));
+		expect(files.length).toBeGreaterThan(20);
+		const packages = new Set<string>();
+		for (const file of files) {
+			for (const spec of runtimeSpecifiers(readFileSync(resolve(root, file), "utf8"))) {
+				if (spec.startsWith(".") || spec.startsWith("node:") || builtinModules.includes(spec)) continue;
+				packages.add(spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
+			}
+		}
+		expect([...packages].sort()).toEqual(["zod"]);
+		expect(imports.has("typescript")).toBe(false);
+		expect(dependencies.has("@figma/code-connect")).toBe(false);
+	});
+
+	it("reads only real imports, not import-shaped text in strings and comments", () => {
+		const src = [
+			'import { a } from "./a.js";',
+			"import type { T } from \"pkg-types\";",
+			"export { b } from './b.js';",
+			"import {",
+			"\tc,",
+			'} from "multi-line";',
+			'const fs = await import(/* x */ "node:fs");',
+			'const m = await import("dyn");',
+			"const r = require('req');",
+			"// const figma = require('figma')",
+			"const msg = \"Template files can only import 'figma' (import figma from 'figma').\";",
+			"const e = `found require('${name}')`;",
+			"const q = \"require('x')\";",
+			"const s = \"could not export ' + n.name + '\";",
+		].join("\n");
+		expect(runtimeSpecifiers(src).sort()).toEqual(["./a.js", "./b.js", "dyn", "multi-line", "req"]);
 	});
 
 	it("does not publish the Worker build, whose imports are dev-only", () => {

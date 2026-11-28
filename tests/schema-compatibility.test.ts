@@ -557,3 +557,57 @@ describe("diagram tool schemas are Gemini-safe", () => {
 		}
 	});
 });
+
+// ============================================================================
+// Code Connect tools: their real registered schemas (both modes for generate,
+// map and audit; the CLI tools are Local Mode only), not hand copies.
+// ============================================================================
+import {
+	AUDIT_SCHEMA,
+	AUDIT_SCHEMA_CLOUD,
+	GENERATE_SCHEMA,
+	GENERATE_SCHEMA_CLOUD,
+	MAP_SCHEMA,
+	MAP_SCHEMA_CLOUD,
+} from "../src/core/codeconnect-tools";
+import { PREVIEW_SCHEMA, PUBLISH_SCHEMA, UNPUBLISH_SCHEMA } from "../src/core/codeconnect-cli-tools";
+
+describe("Code Connect tool schemas are Gemini-safe", () => {
+	const ccSchemas: Record<string, z.ZodType> = {
+		"figma_generate_code_connect (Local)": GENERATE_SCHEMA,
+		"figma_generate_code_connect (Cloud)": GENERATE_SCHEMA_CLOUD,
+		"figma_get_code_connect_map (Local)": MAP_SCHEMA,
+		"figma_get_code_connect_map (Cloud)": MAP_SCHEMA_CLOUD,
+		"figma_audit_code_connect (Local)": AUDIT_SCHEMA,
+		"figma_audit_code_connect (Cloud)": AUDIT_SCHEMA_CLOUD,
+		figma_preview_code_connect: PREVIEW_SCHEMA,
+		figma_publish_code_connect: PUBLISH_SCHEMA,
+		figma_unpublish_code_connect: UNPUBLISH_SCHEMA,
+	};
+	const walk = (schema: unknown, visit: (node: Record<string, unknown>, path: string) => void, path = "root"): void => {
+		if (!schema || typeof schema !== "object") return;
+		if (!Array.isArray(schema)) visit(schema as Record<string, unknown>, path);
+		for (const [k, v] of Object.entries(schema as Record<string, unknown>)) walk(v, visit, `${path}.${k}`);
+	};
+
+	for (const [name, schema] of Object.entries(ccSchemas)) {
+		it(`${name}: no z.any()-shaped nodes, tuples, null types, records or propertyNames`, () => {
+			const json = zodToJsonSchema(schema);
+			expect(containsAnyTypeSchema(json)).toEqual([]);
+			const issues: string[] = [];
+			walk(json, (node, path) => {
+				if (Array.isArray(node.items)) issues.push(`${path}: tuple items`);
+				if (node.type === "null" || (Array.isArray(node.type) && node.type.includes("null"))) issues.push(`${path}: null type`);
+				for (const k of ["propertyNames", "patternProperties"]) if (k in node) issues.push(`${path}: ${k}`);
+				if (node.type === "object" && node.additionalProperties && typeof node.additionalProperties === "object") issues.push(`${path}: record`);
+				// Unions are allowed (configs: "auto" or a list; propMap values), but every branch is typed.
+				for (const k of ["anyOf", "oneOf"]) {
+					for (const branch of (node[k] as Array<Record<string, unknown>> | undefined) ?? []) {
+						if (!("type" in branch) && !("const" in branch) && !("enum" in branch)) issues.push(`${path}.${k}: untyped branch`);
+					}
+				}
+			});
+			expect(issues).toEqual([]);
+		});
+	}
+});

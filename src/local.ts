@@ -107,6 +107,9 @@ import { registerShaderTools } from "./core/shader-tools.js";
 import { registerLayoutTools } from "./core/layout-tools.js";
 import { registerAssetTools } from "./core/asset-tools.js";
 import { createNodeAssetFs } from "./core/assets/node-fs.js";
+import { registerCodeConnectTools } from "./core/codeconnect-tools.js";
+import { registerCodeConnectCliTools } from "./core/codeconnect-cli-tools.js";
+import { createNodeExecPort, killAllCliChildren } from "./core/codeconnect/exec-port.js";
 import { applyToolAnnotations } from "./core/tool-annotations.js";
 import { applyToolsets, parseToolsetsEnv, registerToolsetTools } from "./core/toolsets.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
@@ -247,7 +250,7 @@ ${
 		? ""
 		: `
 ### TOOLSETS (load what the task needs)
-Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, docs/history, FigJam (including diagrams from Mermaid), Slides, motion, SVG icons and illustrations, image import and asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
+Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, Code Connect, docs/history, FigJam (including diagrams from Mermaid), Slides, motion, SVG icons and illustrations, image import and asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
 `
 }
 This MCP server enables AI-assisted design creation in Figma. Follow these mandatory workflows:
@@ -3538,6 +3541,22 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			getFigmaAPI: () => this.getFigmaAPI(),
 		});
 
+		// Code Connect. generate/map/audit read the repo (repoRoot or
+		// FIGMA_CODE_CONNECT_ROOT) and never run its CLI; preview/publish/unpublish
+		// run the repo's own @figma/code-connect CLI behind a trust confirm and are
+		// Local Mode only. ports.exec is required here: codeconnect-tools.ts is in
+		// the Cloud build, so it never imports the process port itself.
+		const ccDeps = {
+			getDesktopConnector: () => this.getDesktopConnector(),
+			getFigmaAPI: () => this.getFigmaAPI(),
+			getCurrentUrl: () => this.getCurrentFileUrl(),
+			getConnectedFiles: () => this.wsServer?.getConnectedFiles() ?? [],
+			isRemoteMode: false,
+			ports: { exec: createNodeExecPort },
+		};
+		registerCodeConnectTools(server, ccDeps);
+		registerCodeConnectCliTools(server, ccDeps);
+
 		// Design-system adherence: resolve needs → components (gaps go to the
 		// person), and audit generated compositions for invented / hardcoded work.
 		registerTokenBindingTools(server, () => this.getDesktopConnector());
@@ -4500,6 +4519,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 		// Signal any running MCP tasks to stop (their results can't outlive the process).
 		defaultTaskStore.abortAll();
+
+		// SIGKILL any Code Connect CLI still running (with its process group): a
+		// preview or publish started by a client that quit must not outlive the
+		// server while holding the Figma token. Safe when nothing runs; never throws.
+		killAllCliChildren();
 
 		try {
 			if (this.httpEndpoint) {

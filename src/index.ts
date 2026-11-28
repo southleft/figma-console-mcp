@@ -51,6 +51,9 @@ import { registerCodeLayerTools } from "./core/code-layer-tools.js";
 import { registerShaderTools } from "./core/shader-tools.js";
 import { registerLayoutTools } from "./core/layout-tools.js";
 import { registerAssetTools } from "./core/asset-tools.js";
+// Code Connect generate/map/audit only. Preview, publish and unpublish spawn the repo's
+// CLI and are Local Mode only: their module is never imported into the Worker.
+import { registerCodeConnectTools } from "./core/codeconnect-tools.js";
 import { escapeHtml, isAllowedRedirectUri, isLoopbackOrTrustedRedirect, mintSseSessionId, readCookie, sseSessionBelongsTo, verifyPkceS256 } from "./core/oauth-security.js";
 
 // Re-export PluginRelayDO so Cloudflare Workers can bind it as a Durable Object
@@ -896,6 +899,12 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 			isRemoteMode: true,
 			getFigmaAPI: async () => await this.getFigmaAPI(),
 		});
+		// Code Connect generate/map/audit on files passed inline (no repo, nothing written).
+		registerCodeConnectTools(this.toolServer as any, {
+			getDesktopConnector: getCloudDesktopConnector,
+			getFigmaAPI: async () => await this.getFigmaAPI(),
+			isRemoteMode: true,
+		});
 		// Design-system adherence (components read through the paired plugin; no filesystem).
 		registerTokenBindingTools(this.toolServer as any, getCloudDesktopConnector);
 		registerAdherenceTools(this.toolServer as any, {
@@ -1381,6 +1390,12 @@ export default {
 			registerAssetTools(statelessServer as any, getCloudDesktopConnector, {
 				isRemoteMode: true,
 				getFigmaAPI: async () => statelessApi,
+			});
+			// Code Connect generate/map/audit on files passed inline (no repo, nothing written).
+			registerCodeConnectTools(statelessServer as any, {
+				getDesktopConnector: getCloudDesktopConnector,
+				getFigmaAPI: async () => statelessApi,
+				isRemoteMode: true,
 			});
 			registerTokenBindingTools(statelessServer as any, getCloudDesktopConnector);
 			registerAdherenceTools(statelessServer as any, {

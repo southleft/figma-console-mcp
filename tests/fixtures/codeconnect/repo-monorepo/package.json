@@ -1,0 +1,5 @@
+{
+	"name": "cc-fixture-monorepo",
+	"private": true,
+	"workspaces": ["packages/*"]
+}

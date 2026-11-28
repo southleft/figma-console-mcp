@@ -1,0 +1,6 @@
+{
+	"codeConnect": {
+		"include": ["Sources/**/*.figma.ts"],
+		"label": "SwiftUI"
+	}
+}
