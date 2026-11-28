@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.3.0] - 2026-11-28
 
-Diagrams, Code Connect and web page import. Ten new tools close the rest of the gap with Figma's own MCP server (`generate_diagram`, `get_figjam`, the Code Connect tools, `generate_figma_design` / `html_to_figma`) and keep the design-system angle: diagrams you can redraw in place and read back, Code Connect generated from your repo's real components and checked in CI, and web pages rebuilt as layers bound to your tokens. Every feature was tested live in Figma before release, against blank files and the Altitude design system (Figma library + React and Web Components repo); what that testing found is fixed in this release and listed below. **No plugin re-import needed.** **158 tools** (Local) / **124 tools** (Cloud).
+Diagrams, Code Connect and web page import. Ten new tools close the rest of the gap with Figma's own MCP server (`generate_diagram`, `get_figjam`, the Code Connect tools, `generate_figma_design` / `html_to_figma`) and keep the design-system angle: diagrams you can redraw in place and read back, Code Connect generated from your repo's real components and checked in CI, and web pages rebuilt as layers bound to your tokens. Every feature was tested live in Figma (Local Mode) before release, against blank files and the Altitude design system (Figma library + React and Web Components repo); what that testing found is fixed in this release and listed below. Not yet run live: the Code Connect CLI preview/publish/unpublish tools and Cloud Mode, which are covered by the test suite. **No plugin re-import needed.** **158 tools** (Local) / **124 tools** (Cloud).
 
 ### Added
 
