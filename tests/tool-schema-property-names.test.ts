@@ -10,6 +10,7 @@ import { withToolIdentity } from "../src/core/identity";
 import { registerWriteTools } from "../src/core/write-tools";
 import { registerAssetTools } from "../src/core/asset-tools";
 import { createNodeAssetFs } from "../src/core/assets/node-fs";
+import { registerDiagramTools } from "../src/core/diagram-tools";
 
 describe("tools/list through withToolIdentity", () => {
 	it("serves record schemas without propertyNames", async () => {
@@ -63,6 +64,23 @@ describe("tools/list through withToolIdentity", () => {
 			await client.connect(clientTransport);
 			const { tools } = await client.listTools();
 			expect(tools.map((t) => t.name).sort()).toEqual(["figma_export_assets", "figma_import_image", "figma_import_svg"]);
+			expect(JSON.stringify(tools)).not.toContain("propertyNames");
+			await client.close();
+			await server.close();
+		}
+	});
+
+	it("leaves no propertyNames in the FigJam diagram tools, in Local and Cloud form", async () => {
+		// The JSON graph input nests node, edge and group objects; none of them may come out as a record.
+		for (const options of [{}, { isRemoteMode: true }]) {
+			const server = new (withToolIdentity(McpServer))({ name: "t", version: "0" });
+			registerDiagramTools(server, async () => ({ executeCodeViaUI: jest.fn() }), options);
+			const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+			await server.connect(serverTransport);
+			const client = new Client({ name: "c", version: "0" });
+			await client.connect(clientTransport);
+			const { tools } = await client.listTools();
+			expect(tools.map((t) => t.name).sort()).toEqual(["figjam_generate_diagram", "figjam_read_diagram", "figjam_replace_diagram"]);
 			expect(JSON.stringify(tools)).not.toContain("propertyNames");
 			await client.close();
 			await server.close();

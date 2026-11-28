@@ -23,6 +23,19 @@ describe("toolsets", () => {
 		expect(parseToolsetsEnv("all")).toBe("all");
 		expect(parseToolsetsEnv("variables, parity,bogus")).toEqual(new Set(["core", "variables", "parity"]));
 		expect(parseToolsetsEnv("assets")).toEqual(new Set(["core", "assets"]));
+		expect(parseToolsetsEnv("figjam")).toEqual(new Set(["core", "figjam"]));
+	});
+	it("puts the diagram tools in the figjam toolset, and its description names diagrams", () => {
+		const diagrams = ["figjam_generate_diagram", "figjam_replace_diagram", "figjam_read_diagram"];
+		expect(TOOLSETS.figjam.tools).toEqual(expect.arrayContaining(diagrams));
+		for (const t of diagrams) {
+			expect(toolsetOf(t)).toBe("figjam");
+			expect(CORE_TOOLS).not.toContain(t);
+		}
+		// figma_enable_toolsets lists this description, so it carries the words a model looks for.
+		for (const word of [/diagrams/, /Mermaid/, /JSON/, /flowchart/, /sequence/, /state/, /ER/, /gantt/, /architecture/]) {
+			expect(TOOLSETS.figjam.description).toMatch(word);
+		}
 	});
 	it("groups SVG/image import and asset export in the assets toolset", () => {
 		expect(TOOLSETS.assets.tools).toEqual(["figma_import_svg", "figma_import_image", "figma_export_assets"]);
@@ -103,6 +116,15 @@ describe("figma_enable_toolsets names the tools figma_call refuses", () => {
 		expect(res.note).toContain("Call them by name");
 		expect(res.note).toContain("include assets in FIGMA_TOOLSETS");
 		expect(res.note).not.toContain("figma_import_image can");
+	});
+
+	it("names figjam_replace_diagram, and only it, when figjam is enabled", async () => {
+		const enable = setup({ figjam_create_sticky: false, figjam_generate_diagram: false, figjam_replace_diagram: true, figjam_read_diagram: false });
+		const res = await enable(["figjam"]);
+		expect(res.tools).toEqual(["figjam_create_sticky", "figjam_generate_diagram", "figjam_replace_diagram", "figjam_read_diagram"]);
+		expect(res.note).toContain("figjam_replace_diagram can delete or overwrite, so it can't run through figma_call. Call it by name;");
+		expect(res.note).toContain("include figjam in FIGMA_TOOLSETS");
+		expect(res.note).not.toContain("figjam_generate_diagram can");
 	});
 
 	it("says nothing extra when every enabled tool can run through figma_call", async () => {

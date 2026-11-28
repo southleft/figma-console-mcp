@@ -510,3 +510,50 @@ describe("asset tool schemas are Gemini-safe", () => {
 		});
 	}
 });
+
+// ============================================================================
+// FigJam diagram tools (figjam_generate_diagram, figjam_replace_diagram,
+// figjam_read_diagram): their real registered schemas in both modes, plus the
+// JSON graph schema read returns and generate accepts.
+// ============================================================================
+import { buildGenerateInputSchema, buildReadInputSchema, buildReplaceInputSchema } from "../src/core/diagram-tools";
+import { graphSchema } from "../src/core/diagrams/schemas";
+
+describe("diagram tool schemas are Gemini-safe", () => {
+	const walk = (schema: unknown, visit: (node: Record<string, unknown>, path: string) => void, path = "root"): void => {
+		if (!schema || typeof schema !== "object") return;
+		if (!Array.isArray(schema)) visit(schema as Record<string, unknown>, path);
+		for (const [k, v] of Object.entries(schema as Record<string, unknown>)) walk(v, visit, `${path}.${k}`);
+	};
+	const diagramSchemas: Record<string, z.ZodType> = {};
+	for (const isRemoteMode of [false, true]) {
+		const mode = isRemoteMode ? "cloud" : "local";
+		diagramSchemas[`figjam_generate_diagram (${mode})`] = buildGenerateInputSchema({ isRemoteMode });
+		diagramSchemas[`figjam_replace_diagram (${mode})`] = buildReplaceInputSchema({ isRemoteMode });
+		diagramSchemas[`figjam_read_diagram (${mode})`] = buildReadInputSchema({ isRemoteMode });
+	}
+	diagramSchemas.graph = graphSchema;
+
+	for (const [name, schema] of Object.entries(diagramSchemas)) {
+		it(`${name}: no z.any()-shaped nodes, $ref, tuples, unions, records or propertyNames`, () => {
+			const json = zodToJsonSchema(schema);
+			expect(containsAnyTypeSchema(json)).toEqual([]);
+			const issues: string[] = [];
+			walk(json, (node, path) => {
+				if (Array.isArray(node.items)) issues.push(`${path}: tuple items`);
+				for (const k of ["$ref", "$defs", "definitions", "anyOf", "oneOf", "allOf", "propertyNames", "patternProperties"]) if (k in node) issues.push(`${path}: ${k}`);
+				if (node.type === "object" && node.additionalProperties && typeof node.additionalProperties === "object") issues.push(`${path}: record`);
+			});
+			expect(issues).toEqual([]);
+		});
+	}
+
+	it("Cloud schemas have no fileKey (the relay can't target another board)", () => {
+		for (const build of [buildGenerateInputSchema, buildReplaceInputSchema, buildReadInputSchema]) {
+			const cloud = zodToJsonSchema(build({ isRemoteMode: true })) as { properties: Record<string, unknown> };
+			const local = zodToJsonSchema(build({ isRemoteMode: false })) as { properties: Record<string, unknown> };
+			expect(Object.keys(cloud.properties)).not.toContain("fileKey");
+			expect(Object.keys(local.properties)).toContain("fileKey");
+		}
+	});
+});

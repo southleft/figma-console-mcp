@@ -1,0 +1,21 @@
+{
+  "direction": "TB",
+  "nodes": [
+    { "id": "web", "label": "Web app", "group": "frontend" },
+    { "id": "mobile", "label": "Mobile app", "group": "frontend" },
+    { "id": "api", "label": "API", "group": "backend" },
+    { "id": "worker", "label": "Worker", "group": "jobs" },
+    { "id": "pg", "label": "Postgres", "shape": "cyl", "group": "backend" }
+  ],
+  "edges": [
+    { "from": "web", "to": "api" },
+    { "from": "mobile", "to": "api" },
+    { "from": "api", "to": "pg", "startCap": "ERD_EXACTLY_ONE", "endCap": "ERD_ZERO_OR_MORE" },
+    { "from": "api", "to": "jobs", "label": "enqueue" }
+  ],
+  "groups": [
+    { "id": "frontend", "label": "Frontend", "color": "lightBlue" },
+    { "id": "backend", "label": "Backend", "color": "green", "direction": "LR" },
+    { "id": "jobs", "label": "Background jobs", "parent": "backend" }
+  ]
+}

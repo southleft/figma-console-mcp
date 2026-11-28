@@ -1,0 +1,35 @@
+---
+title: Shape gallery
+---
+flowchart TD
+  %% classic delimiters, one per row of the spec table
+  dc(((Double circle)))
+  st([Stadium])
+  ci((Circle))
+  ro(Rounded)
+  sr[[Subroutine]]
+  cy[(Database)]
+  lr[/Lean right/]
+  tz[/Trapezoid\]
+  ll[\Lean left\]
+  it[\Inverted trapezoid/]
+  re[Rectangle]
+  hx{{Hexagon}}
+  di{Decision}
+  as>Asymmetric]
+  %% @{ shape } names
+  doc1@{ shape: doc, label: "A document" }
+  docs1@{ shape: docs, label: "Documents" }
+  fo@{ shape: folder, label: "Folder" }
+  hq@{ shape: h-cyl, label: "Queue" }
+  tx@{ shape: text, label: "Just text" }
+  br@{ shape: brace, label: "A comment" }
+  dl@{ shape: delay, label: "Delay" }
+  fc@{ shape: f-circ }
+  multi@{
+    shape: notch-rect
+    label: "Spans lines"
+  }
+  ic@{ icon: "fa:user", form: "square", label: "User", pos: "t", h: 60 }
+  dc --> st --> ci --> ro --> sr --> cy --> lr
+  tz --> ll --> it --> re --> hx --> di --> as

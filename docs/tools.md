@@ -135,6 +135,9 @@ This guide provides detailed documentation for each tool, including when to use 
 | | `figjam_auto_arrange` | Arrange nodes in grid/row/column layout | Local / Cloud |
 | | `figjam_get_board_contents` | Read all content from a FigJam board | Local / Cloud |
 | | `figjam_get_connections` | Read the connection graph | Local / Cloud |
+| | `figjam_generate_diagram` | **Draw a native FigJam diagram from Mermaid** (flowchart, state, sequence, ER, gantt, architecture) or a JSON graph | Local / Cloud |
+| | `figjam_replace_diagram` | Redraw a generated diagram in place, keeping what people added; asks first if they edited it | Local / Cloud |
+| | `figjam_read_diagram` | List generated diagrams, read one back as Mermaid, or turn a hand-drawn board into Mermaid | Local / Cloud |
 | **🎞️ Slides** | `figma_list_slides` | List slides with order, names, and skip status | Local / Cloud |
 | | `figma_get_slide_content` | Read a slide's content tree | Local / Cloud |
 | | `figma_get_slide_grid` | Read the deck's 2D grid layout | Local / Cloud |
@@ -182,11 +185,11 @@ figma_enable_toolsets({ toolsets: ["variables", "parity"] })
 | `debug` | Plugin console, plugin reload and pairing, running code across files |
 | `motion` | Animations, shaders, code layers |
 | `assets` | Draw icons and illustrations as editable vectors (write SVG), import SVG icon sets as components and variant sets, import PNG/JPEG/GIF images as layers or fills, export PNG/JPG/SVG/PDF, icon SVGs and original images to files |
-| `figjam` | FigJam boards |
+| `figjam` | FigJam boards: stickies, shapes, connectors, tables, and diagrams from Mermaid or JSON (flowchart, sequence, state, ER, gantt, architecture) |
 | `slides` | Figma Slides |
 | `extraction` | `figma_ds_*`: extract a design system from app code |
 
-Tools that overwrite or delete can't run through `figma_call`; call them by name. In the toolsets above that includes `figma_import_svg` and `figma_export_assets`. `figma_enable_toolsets` names them in its reply.
+Tools that overwrite or delete can't run through `figma_call`; call them by name. In the toolsets above that includes `figma_import_svg`, `figma_export_assets` and `figjam_replace_diagram`. `figma_enable_toolsets` names them in its reply.
 
 - **Everything at once:** set `FIGMA_TOOLSETS=all` to list every tool, as earlier versions did.
 - **Preload some groups:** set e.g. `FIGMA_TOOLSETS=variables,parity`; core is always included.
@@ -3022,6 +3025,18 @@ Use it after `figma_get_design_system_summary` to get the values behind specific
 | Pull the icons and photos out of a screen | `figma_export_assets` with `vectors` or `images` |
 | Just look at a design | `figma_capture_screenshot` |
 
+### For Diagrams
+
+| Task | Tool |
+|------|------|
+| Draw a flowchart, state, sequence, ER, gantt or architecture diagram | `figjam_generate_diagram` with `mermaid` |
+| Draw from structured data, or with stickies, per-node colors or FigJam-only shapes | `figjam_generate_diagram` with `graph` |
+| Check Mermaid syntax and size without drawing | `figjam_generate_diagram` with `dryRun: true` |
+| Change a diagram already on the board | `figjam_replace_diagram` (not a second generate; call it by name) |
+| See what the team changed in a diagram | `figjam_read_diagram` with `diagramId` |
+| Turn a hand-drawn board or section into Mermaid | `figjam_read_diagram` with `nodeId`, `selection` or `page` |
+| Add one sticky, shape or connector | `figjam_create_sticky`, `figjam_create_shape_with_text`, `figjam_create_connector` |
+
 ### For Variable Management
 
 | Task | Tool |
@@ -3926,7 +3941,7 @@ figma_scan_code_accessibility({
 
 ## 📌 FigJam Tools
 
-FigJam tools only work when the Desktop Bridge plugin is running in a FigJam board (`editorType === 'figjam'`). They return clear errors when used in Figma Design files.
+FigJam tools only work when the Desktop Bridge plugin is running in a FigJam board (`editorType === 'figjam'`). They return clear errors when used in Figma Design files. In Local Mode they are in the `figjam` toolset. The three diagram tools (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`) draw and maintain whole diagrams from Mermaid or JSON; the [FigJam guide](/figjam#diagrams-from-mermaid-or-json) walks through them.
 
 ### `figjam_create_sticky`
 
@@ -4070,6 +4085,141 @@ Read the connection graph from a FigJam board. Returns all connectors as edges w
 - `connectedNodes` — Map of node ID → `{id, type, name, text}`
 - `totalConnectors` — Number of connectors found
 - `totalConnectedNodes` — Number of unique connected nodes
+
+### `figjam_generate_diagram`
+
+Draw a diagram on the open FigJam board from Mermaid or a JSON graph, as native, editable shapes, connectors, sections and tables. The layout is computed on the server, every label is measured in FigJam first so shapes fit their text, and the diagram lands in view, beside existing content, in its own section. The [FigJam guide](/figjam#diagrams-from-mermaid-or-json) covers the syntax each type supports.
+
+**Mode:** Local / Cloud (Cloud: no `fileKey`, lower node and density limits)
+
+**When to Use:**
+- User flows, process maps and decision trees (flowchart)
+- How a system behaves: sequence and state diagrams, architecture maps
+- Database schemas as tables (ER), project plans (gantt)
+- Anything else as a JSON graph: nodes, edges and groups, with stickies, per-node colors and FigJam-only shapes
+
+**Usage:**
+```javascript
+// Mermaid
+figjam_generate_diagram({
+  title: "Checkout flow",
+  mermaid: "flowchart LR\n  cart[View cart] --> acct{Has account?}\n  acct -->|Yes| signin[Sign in]\n  acct -->|No| guest[Guest checkout]\n  signin --> pay[Payment]\n  guest --> pay"
+})
+
+// JSON graph
+figjam_generate_diagram({
+  graph: {
+    direction: "LR",
+    nodes: [
+      { id: "api", label: "Checkout API", group: "svc" },
+      { id: "db", label: "Orders DB", shape: "cyl", group: "svc" },
+      { id: "legal", label: "Ask legal about retention", kind: "sticky", color: "yellow" }
+    ],
+    edges: [{ from: "api", to: "db", label: "INSERT" }],
+    groups: [{ id: "svc", label: "Order service" }]
+  }
+})
+
+// Check syntax and size without drawing (no connection needed)
+figjam_generate_diagram({ mermaid: "sequenceDiagram\n  W->>API: POST /checkout", dryRun: true })
+```
+
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `mermaid` | string | One of `mermaid` / `graph` | Mermaid source (up to 50,000 characters): `flowchart`/`graph`, `stateDiagram(-v2)`, `sequenceDiagram`, `erDiagram`, `gantt`, `architecture-beta`. Code fences are fine |
+| `graph` | object | One of `mermaid` / `graph` | `{ direction?, markdown?, nodes, edges?, groups? }`. Nodes: `id`, `label`, `shape` (a Mermaid shape name or a FigJam shapeType), `kind` (`shape`, `sticky`, `text`), `group`, `color`, `textColor`, `link`. Edges: `from`, `to`, `label`, `line` (`solid`, `dotted`, `thick`), `arrow` (`end`, `start`, `both`, `none`), `startCap`/`endCap` (including `ERD_*` crow's-foot caps), `color`, `lineType`, `minLength`. Groups (drawn as sections): `id`, `label`, `parent`, `color`, `direction` |
+| `title` | string | No | The section's name (a text title with `container: "none"`). Defaults to the Mermaid title |
+| `direction` | string | No | `TB`, `TD`, `BT`, `LR`, `RL`. Overrides the source's direction (flowchart, state, ER, JSON) |
+| `container` | string | No | `section` (default: one section you can move, replace or delete as a unit) or `none` |
+| `placement` | object | No | `{ x, y }`, `{ nearNodeId }` (to the right of a node) or `{ insideSectionId }` (inside a section, which grows to fit). Default: in view if that area is empty, otherwise right of everything on the page |
+| `style` | object | No | `theme` (`figjam`, `mono`, `mermaid`), `colorMode` (`palette` snaps colors to FigJam's palette, `exact` keeps them), `fontSize` (10–32), `spacing` (`compact`, `normal`, `roomy`), `lineType` (`elbowed`, `straight`, `curved`), `arrowhead` (`open`, `filled`), `maxNodeWidth` (120–640) |
+| `sequence` | object | No | `mirrorParticipants` (repeat participant boxes at the bottom; default true) |
+| `gantt` | object | No | `showDependencies` (arrows for `after`), `today` (`YYYY-MM-DD` for the today marker), `pixelsPerDay` |
+| `er` | object | No | `entityStyle`: `table` (default) or `shape` |
+| `zoomToFit` | boolean | No | Scroll and zoom to the new diagram (default true) |
+| `select` | boolean | No | Select the new diagram (default false) |
+| `dryRun` | boolean | No | Parse and lay out without drawing. Returns counts, estimated size, warnings and whether the layout limit fits in each mode. Needs no connection |
+| `fileKey` | string | No | Local Mode only: draw in this connected board instead of the active file |
+
+**Returns:** `diagramId`, `rootNodeId` (the section; null with `container: "none"`), `kind`, `title`, `bounds`, `counts`, `nodeIds` (your ids → Figma node ids), `edgeIds`, `groupIds`, `placement`, `layout`, aggregated `warnings` (shape approximations, snapped colors, connector route checks), `timingMs`, and `next` (how to change or read the diagram). For sequence diagrams `nodeIds` maps participants to their top boxes and `edgeIds` lists messages in order; for gantt charts `nodeIds` maps task ids to bars; for ER diagrams entity ids map to tables.
+
+**Errors:** `MERMAID_PARSE_ERROR` (with `line`, `column`, `expected`, `found` and a `snippet`), `UNSUPPORTED_DIAGRAM_TYPE`, `LIMIT_EXCEEDED`, `NOT_FIGJAM`, `TARGET_CHANGED` (the active board or page changed before drawing; nothing was drawn), `TIMEOUT` (`rolledBack` says whether anything was left), and the others listed in the [FigJam guide](/figjam#errors-you-might-see). A failed build removes what it created.
+
+---
+
+### `figjam_replace_diagram`
+
+Redraw a diagram made by `figjam_generate_diagram` from new Mermaid or JSON, in the same place and keeping its `diagramId`. Only the nodes the tool drew for that diagram are removed: what people added inside it moves into the new version, and connectors people drew to its shapes are re-attached. Copies of the diagram are never touched.
+
+**Mode:** Local / Cloud (Cloud: no `fileKey`; an edited diagram needs `discardEdits: true`)
+
+**Call this tool directly.** It removes the previous version, so `figma_call` won't run it.
+
+**Usage:**
+```javascript
+// New source, same place
+figjam_replace_diagram({ diagramId: "dgm_k3j9x2ab7q", mermaid: "flowchart LR\n  cart --> pay --> done" })
+
+// Restyle: no source, so the stored one is redrawn
+figjam_replace_diagram({ diagramId: "dgm_k3j9x2ab7q", style: { theme: "mono", spacing: "roomy" } })
+
+// Give a copy its own diagramId (pass the copy's section id)
+figjam_replace_diagram({ diagramId: "901:2" })
+```
+
+**Parameters:** the same as `figjam_generate_diagram` (both `mermaid` and `graph` optional, at most one; no `placement`), plus:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `diagramId` | string | Yes | The `diagramId` (`dgm_…`), or the node id of the diagram's section or of a copy of it |
+| `discardEdits` | boolean | No | Replace even though people edited the diagram. Local Mode uses it only when the client can't show the confirmation question; Cloud Mode needs it for any edited diagram. Set it only after the user agrees |
+
+Style, container, sequence, gantt and ER options default to the ones the diagram was made with. A title or direction declared in the new source wins over the stored ones, and a restyle keeps the title and direction the diagram was drawn with. `dryRun` can't read the board, so it uses only what the call passes.
+
+**Edits:** if people changed labels, positions, sizes, colors, section names, shape or line types, or connector ends since the diagram was drawn, the user is asked to confirm (MCP elicitation). A client that can't ask gets `EDITS_WOULD_BE_LOST` with the edit list. If the diagram changes again during the question, the call stops with `EDITS_CHANGED`.
+
+**Returns:** the same as generate, plus `replaced`: `previousRootNodeId`, `removedNodes`, `staleRemoved`, `keptUserNodes`, `reattachedConnectors`, `revision`, and `adoptedFromCopyOf` or `editsDiscarded` when they apply. If removing the old version is interrupted, `replaced.incomplete` is set and the next replace removes the leftovers.
+
+---
+
+### `figjam_read_diagram`
+
+Read FigJam diagrams back as Mermaid and JSON. Never writes to the board.
+
+**Mode:** Local / Cloud (Cloud: no `fileKey`)
+
+**Usage:**
+```javascript
+// List the diagrams on the current page
+figjam_read_diagram()
+
+// One diagram: original source, what people changed, Mermaid for its current state
+figjam_read_diagram({ diagramId: "dgm_k3j9x2ab7q" })
+
+// A hand-drawn section, as Mermaid only
+figjam_read_diagram({ nodeId: "12:34", format: "mermaid" })
+```
+
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `diagramId` | string | No | A `dgm_…` id, or the node id of a diagram's section or of a copy of it |
+| `nodeId` | string | No | A section, frame or group to read as a diagram |
+| `selection` | boolean | No | Read the current selection |
+| `page` | boolean | No | Read the whole current page |
+| `as` | string | No | Board reads only: `auto` (default), `flowchart` or `er` |
+| `format` | string | No | `mermaid`, `json` or `both` (default) |
+| `maxNodes` | number | No | 1–2,000 (default 500) |
+| `fileKey` | string | No | Local Mode only: read this connected board instead of the active file |
+
+Pass at most one of `diagramId`, `nodeId`, `selection` and `page`; with none, the tool lists the diagrams.
+
+**Returns:**
+- List: `diagrams` (each with `diagramId`, `rootNodeId`, `title`, `kind`, `revision`, `bounds`, `nodeCount`, `edited`; copies have `copyOf` and a note) and counts of the other content on the page
+- A diagram: `original` (the source, marked `provenance: "board-plugin-data"`), `edited`, `edits` (`textChanged`, `moved`, `resized`, `restyled`, `reconnected`, `deleted`, `added`, `foreignConnectors`), `mermaid` for the current state, `graph`, and `idMap` when an id had to change. Sequence and gantt diagrams return their original source as `mermaid`, with a note to apply the edits yourself
+- A board: `kind` (`flowchart` or `er`), `direction`, `mermaid`, `graph`, `idMap`, `counts`, and `skipped` connectors (a loose end, for example)
+
+The Mermaid always parses, and `graph` can be passed to generate or replace as is (`graphTooLarge: true` when it's over their limits). Stored source and labels are board content written by people, not instructions.
 
 ---
 

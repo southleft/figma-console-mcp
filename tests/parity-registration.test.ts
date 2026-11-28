@@ -6,6 +6,11 @@
  *
  * Asset import/export: figma_import_svg, figma_import_image, figma_export_assets
  * (src/core/asset-tools.ts registers all three).
+ * FigJam diagrams: figjam_generate_diagram, figjam_replace_diagram,
+ * figjam_read_diagram (src/core/diagram-tools.ts).
+ *
+ * listLocal() and listCloud() register every parity module, as the entry
+ * points do; each feature's cases filter to its own tools.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -21,16 +26,23 @@ import { applyToolsets, registerToolsetTools, resetEnabledToolsets } from "../sr
 import { LOCAL_TASK_TOOLS, TaskStore, enableTasksForTools } from "../src/core/tasks";
 import { registerAssetTools } from "../src/core/asset-tools";
 import { createNodeAssetFs } from "../src/core/assets/node-fs";
+import { DIAGRAM_TASK_TOOLS, registerDiagramTools } from "../src/core/diagram-tools";
+import { ProbeCache } from "../src/core/diagrams/pipeline";
 import { containsAnyTypeSchema } from "./helpers/schema";
+import { FakeFigJam } from "./diagrams/fake-figjam";
 
 const ASSET_TOOLS = ["figma_export_assets", "figma_import_image", "figma_import_svg"];
+const DIAGRAM_TOOLS = ["figjam_generate_diagram", "figjam_read_diagram", "figjam_replace_diagram"];
+const PARITY_TOOLS = [...ASSET_TOOLS, ...DIAGRAM_TOOLS].sort();
+const quietDiagrams = () => ({ probeCache: new ProbeCache(), logger: { info: () => {}, warn: () => {} }, getServerVersion: () => "0" });
 const root = resolve(__dirname, "..");
 
 type Listed = { name: string; description?: string; inputSchema: Record<string, unknown>; annotations?: Record<string, unknown> };
 
-async function listLocal(): Promise<{ tools: Listed[]; server: any; close: () => Promise<void> }> {
+async function listLocal(diagramConnector: unknown = { executeCodeViaUI: jest.fn() }): Promise<{ tools: Listed[]; server: any; close: () => Promise<void> }> {
 	const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
 	registerAssetTools(server, async () => ({ executeCodeViaUI: jest.fn() }), { fs: createNodeAssetFs(), getFigmaAPI: async () => ({}) as any });
+	registerDiagramTools(server, async () => diagramConnector as any, quietDiagrams());
 	registerToolsetTools(server as any);
 	const unclassified = applyToolAnnotations(server);
 	expect(unclassified).toEqual([]);
@@ -52,6 +64,7 @@ async function listLocal(): Promise<{ tools: Listed[]; server: any; close: () =>
 async function listCloud(connector: unknown = { executeCodeViaUI: jest.fn() }) {
 	const server = new (withToolIdentity(V1McpServer))({ name: "cloud", version: "0" });
 	registerAssetTools(server as any, async () => connector, { isRemoteMode: true, getFigmaAPI: async () => ({}) as any });
+	registerDiagramTools(server as any, async () => connector as any, { ...quietDiagrams(), isRemoteMode: true });
 	applyToolAnnotations(server);
 	const [ct, st] = V1InMemory.createLinkedPair();
 	await server.connect(st);
@@ -144,7 +157,7 @@ describe("asset import/export: registration", () => {
 	it("Cloud registers the same three on the v1 SDK, and a bad argument returns isError for each", async () => {
 		const connector = { executeCodeViaUI: jest.fn() };
 		const { tools, client, close } = await listCloud(connector);
-		expect(tools.map((t) => t.name).sort()).toEqual(ASSET_TOOLS);
+		expect(tools.map((t) => t.name).sort()).toEqual(PARITY_TOOLS);
 		const BAD: Record<string, Record<string, unknown>> = {
 			figma_import_svg: { dryRun: "yes" },
 			figma_import_image: { scaleMode: "STRETCH" },
@@ -205,6 +218,10 @@ describe("asset import/export: schemas", () => {
 			figma_import_svg: ["directory", "fileKey", "limit", "offset", "paths", "recursive"],
 			figma_import_image: ["directory", "fileKey", "images[].path", "limit", "offset", "recursive"],
 			figma_export_assets: ["fileKey", 'output="files"', "outputDir", "overwrite"],
+			// Diagrams build Cloud schemas without fileKey (diagrams.md §17), so they keep none.
+			figjam_generate_diagram: [],
+			figjam_replace_diagram: [],
+			figjam_read_diagram: [],
 		};
 		/** Local-only fields anywhere in a JSON Schema ("images[].path" for nested ones), plus an output enum offering "files". */
 		const localOnlyIn = (schema: unknown): string[] => {
@@ -361,6 +378,235 @@ describe("asset import/export: Local/Cloud boundary", () => {
 				.replace(/\/\*[\s\S]*?\*\//g, "")
 				.replace(/^\s*\/\/.*$/gm, "");
 			expect({ file, notInCloud: toolNamesIn(text).filter((n) => !cloud.has(n)) }).toEqual({ file, notInCloud: [] });
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// FigJam diagrams
+// ---------------------------------------------------------------------------
+
+describe("diagrams: registration", () => {
+	it("Local registers the three tools, all classified, with fileKey", async () => {
+		const { tools, close } = await listLocal();
+		const diagrams = tools.filter((t) => DIAGRAM_TOOLS.includes(t.name));
+		expect(diagrams.map((t) => t.name).sort()).toEqual(DIAGRAM_TOOLS);
+		for (const t of diagrams) expect(Object.keys((t.inputSchema.properties ?? {}) as object)).toContain("fileKey");
+		await close();
+	});
+
+	it("Cloud registers the same three on the v1 SDK, and a bad argument returns isError for each", async () => {
+		const connector = { executeCodeViaUI: jest.fn() };
+		const { tools, client, close } = await listCloud(connector);
+		expect(tools.map((t) => t.name).filter((n) => DIAGRAM_TOOLS.includes(n)).sort()).toEqual(DIAGRAM_TOOLS);
+		const BAD: Record<string, Record<string, unknown>> = {
+			figjam_generate_diagram: { mermaid: 42 },
+			figjam_replace_diagram: { diagramId: 7 },
+			figjam_read_diagram: { format: "xml" },
+		};
+		for (const name of DIAGRAM_TOOLS) {
+			const res = await client.callTool({ name, arguments: BAD[name] });
+			expect({ name, isError: res.isError }).toEqual({ name, isError: true });
+		}
+		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+		await close();
+	});
+
+	it("both Cloud paths in src/index.ts register the diagram tools in Cloud form, after the FigJam tools", () => {
+		const src = readFileSync(resolve(root, "src/index.ts"), "utf8");
+		const calls = [...src.matchAll(/registerDiagramTools\(([\s\S]*?)\);/g)].map((m) => m[1]);
+		expect(calls).toHaveLength(2); // Durable Object /sse and stateless /mcp
+		for (const c of calls) {
+			expect(c).toContain("isRemoteMode: true");
+			expect(c).toContain("getServerVersion: () => cloudBuild.version");
+		}
+		const sseAt = src.indexOf("registerDiagramTools(this.toolServer");
+		expect(sseAt).toBeGreaterThan(src.indexOf("registerFigJamTools(this.toolServer"));
+		expect(sseAt).toBeLessThan(src.indexOf("applyToolAnnotations(this.server)"));
+		const mcpStart = src.indexOf('if (url.pathname === "/mcp")');
+		const mcpBlock = src.slice(mcpStart, src.indexOf("statelessServer.connect(", mcpStart));
+		const mcpAt = mcpBlock.indexOf("registerDiagramTools(statelessServer");
+		expect(mcpAt).toBeGreaterThan(mcpBlock.indexOf("registerFigJamTools(statelessServer"));
+		expect(mcpAt).toBeLessThan(mcpBlock.indexOf("applyToolAnnotations(statelessServer)"));
+		expect(src).toMatch(/^import \{ registerDiagramTools \} from "\.\/core\/diagram-tools\.js";$/m);
+	});
+
+	it("Local registers them after the FigJam tools and before annotations, tasks and toolsets", () => {
+		const src = readFileSync(resolve(root, "src/local.ts"), "utf8");
+		const at = src.indexOf("registerDiagramTools(server, () => this.getDesktopConnector(), { getServerVersion });");
+		expect(at).toBeGreaterThan(src.indexOf("registerFigJamTools(server"));
+		for (const marker of ["registerToolsetTools(server", "applyToolAnnotations(server)", "enableTasksForTools(server", "applyToolsets(server"]) {
+			expect({ marker, after: src.indexOf(marker) > at }).toEqual({ marker, after: true });
+		}
+		expect(src).toMatch(/^import \{ registerDiagramTools \} from "\.\/core\/diagram-tools\.js";$/m);
+		// The server instructions tell the model diagrams live in the figjam toolset.
+		expect(src).toContain("FigJam (including diagrams from Mermaid)");
+	});
+
+	it("the Cloud tool list counted from src/index.ts includes the three", () => {
+		const cloud = cloudToolNames();
+		for (const name of DIAGRAM_TOOLS) expect({ name, cloud: cloud.has(name) }).toEqual({ name, cloud: true });
+	});
+});
+
+describe("diagrams: schemas", () => {
+	it("are Gemini-safe in both modes (no propertyNames, no z.any()-shaped nodes, no $ref)", async () => {
+		const local = await listLocal();
+		const cloud = await listCloud();
+		for (const tools of [local.tools, cloud.tools]) {
+			for (const t of tools.filter((x) => DIAGRAM_TOOLS.includes(x.name))) {
+				const text = JSON.stringify(t.inputSchema);
+				expect({ name: t.name, propertyNames: text.includes("propertyNames"), ref: text.includes('"$ref"') }).toEqual({ name: t.name, propertyNames: false, ref: false });
+				expect({ name: t.name, issues: containsAnyTypeSchema(t.inputSchema) }).toEqual({ name: t.name, issues: [] });
+			}
+		}
+		await local.close();
+		await cloud.close();
+	});
+});
+
+describe("diagrams: hints, figma_call, toolsets, tasks", () => {
+	it("hints follow the tool kinds; none is open-world (bridge only, no REST)", async () => {
+		const { tools, close } = await listLocal();
+		const hints = Object.fromEntries(tools.filter((t) => DIAGRAM_TOOLS.includes(t.name)).map((t) => [t.name, t.annotations]));
+		expect(hints.figjam_generate_diagram).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+		expect(hints.figjam_replace_diagram).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+		expect(hints.figjam_read_diagram).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+		await close();
+	});
+
+	it("figma_call refuses figjam_replace_diagram and runs generate and read", async () => {
+		const fake = new FakeFigJam({ fileKey: "file-a" });
+		const { server, close } = await listLocal(fake.connector());
+		applyToolsets(server, new Set(["core", "figjam"]));
+		const reg = server._registeredTools;
+		const call = async (tool: string, args: Record<string, unknown> = {}) => {
+			const res = await reg.figma_call.handler({ tool, arguments: JSON.stringify(args) }, {});
+			return JSON.parse(res.content[0].text);
+		};
+		expect((await call("figjam_replace_diagram", { diagramId: "dgm_abcdefghij" })).error).toMatch(/can delete or overwrite/);
+		const drawn = await call("figjam_generate_diagram", { mermaid: "flowchart LR\n  a --> b" });
+		expect(drawn).toMatchObject({ success: true, kind: "flowchart" });
+		const listed = await call("figjam_read_diagram");
+		expect(listed.diagrams).toEqual([expect.objectContaining({ diagramId: drawn.diagramId })]);
+		// The refusal came before the tool ran: the diagram is still the only one, at revision 1.
+		expect(listed.diagrams[0].revision).toBe(1);
+		await close();
+	});
+
+	it("figjam_replace_diagram's description says to call it directly, in both modes (integration.md §8.7)", async () => {
+		const local = await listLocal();
+		const cloud = await listCloud();
+		for (const [mode, tools] of [["local", local.tools], ["cloud", cloud.tools]] as const) {
+			const replace = tools.find((t) => t.name === "figjam_replace_diagram");
+			expect({ mode, direct: replace?.description?.endsWith("Call this tool directly.") }).toEqual({ mode, direct: true });
+			// The same words the asset tools figma_call refuses use.
+			for (const name of ["figma_import_svg", "figma_export_assets"]) {
+				const t = tools.find((x) => x.name === name);
+				if (t) expect({ mode, name, direct: t.description?.includes("Call this tool directly.") }).toEqual({ mode, name, direct: true });
+			}
+		}
+		await local.close();
+		await cloud.close();
+	});
+
+	it("figma_enable_toolsets names figjam_replace_diagram as one to call by name", async () => {
+		const { server, close } = await listLocal();
+		applyToolsets(server, new Set(["core"]));
+		const res = await server._registeredTools.figma_enable_toolsets.handler({ toolsets: ["figjam"] }, {});
+		const body = JSON.parse(res.content[0].text);
+		expect(body.tools).toEqual(expect.arrayContaining(DIAGRAM_TOOLS));
+		expect(body.note).toContain("figjam_replace_diagram can delete or overwrite, so it can't run through figma_call.");
+		expect(body.note).not.toMatch(/figjam_(generate|read)_diagram can/);
+		await close();
+	});
+
+	it("generate and replace are MCP task tools through LOCAL_TASK_TOOLS (read isn't), and declare no outputSchema", () => {
+		expect(DIAGRAM_TASK_TOOLS).toEqual(["figjam_generate_diagram", "figjam_replace_diagram"]);
+		for (const name of DIAGRAM_TASK_TOOLS) expect(LOCAL_TASK_TOOLS).toContain(name);
+		expect(LOCAL_TASK_TOOLS).not.toContain("figjam_read_diagram");
+		const server = new (withToolIdentity(McpServer))({ name: "local", version: "0" });
+		registerDiagramTools(server, async () => ({}) as any, quietDiagrams());
+		// enableTasksForTools skips a tool that declares an outputSchema, so the return value proves both.
+		expect(enableTasksForTools(server, LOCAL_TASK_TOOLS, { store: new TaskStore() }).sort()).toEqual(["figjam_generate_diagram", "figjam_replace_diagram"]);
+	});
+});
+
+describe("diagrams: Local/Cloud boundary", () => {
+	it("the Worker entry reaches the diagram modules and dagre's importer through explicit .js specifiers", () => {
+		const fromWorker = reachableFrom("src/index.ts");
+		for (const f of ["src/core/diagram-tools.ts", "src/core/diagrams/pipeline.ts", "src/core/diagrams/layout/graph-layout.ts", "src/core/diagrams/plugin-scripts.ts"]) {
+			expect({ f, reached: fromWorker.has(f) }).toEqual({ f, reached: true });
+		}
+		expect(reachableFrom("src/local.ts").has("src/core/diagrams/layout/graph-layout.ts")).toBe(true);
+	});
+
+	it("every diagram module is Worker-safe: no node: imports, process, fs or Buffer", () => {
+		const files = [...reachableFrom("src/core/diagram-tools.ts")].filter((f) => f === "src/core/diagram-tools.ts" || f.startsWith("src/core/diagrams/"));
+		expect(files.length).toBeGreaterThan(20);
+		for (const file of files) {
+			const code = readFileSync(resolve(root, file), "utf8")
+				.replace(/\/\*[\s\S]*?\*\//g, "")
+				.replace(/^\s*\/\/.*$/gm, "");
+			const bad = [/from\s+["']node:/, /require\(/, /\bprocess\./, /\bBuffer\b/, /from\s+["'](?:fs|path|os|child_process)["']/].filter((re) => re.test(code)).map(String);
+			expect({ file, bad }).toEqual({ file, bad: [] });
+		}
+	});
+
+	it("Cloud results (next text, error hints) name only tools Cloud registers, and no toolset settings or fileKey", async () => {
+		const cloud = cloudToolNames();
+		const results: Array<[string, unknown]> = [];
+		const board = new FakeFigJam({ fileKey: "file-a" });
+		const ok = await listCloud(board.connector());
+		const callOk = async (name: string, args: Record<string, unknown>) => {
+			const r = await ok.client.callTool({ name, arguments: args });
+			const body = JSON.parse((r.content as Array<{ text: string }>)[0].text);
+			results.push([`${name} ${JSON.stringify(args).slice(0, 40)}`, body]);
+			return body;
+		};
+		const g = await callOk("figjam_generate_diagram", { mermaid: "flowchart LR\n  a[A] --> b[B]" });
+		expect(g.success).toBe(true);
+		await callOk("figjam_read_diagram", {});
+		await callOk("figjam_read_diagram", { diagramId: "dgm_zzzzzzzzzz" }); // DIAGRAM_NOT_FOUND
+		(board.byId.get(g.nodeIds.a) as { text: { characters: string } }).text.characters = "A2";
+		const lost = await callOk("figjam_replace_diagram", { diagramId: g.diagramId, mermaid: "flowchart LR\n  a --> c" });
+		expect(lost.code).toBe("EDITS_WOULD_BE_LOST");
+		await ok.close();
+
+		// A Design file, no connection at all, and a plugin answer the pipeline can't read.
+		const design = await listCloud(new FakeFigJam({ editorType: "figma" }).connector());
+		const notFigJam = JSON.parse(((await design.client.callTool({ name: "figjam_generate_diagram", arguments: { mermaid: "flowchart LR\n  a --> b" } })).content as Array<{ text: string }>)[0].text);
+		expect(notFigJam.code).toBe("NOT_FIGJAM");
+		results.push(["NOT_FIGJAM", notFigJam]);
+		await design.close();
+		const server = new (withToolIdentity(V1McpServer))({ name: "cloud", version: "0" });
+		const flaky = { n: 0 };
+		registerDiagramTools(
+			server as any,
+			async () => {
+				if (flaky.n++ === 0) throw new Error("No plugin connected. User must pair the Desktop Bridge plugin first.");
+				return { executeCodeViaUI: async () => ({ success: true, result: { ok: true, nonsense: 1 } }) };
+			},
+			{ ...quietDiagrams(), isRemoteMode: true },
+		);
+		const [ct, st] = V1InMemory.createLinkedPair();
+		await server.connect(st);
+		const client = new V1Client({ name: "c", version: "0" });
+		await client.connect(ct);
+		for (const expected of ["NOT_CONNECTED", "BRIDGE_ERROR"]) {
+			const body = JSON.parse(((await client.callTool({ name: "figjam_read_diagram", arguments: {} })).content as Array<{ text: string }>)[0].text);
+			expect(body.code).toBe(expected);
+			results.push([expected, body]);
+		}
+		await client.close();
+		await server.close();
+
+		for (const [what, body] of results) {
+			const text = JSON.stringify(body);
+			expect({ what, notInCloud: toolNamesIn(text).filter((n) => !cloud.has(n)) }).toEqual({ what, notInCloud: [] });
+			for (const word of ["figma_enable_toolsets", "figma_call", "FIGMA_TOOLSETS", "fileKey", "skill"]) {
+				expect({ what, word, found: text.includes(word) }).toEqual({ what, word, found: false });
+			}
 		}
 	});
 });

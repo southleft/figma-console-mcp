@@ -1,0 +1,50 @@
+---
+title: Order lifecycle
+---
+stateDiagram-v2
+  direction TB
+  [*] --> Draft
+  state "Awaiting payment" as Awaiting
+  Draft --> Awaiting : submit (step: 1)
+  Awaiting : Payment window is 24h
+  Awaiting : Reminder after 12h
+  Awaiting --> Paid : pay
+  Awaiting --> Cancelled : timeout
+  state check <<choice>>
+  Paid --> check
+  check --> Fulfilment : in stock
+  check --> Backorder : out of stock
+  state Fulfilment {
+    direction LR
+    [*] --> Picking
+    Picking --> Packing
+    Packing --> [*]
+  }
+  state Shipping {
+    [*] --> Labelled
+    Labelled --> Collected
+    --
+    [*] --> Notified
+    Notified --> Tracked
+  }
+  state split <<fork>>
+  state merge <<join>>
+  Fulfilment --> split
+  split --> Shipping
+  split --> Invoiced
+  Shipping --> merge
+  Invoiced --> merge
+  merge --> Delivered
+  Backorder --> Fulfilment : restocked
+  Delivered --> [*]
+  Cancelled --> [*]
+  note right of Awaiting : Customer gets an email
+  note left of Backorder
+    Supplier is notified
+    automatically
+  end note
+  classDef bad fill:#f96,stroke:#333
+  class Cancelled bad
+  Delivered:::bad
+  style Paid fill:#cfc
+  hide empty description

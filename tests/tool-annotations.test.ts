@@ -60,6 +60,17 @@ describe("tool annotations", () => {
 		}
 	});
 
+	it("classifies the diagram tools: generate adds, replace removes the old version, read only reads; none is open-world", () => {
+		expect(TOOL_KINDS.figjam_generate_diagram).toBe("create");
+		expect(TOOL_KINDS.figjam_replace_diagram).toBe("destructive");
+		expect(TOOL_KINDS.figjam_read_diagram).toBe("read");
+		expect(hintsFor("figjam_generate_diagram")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+		expect(hintsFor("figjam_replace_diagram")).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+		expect(hintsFor("figjam_read_diagram")).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+		// Registered by literal name, so the scan above (and the tool counter) sees them.
+		for (const name of ["figjam_generate_diagram", "figjam_replace_diagram", "figjam_read_diagram"]) expect(names.has(name)).toBe(true);
+	});
+
 	it("applies hints to a server and keeps per-tool overrides", () => {
 		const server = new McpServer({ name: "t", version: "0" });
 		server.registerTool("figma_get_status", { description: "s" }, async () => ({ content: [] }));

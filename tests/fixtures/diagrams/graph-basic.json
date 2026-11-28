@@ -1,0 +1,18 @@
+{
+  "direction": "LR",
+  "nodes": [
+    { "id": "start", "label": "Start", "shape": "stadium" },
+    { "id": "check", "label": "Valid?", "shape": "diamond", "color": "lightYellow" },
+    { "id": "db", "label": "Database", "shape": "ENG_DATABASE" },
+    { "id": "note", "label": "Remember to log every failure", "kind": "sticky", "color": "violet" },
+    { "id": "caption", "label": "plain caption", "kind": "text" },
+    { "id": "done", "label": "Done", "shape": "STAR", "color": "#66D575", "textColor": "black", "link": "https://example.com" }
+  ],
+  "edges": [
+    { "from": "start", "to": "check" },
+    { "from": "check", "to": "db", "label": "yes", "line": "thick" },
+    { "from": "check", "to": "start", "label": "no", "line": "dotted", "arrow": "both" },
+    { "from": "db", "to": "done", "color": "blue", "lineType": "curved", "minLength": 2 },
+    { "from": "note", "to": "check", "arrow": "none" }
+  ]
+}

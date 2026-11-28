@@ -212,6 +212,10 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
 	figjam_create_table: "create",
 	figjam_create_code_block: "create",
 	figjam_auto_arrange: "update",
+	figjam_generate_diagram: "create",
+	// removes the previous diagram's tool-created nodes (asks first if people edited it)
+	figjam_replace_diagram: "destructive",
+	figjam_read_diagram: "read",
 
 	// ── Slides ───────────────────────────────────────────────────────────────
 	figma_list_slides: "read",

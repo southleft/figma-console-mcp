@@ -1,0 +1,182 @@
+{
+ "_note": "Connector SVG exports in the shape live FigJam produces (calibration #5, probe of 2026-11-27, .notes/parity/live-results.md \u00a75). The probe recorded the format and the dimensions of one export (outlined filled paths, a round start cap written 'M2 18.5C0.89\u2026', the line split around the label at x\u2248111.75 and x\u2248155.75, SVG 268\u00d741 for a 263.5\u00d741 bounding box), not every byte of it, so these strings are built to that format; replace or extend them with verbatim exports whenever calibration #5 is re-run. box is absoluteBoundingBox [x, y, w, h]; expected is the route in page coordinates, start to end.",
+ "cases": [
+  {
+   "name": "live-probe-labeled-elbowed",
+   "note": "live-results.md \u00a75: outlined filled runs, round start cap 'M2 18.5C0.89\u2026', split around the label at x\u2248111.75 / 155.75, SVG 268\u00d741 for a 263.5\u00d741 bounding box.",
+   "svg": "<svg width=\"268\" height=\"41\" viewBox=\"0 0 268 41\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 18.5C0.895 18.5 0 19.395 0 20.5C0 21.605 0.895 22.5 2 22.5H111.75V18.5H2Z\" fill=\"#757575\"/><path d=\"M155.75 18.5H265.5V22.5H155.75Z\" fill=\"#757575\"/><path d=\"M268.269 19.922L255.595 11.627L253.405 14.973L266.078 23.269Z\" fill=\"#757575\"/><path d=\"M266.078 17.731L253.405 26.027L255.595 29.373L268.269 21.078Z\" fill=\"#757575\"/><path d=\"M118 12L119.4 12L119.4 29L118 29Z\" fill=\"#1E1E1E\"/><path d=\"M120 29C120 26 124 26 124 29C124 30 120 30 120 29Z\" fill=\"#1E1E1E\"/><path d=\"M126 12L127.4 12L127.4 29L126 29Z\" fill=\"#1E1E1E\"/><path d=\"M128 29C128 26 132 26 132 29C132 30 128 30 128 29Z\" fill=\"#1E1E1E\"/><path d=\"M134 12L135.4 12L135.4 29L134 29Z\" fill=\"#1E1E1E\"/><path d=\"M136 29C136 26 140 26 140 29C140 30 136 30 136 29Z\" fill=\"#1E1E1E\"/><path d=\"M142 12L143.4 12L143.4 29L142 29Z\" fill=\"#1E1E1E\"/><path d=\"M144 29C144 26 148 26 148 29C148 30 144 30 144 29Z\" fill=\"#1E1E1E\"/></svg>",
+   "box": [
+    1000,
+    500,
+    263.5,
+    41
+   ],
+   "weight": 4,
+   "color": "#757575",
+   "expected": [
+    [
+     1000,
+     520.5
+    ],
+    [
+     1263.5,
+     520.5
+    ]
+   ]
+  },
+  {
+   "name": "elbow-L-rounded-corner",
+   "note": "An L route drawn as one outline (rounded outer and inner corner); the runs stop short of the corner and are extended to where they meet.",
+   "svg": "<svg width=\"207.2\" height=\"152\" viewBox=\"0 0 207.2 152\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 0H192C197.523 0 202 4.477 202 10V150H198V10C198 6.686 195.314 4 192 4H2C0.895 4 0 3.105 0 2C0 0.895 0.895 0 2 0Z\" fill=\"#757575\"/><path d=\"M200 152L192.8 138L207.2 138Z\" fill=\"#757575\"/></svg>",
+   "box": [
+    500,
+    300,
+    198,
+    148
+   ],
+   "weight": 4,
+   "color": "#757575",
+   "expected": [
+    [
+     500,
+     300
+    ],
+    [
+     698,
+     300
+    ],
+    [
+     698,
+     448
+    ]
+   ]
+  },
+  {
+   "name": "vertical-wide-label",
+   "note": "The label (120 wide, centered on the line) is wider than everything else, so the box's x range is the label's; the glyphs drawn span 112 of it.",
+   "svg": "<svg width=\"112\" height=\"200\" viewBox=\"0 0 112 200\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M54 2V90H58V2Z\" fill=\"#757575\"/><path d=\"M54 112V198H58V112Z\" fill=\"#757575\"/><path d=\"M58.769 198.578L50.473 185.905L47.127 188.095L55.422 200.769Z\" fill=\"#757575\"/><path d=\"M56.578 200.769L64.873 188.095L61.527 185.905L53.231 198.578Z\" fill=\"#757575\"/><path d=\"M0 93L1.4 93L1.4 109L0 109Z\" fill=\"#1E1E1E\"/><path d=\"M2 109C2 106 6 106 6 109C6 110 2 110 2 109Z\" fill=\"#1E1E1E\"/><path d=\"M8 93L9.4 93L9.4 109L8 109Z\" fill=\"#1E1E1E\"/><path d=\"M10 109C10 106 14 106 14 109C14 110 10 110 10 109Z\" fill=\"#1E1E1E\"/><path d=\"M16 93L17.4 93L17.4 109L16 109Z\" fill=\"#1E1E1E\"/><path d=\"M18 109C18 106 22 106 22 109C22 110 18 110 18 109Z\" fill=\"#1E1E1E\"/><path d=\"M24 93L25.4 93L25.4 109L24 109Z\" fill=\"#1E1E1E\"/><path d=\"M26 109C26 106 30 106 30 109C30 110 26 110 26 109Z\" fill=\"#1E1E1E\"/><path d=\"M32 93L33.4 93L33.4 109L32 109Z\" fill=\"#1E1E1E\"/><path d=\"M34 109C34 106 38 106 38 109C38 110 34 110 34 109Z\" fill=\"#1E1E1E\"/><path d=\"M40 93L41.4 93L41.4 109L40 109Z\" fill=\"#1E1E1E\"/><path d=\"M42 109C42 106 46 106 46 109C46 110 42 110 42 109Z\" fill=\"#1E1E1E\"/><path d=\"M48 93L49.4 93L49.4 109L48 109Z\" fill=\"#1E1E1E\"/><path d=\"M50 109C50 106 54 106 54 109C54 110 50 110 50 109Z\" fill=\"#1E1E1E\"/><path d=\"M56 93L57.4 93L57.4 109L56 109Z\" fill=\"#1E1E1E\"/><path d=\"M58 109C58 106 62 106 62 109C62 110 58 110 58 109Z\" fill=\"#1E1E1E\"/><path d=\"M64 93L65.4 93L65.4 109L64 109Z\" fill=\"#1E1E1E\"/><path d=\"M66 109C66 106 70 106 70 109C70 110 66 110 66 109Z\" fill=\"#1E1E1E\"/><path d=\"M72 93L73.4 93L73.4 109L72 109Z\" fill=\"#1E1E1E\"/><path d=\"M74 109C74 106 78 106 78 109C78 110 74 110 74 109Z\" fill=\"#1E1E1E\"/><path d=\"M80 93L81.4 93L81.4 109L80 109Z\" fill=\"#1E1E1E\"/><path d=\"M82 109C82 106 86 106 86 109C86 110 82 110 82 109Z\" fill=\"#1E1E1E\"/><path d=\"M88 93L89.4 93L89.4 109L88 109Z\" fill=\"#1E1E1E\"/><path d=\"M90 109C90 106 94 106 94 109C94 110 90 110 90 109Z\" fill=\"#1E1E1E\"/><path d=\"M96 93L97.4 93L97.4 109L96 109Z\" fill=\"#1E1E1E\"/><path d=\"M98 109C98 106 102 106 102 109C102 110 98 110 98 109Z\" fill=\"#1E1E1E\"/><path d=\"M104 93L105.4 93L105.4 109L104 109Z\" fill=\"#1E1E1E\"/><path d=\"M106 109C106 106 110 106 110 109C110 110 106 110 106 109Z\" fill=\"#1E1E1E\"/></svg>",
+   "box": [
+    300,
+    400,
+    120,
+    196
+   ],
+   "weight": 4,
+   "color": "#757575",
+   "expected": [
+    [
+     360,
+     400
+    ],
+    [
+     360,
+     596
+    ]
+   ]
+  },
+  {
+   "name": "erd-caps",
+   "note": "ERD_EXACTLY_ONE bars cross the line near both ends and crow's feet branch from it; they are separate short pieces, never part of the route.",
+   "svg": "<svg width=\"302.8\" height=\"28\" viewBox=\"0 0 302.8 28\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 12C0.895 12 0 12.895 0 14C0 15.105 0.895 16 2 16H300V12H2Z\" fill=\"#1E1E1E\"/><path d=\"M8 6V22H12V6Z\" fill=\"#1E1E1E\"/><path d=\"M14 6V22H18V6Z\" fill=\"#1E1E1E\"/><path d=\"M284 6V22H288V6Z\" fill=\"#1E1E1E\"/><path d=\"M290 6V22H294V6Z\" fill=\"#1E1E1E\"/><path d=\"M302.817 13.744L289.28 2.464L286.72 5.536L300.256 16.817Z\" fill=\"#1E1E1E\"/><path d=\"M300.256 11.183L286.72 22.464L289.28 25.536L302.817 14.256Z\" fill=\"#1E1E1E\"/></svg>",
+   "box": [
+    0,
+    0,
+    298,
+    0
+   ],
+   "weight": 4,
+   "color": "#1E1E1E",
+   "expected": [
+    [
+     0,
+     0
+    ],
+    [
+     298,
+     0
+    ]
+   ]
+  },
+  {
+   "name": "mono-glyphs-same-color",
+   "note": "Label glyphs share the stroke color; their stems are far thinner than the 4 px line, and a bar on the centerline inside the gap is harmless.",
+   "svg": "<svg width=\"242.8\" height=\"40\" viewBox=\"0 0 242.8 40\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 18C0.895 18 0 18.895 0 20C0 21.105 0.895 22 2 22H90V18H2Z\" fill=\"#1E1E1E\"/><path d=\"M150 18H240V22H150Z\" fill=\"#1E1E1E\"/><path d=\"M242.761 19.386L230.074 11.313L227.926 14.687L240.614 22.761Z\" fill=\"#1E1E1E\"/><path d=\"M240.614 17.239L227.926 25.313L230.074 28.687L242.761 20.614Z\" fill=\"#1E1E1E\"/><path d=\"M96 12L97.3 12L97.3 28L96 28Z\" fill=\"#1E1E1E\"/><path d=\"M98 28C98 25 102 25 102 28C102 29 98 29 98 28Z\" fill=\"#1E1E1E\"/><path d=\"M104 12L105.3 12L105.3 28L104 28Z\" fill=\"#1E1E1E\"/><path d=\"M106 28C106 25 110 25 110 28C110 29 106 29 106 28Z\" fill=\"#1E1E1E\"/><path d=\"M112 12L113.3 12L113.3 28L112 28Z\" fill=\"#1E1E1E\"/><path d=\"M114 28C114 25 118 25 118 28C118 29 114 29 114 28Z\" fill=\"#1E1E1E\"/><path d=\"M120 12L121.3 12L121.3 28L120 28Z\" fill=\"#1E1E1E\"/><path d=\"M122 28C122 25 126 25 126 28C126 29 122 29 122 28Z\" fill=\"#1E1E1E\"/><path d=\"M128 12L129.3 12L129.3 28L128 28Z\" fill=\"#1E1E1E\"/><path d=\"M130 28C130 25 134 25 134 28C134 29 130 29 130 28Z\" fill=\"#1E1E1E\"/><path d=\"M136 12L137.3 12L137.3 28L136 28Z\" fill=\"#1E1E1E\"/><path d=\"M138 28C138 25 142 25 142 28C142 29 138 29 138 28Z\" fill=\"#1E1E1E\"/><path d=\"M100 19.3L140 19.3L140 20.7L100 20.7Z\" fill=\"#1E1E1E\"/></svg>",
+   "box": [
+    100,
+    100,
+    238,
+    0
+   ],
+   "weight": 4,
+   "color": "#1E1E1E",
+   "expected": [
+    [
+     100,
+     100
+    ],
+    [
+     338,
+     100
+    ]
+   ]
+  },
+  {
+   "name": "z-route-label-on-vertical",
+   "note": "Three runs, the middle one split around its label; the corners are curves (not straight runs) and the runs are joined where their centerlines meet.",
+   "svg": "<svg width=\"202.8\" height=\"157.8\" viewBox=\"0 0 202.8 157.8\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 0C0.895 0 0 0.895 0 2C0 3.105 0.895 4 2 4H72V0H2Z\" fill=\"#757575\"/><path d=\"M78 12V60H82V12Z\" fill=\"#757575\"/><path d=\"M78 96V142H82V96Z\" fill=\"#757575\"/><path d=\"M90 148H200V152H90Z\" fill=\"#757575\"/><path d=\"M72 0C78 0 82 4 82 10L78 10C78 6 76 4 72 4Z\" fill=\"#757575\"/><path d=\"M78 142C78 148 82 152 88 152L88 148C84 148 82 146 82 142Z\" fill=\"#757575\"/><path d=\"M202.761 149.386L190.074 141.313L187.926 144.687L200.614 152.761Z\" fill=\"#757575\"/><path d=\"M200.614 147.239L187.926 155.313L190.074 158.687L202.761 150.614Z\" fill=\"#757575\"/><path d=\"M60 66L61.4 66L61.4 90L60 90Z\" fill=\"#1E1E1E\"/><path d=\"M62 90C62 87 66 87 66 90C66 91 62 91 62 90Z\" fill=\"#1E1E1E\"/><path d=\"M68 66L69.4 66L69.4 90L68 90Z\" fill=\"#1E1E1E\"/><path d=\"M70 90C70 87 74 87 74 90C74 91 70 91 70 90Z\" fill=\"#1E1E1E\"/><path d=\"M76 66L77.4 66L77.4 90L76 90Z\" fill=\"#1E1E1E\"/><path d=\"M78 90C78 87 82 87 82 90C82 91 78 91 78 90Z\" fill=\"#1E1E1E\"/><path d=\"M84 66L85.4 66L85.4 90L84 90Z\" fill=\"#1E1E1E\"/><path d=\"M86 90C86 87 90 87 90 90C90 91 86 91 86 90Z\" fill=\"#1E1E1E\"/><path d=\"M92 66L93.4 66L93.4 90L92 90Z\" fill=\"#1E1E1E\"/><path d=\"M94 90C94 87 98 87 98 90C98 91 94 91 94 90Z\" fill=\"#1E1E1E\"/></svg>",
+   "box": [
+    2000,
+    1000,
+    198,
+    148
+   ],
+   "weight": 4,
+   "color": "#757575",
+   "expected": [
+    [
+     2000,
+     1000
+    ],
+    [
+     2078,
+     1000
+    ],
+    [
+     2078,
+     1148
+    ],
+    [
+     2198,
+     1148
+    ]
+   ]
+  },
+  {
+   "name": "stroked-centerline",
+   "note": "If an export draws the line as a stroked path, that path is the route.",
+   "svg": "<svg width=\"104\" height=\"64\" viewBox=\"0 0 104 64\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M2 2V62H102\" stroke=\"#757575\" stroke-width=\"4\" fill=\"none\"/></svg>",
+   "box": [
+    10,
+    20,
+    100,
+    60
+   ],
+   "weight": 4,
+   "color": "#757575",
+   "expected": [
+    [
+     10,
+     20
+    ],
+    [
+     10,
+     80
+    ],
+    [
+     110,
+     80
+    ]
+   ]
+  }
+ ]
+}

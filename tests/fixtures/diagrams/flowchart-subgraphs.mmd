@@ -1,0 +1,23 @@
+flowchart TB
+  c1 --> a2
+  subgraph one
+    a1 --> a2
+  end
+  subgraph two [Second group]
+    direction LR
+    b1 --> b2
+    subgraph inner ["Inner group"]
+      i1 --> i2
+      subgraph deepest
+        d1
+      end
+    end
+  end
+  subgraph Multi word title
+    m1
+  end
+  subgraph "Quoted title"
+    q1
+  end
+  one --> two
+  c1 --> inner

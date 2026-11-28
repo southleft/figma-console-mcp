@@ -1,0 +1,20 @@
+architecture-beta
+    title Web platform
+    group cloud_net(cloud)[Cloud]
+    group api(server)[API layer] in cloud_net
+
+    service gateway(internet)[Gateway] in cloud_net
+    service app(server)[App server] in api
+    service worker(server)[Worker] in api
+    service db(database)[Database] in cloud_net
+    service disk1(disk)[Storage]
+    service lambda(logos:aws-lambda)[Lambda]
+    junction j1 in cloud_net
+
+    gateway:R --> L:app
+    app:R --> L:worker
+    app:R -- L:j1
+    j1:B --> T:db
+    worker{group}:R -[jobs]- L:disk1
+    db:B <-- T:lambda
+    align row app worker

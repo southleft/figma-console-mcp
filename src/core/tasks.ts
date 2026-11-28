@@ -36,13 +36,19 @@ import { stampToolResult } from "./identity.js";
 export const TASKS_EXTENSION_ID = "io.modelcontextprotocol/tasks";
 
 /**
- * Local-mode tools that answer as tasks when the client supports it: both
- * crawl the whole file through the bridge and can run for minutes on large
- * libraries. Add a name here to opt another tool in.
+ * Local-mode tools that answer as tasks when the client supports it: the kit
+ * and the audit report crawl the whole file through the bridge and can run
+ * for minutes on large libraries; diagram builds can run for minutes on large
+ * graphs, and replace may ask for confirmation, which tasks carry as
+ * input_required. Add a name here to opt another tool in. A tool that needs
+ * the cancel signal calls runAsTaskIfSupported in its handler instead (this
+ * wrapper drops the signal), and is never listed here as well.
  */
 export const LOCAL_TASK_TOOLS: readonly string[] = [
 	"figma_get_design_system_kit",
 	"figma_audit_design_system_report",
+	"figjam_generate_diagram",
+	"figjam_replace_diagram",
 ];
 const CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities";
 

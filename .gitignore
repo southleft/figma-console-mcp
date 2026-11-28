@@ -49,8 +49,9 @@ bower_components
 build/Release
 
 # Dependency directories
+# No trailing slash, so a node_modules symlink (a git worktree sharing the main checkout's) is ignored too.
 
-node_modules/
+node_modules
 jspm_packages/
 
 # Snowpack dependency directory (https://snowpack.dev/)

@@ -1,0 +1,55 @@
+---
+title: Checkout
+---
+sequenceDiagram
+    %% participants: declared, aliased, typed and boxed
+    box rgb(230, 240, 255) Client side
+        actor U as User
+        participant W as Web app
+    end
+    participant API@{ "type": "control", "alias": "Checkout API" }
+    participant DB@{ "type": "database" } as Orders DB
+    participant Q@{ "type": "queue" }
+    U->>W: Open cart
+    W->>+API: POST /checkout
+    Note right of API: Validates the cart<br>and the address
+    API->>API: Price items
+    alt card accepted
+        API->>DB: INSERT order
+        DB-->>API: order id
+        API-)Q: order.created
+    else card declined
+        API--xW: 402 Payment required
+    end
+    loop every 30 s
+        W->>API: GET /status
+        API-->>W: pending
+    end
+    par email
+        Q->>U: Receipt
+    and analytics
+        Q-)W: track
+    end
+    critical reserve stock
+        API->>DB: lock rows
+    option timeout
+        API->>W: retry later
+    end
+    opt promo code
+        W->>API: apply code
+    end
+    break out of stock
+        API-->>W: sorry
+    end
+    rect rgba(255, 220, 220, 0.5)
+        API-->>-W: 201 Created
+    end
+    Note over U,W: Done #59; thanks
+    create participant M as Mailer
+    API->>M: send
+    destroy M
+    M-->>API: sent
+    activate W
+    W->>U: Show receipt
+    deactivate W
+    link U: Profile @ https://example.com/u
