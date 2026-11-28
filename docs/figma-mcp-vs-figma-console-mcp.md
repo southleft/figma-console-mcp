@@ -6,8 +6,8 @@ description: "How Figma's official MCP server and Figma Console MCP differ, wher
 
 Figma's official MCP server and Figma Console MCP both connect AI assistants to Figma, and both can read from and write to Figma files. They were built for different jobs, and many teams run both in the same MCP client.
 
-- **The official Figma MCP server** is Figma's hosted server. It focuses on design-to-code context, Code Connect, and creating content in Figma: design files, FigJam diagrams, motion, and shaders.
-- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
+- **The official Figma MCP server** is Figma's hosted server. It focuses on design-to-code context and creating content in Figma: design files, FigJam diagrams, motion, and shaders.
+- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, Code Connect files generated from your code and checked in CI, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
 
 This page reflects both servers as of November 2026. Figma's server changes often, so check [Figma's documentation](https://developers.figma.com/docs/figma-mcp-server/) for its current capabilities.
 
@@ -47,6 +47,10 @@ Both servers can do the following. How they do it differs: the official server u
 | Import raster images | `upload_assets` (PNG, JPG, GIF, WebP, as fills of existing nodes or new frames) | `figma_import_image` (PNG, JPEG, GIF as new layers or fills of existing layers; files and folders in Local Mode; WebP isn't accepted by Figma's plugin API), or `figma_set_image_fill` for one image onto existing layers |
 | Export assets | `download_assets` (one node per call: a render, up to 20 original images, up to 20 icon SVGs; temporary links) | `figma_export_assets` (up to 50 nodes per call; renders that honor Export panel settings, icon SVGs found inside the nodes, original images; written to files in Local Mode, returned inline, or as links) |
 | Vector icons and illustrations from a description | `generate_vector_illustration` (AI-generated; uses Figma AI credits) | The agent writes the SVG and imports it with `figma_import_svg`, optionally as a token-bound icon component in your set. No AI credits |
+| Read Code Connect for the instances in a selection | `get_code_connect_map` (mappings published or made in Figma's UI) | `figma_get_code_connect_map`: from your repo's Code Connect files, with snippets rendered from each instance's own property values; reads over REST when the file isn't open |
+| Context for writing a Code Connect mapping | `get_context_for_code_connect` | `figma_generate_code_connect` returns the same component context, then maps it to your code component's real props and writes the `.figma.ts` file |
+| Create Code Connect mappings | `add_code_connect_map`, `send_code_connect_mappings` (stored in Figma) | `figma_generate_code_connect` writes reviewed files into your repo; `figma_publish_code_connect` publishes them with your repo's CLI after a dry run (Local Mode) |
+| Find components that need Code Connect | `get_code_connect_suggestions` (one selection) | `figma_audit_code_connect`: coverage for a whole library per label and config, drift, likely code counterparts, and a pass/fail status for CI |
 | Skills (markdown workflow guides for agents) | Yes (`get_figma_skill`, plus skills in Figma's plugin) | Yes |
 
 ---
@@ -58,7 +62,7 @@ These are areas where the official server has first-party capabilities that Cons
 | Capability | Official tools |
 |---|---|
 | Design context for code generation | `get_design_context`, `get_metadata`, `get_screenshot` |
-| Code Connect: map Figma components to code components | `get_code_connect_map`, `add_code_connect_map`, `get_code_connect_suggestions`, `send_code_connect_mappings`, and related tools |
+| Code Connect mappings stored in Figma: read mappings created in Figma's UI or published from another repo, and write mappings directly into Figma without repo files | `get_code_connect_map`, `add_code_connect_map`, `send_code_connect_mappings` |
 | Create new Figma, FigJam, and Slides files | `create_new_file` |
 | Motion context for code generation | `get_motion_context` |
 | Create code layers from local code | `send_code_to_figma` |
@@ -67,7 +71,7 @@ These are areas where the official server has first-party capabilities that Cons
 | Hosted by Figma, OAuth sign-in, no local install | — |
 
 <Note>
-Code Connect is the main reason to reach for the official server when generating code. It tells the AI which code component corresponds to each Figma component, so generated code uses your real components instead of recreating them.
+Code Connect tells the AI which code component corresponds to each Figma component, so generated code uses your real components instead of recreating them. Console MCP now generates, audits and publishes Code Connect files from your repo. The official server reads and writes the mappings stored in Figma, and feeds all published Code Connect into `get_design_context`, whether it was made in Figma's UI, written through its tools or published with the CLI (including from Console MCP).
 </Note>
 
 ---
@@ -103,6 +107,14 @@ Figma's Variables REST API requires an Enterprise plan. Console MCP reads and wr
 ### Codebase → design system → Figma
 
 Seven `figma_ds_*` tools (Local Mode) analyze a production codebase, extract its styling as DTCG tokens with per-token provenance, scaffold a design-system package with Storybook, and verify it. The extracted tokens import into Figma variables with `figma_import_tokens`.
+
+### Code Connect from your repo
+
+- `figma_generate_code_connect` maps a Figma component to your code component from its real props (TypeScript types, `cva` variants, defaults, `children`, or a Web Components manifest), including value mapping such as `Size=Large` → `size="lg"`. It never invents a prop the code doesn't declare, and works on any plan, published or not.
+- `figma_audit_code_connect` finds drift the Code Connect CLI doesn't check: templates using properties or variant values Figma no longer has, deleted nodes, missing layers, and files CLI 2.x would refuse. Its pass/fail status can gate CI.
+- `figma_preview_code_connect`, `figma_publish_code_connect` and `figma_unpublish_code_connect` (Local Mode) run your repo's own CLI isolated from the repo, after you confirm, and publish only what a dry run showed you.
+
+See the [Code Connect guide](/code-connect).
 
 ### Icons and assets between code and Figma
 
@@ -157,11 +169,12 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
   <Tab title="Product Engineers">
     **The official Figma MCP** fits when:
     - You want design context for implementing a screen or component
-    - You use Code Connect to map Figma components to your codebase
+    - You keep Code Connect mappings in Figma (made in its UI or written by its tools) rather than in repo files
     - You want a hosted server with no local install
 
     **Figma Console MCP** fits when:
     - You need to check whether coded components match their Figma specs
+    - You want Code Connect files generated from your real components, checked for drift in CI, and published with your repo's CLI
     - You want design tokens exported to your stack's format, or code-side token edits pushed back to Figma
     - You want generated component documentation with token mappings and a design and code changelog
     - You want to self-host or read the source
@@ -185,7 +198,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
     Both servers can be configured in the same MCP client. One workflow:
 
     1. **Set up the system** with Console MCP: token collections and modes, component sets with variable bindings, and a health audit.
-    2. **Generate code** with the official server's `get_design_context` and Code Connect.
+    2. **Generate code** with the official server's `get_design_context` and either server's Code Connect.
     3. **Check the result** with Console MCP's parity and accessibility tools, then fix discrepancies with either server.
     4. **Document** components with `figma_generate_component_doc`.
   </Tab>
@@ -199,7 +212,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 |---|---|---|
 | *Can it read my designs?* | Yes | Yes |
 | *Can it write to my designs?* | Yes (`use_figma`) | Yes (dedicated tools and `figma_execute`) |
-| *Does it have Code Connect?* | Yes | No |
+| *Does it have Code Connect?* | Yes | Yes, file-based: generate, map, audit, preview and publish through your repo's CLI. It can't read mappings stored only in Figma (made in Figma's UI or published from another repo) |
 | *Can it create new files?* | Yes (`create_new_file`) | No |
 | *Does it export tokens to code formats and import them back?* | Not as dedicated tools | Yes (10 export formats, DTCG import) |
 | *Does it compare a Figma component with its code?* | Not as a dedicated tool | Yes (`figma_check_design_parity`) |
@@ -213,7 +226,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 
 ## How This Page Has Changed
 
-When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too.
+When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too, and Code Connect from your repo (generate, map, audit and publish), so only mappings stored in Figma (reading them, or writing them without repo files) remain official-only.
 
 <Note>
 **Figma Console MCP** is an open-source project built by [Southleft](https://southleft.com). It is not a Figma product and is not supported by Figma. The official **Figma MCP server** is built and maintained by Figma.

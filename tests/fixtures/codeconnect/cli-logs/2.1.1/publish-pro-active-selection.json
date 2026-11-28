@@ -1,0 +1,14 @@
+{
+  "scenario": "publish-pro-active-selection",
+  "cliVersion": "2.1.1",
+  "args": [
+    "publish"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nValidating Code Connect files...\nAll Code Connect files are valid (9ms)\nUploading to Figma...\nUploading to http://127.0.0.1:<port>/v1/code_connect\n\nCode Connect active selection set\n\n  Library:   Acme UI\n             https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv\n  Framework: React\n\nIf this wasn't intentional, a plan admin can change the active library\nand framework in Figma's Code Connect settings.\n\nSuccessfully uploaded to Figma, for React:\n-> Button https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\n-> Card https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-3\n"
+}

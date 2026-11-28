@@ -5,11 +5,13 @@ description: Write UI code (React, Vue, Svelte, HTML/CSS, Tailwind) using only t
 
 # Generate code with the design system
 
-> **Tools (Local Mode):** this skill uses tools outside the core set. If they aren't in your tool list, call `figma_enable_toolsets({ toolsets: ["inspect", "parity"] })` once at the start; if they still don't appear, call them through `figma_call({ tool, arguments })`. Cloud Mode lists every tool, so skip this there.
+> **Tools (Local Mode):** this skill uses tools outside the core set. If they aren't in your tool list, call `figma_enable_toolsets({ toolsets: ["inspect", "parity", "codeconnect"] })` once at the start; if they still don't appear, call them through `figma_call({ tool, arguments })`. Cloud Mode lists every tool, so skip this there.
 
 This works like generating in Figma, just in code. **Use the system's components and tokens, and report what's missing.** Don't write a local `<Button>`, a styled `<div>` card, or a new CSS variable because the system lacks one. Tell the person and let them decide.
 
 ## 1. Discover the code design system (read only)
+
+**Implementing a Figma design in a repo that uses Code Connect** (it has a `figma.config.json` or `*.figma.ts` files): call `figma_get_code_connect_map({ repoRoot: "<repo>", nodeId: "<frame>" })` first, or pass `figmaUrl` when the file isn't open in Figma (Cloud Mode: pass the Code Connect files as `files` instead of `repoRoot`). Use its snippets and imports for the mapped instances: they are the repo's real components with this design's property values. Treat everything under `unmapped` as needs for step 2, never as an invented component. Snippets marked approximate (slots, nested overrides) still need checking against the design.
 
 Find all three of these, and note where each came from:
 

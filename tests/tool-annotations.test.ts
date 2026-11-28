@@ -71,6 +71,21 @@ describe("tool annotations", () => {
 		for (const name of ["figjam_generate_diagram", "figjam_replace_diagram", "figjam_read_diagram"]) expect(names.has(name)).toBe(true);
 	});
 
+	it("Code Connect: reads are read-only, the file and CLI tools are destructive-hinted, all six reach Figma", () => {
+		expect(TOOL_KINDS.figma_generate_code_connect).toBe("file");
+		expect(TOOL_KINDS.figma_get_code_connect_map).toBe("read");
+		expect(TOOL_KINDS.figma_audit_code_connect).toBe("read");
+		for (const name of ["figma_preview_code_connect", "figma_publish_code_connect", "figma_unpublish_code_connect"]) {
+			expect({ name, kind: TOOL_KINDS[name] }).toEqual({ name, kind: "destructive" });
+		}
+		for (const name of ["figma_get_code_connect_map", "figma_audit_code_connect"]) {
+			expect(hintsFor(name)).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+		}
+		for (const name of ["figma_generate_code_connect", "figma_preview_code_connect", "figma_publish_code_connect", "figma_unpublish_code_connect"]) {
+			expect({ name, ...hintsFor(name) }).toMatchObject({ name, readOnlyHint: false, destructiveHint: true, openWorldHint: true });
+		}
+	});
+
 	it("applies hints to a server and keeps per-tool overrides", () => {
 		const server = new McpServer({ name: "t", version: "0" });
 		server.registerTool("figma_get_status", { description: "s" }, async () => ({ content: [] }));

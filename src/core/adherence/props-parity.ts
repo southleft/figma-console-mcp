@@ -66,14 +66,17 @@ export interface PropsParity {
 	omittedByDecision?: string[];
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+// The name/value helpers below are exported for Code Connect's prop mapping
+// (src/core/codeconnect/parity-helpers.ts re-exports them), so both features
+// normalize Figma and code names the same way.
+export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** "Display Sm" → "displaysm", "display-sm" → "displaysm"; synonyms fold together. */
-const normValue = (v: string) => {
+export const normValue = (v: string) => {
 	const n = norm(v);
 	return VALUE_CANON.get(n) ?? n;
 };
 /** isDisabled / hasError / showIcon → disabled / error / icon */
-const stripFlag = (n: string) => norm(n.replace(/^(is|has|show|with|should)(?=[A-Z_\s-])/i, "").replace(/^(is|has|show|with)\s+/i, ""));
+export const stripFlag = (n: string) => norm(n.replace(/^(is|has|show|with|should)(?=[A-Z_\s-])/i, "").replace(/^(is|has|show|with)\s+/i, ""));
 
 /** Props that never show up as a design variant. */
 const NON_VISUAL_PROPS = new Set(
@@ -99,21 +102,21 @@ function nonVisual(name: string): boolean {
 }
 
 /** Figma state values that are interactions, not props. */
-const INTERACTION_STATES = new Set(["default", "rest", "hover", "hovered", "focus", "focused", "active", "pressed", "focusvisible"]);
+export const INTERACTION_STATES = new Set(["default", "rest", "hover", "hovered", "focus", "focused", "active", "pressed", "focusvisible"]);
 /** States driven by data or the user at runtime (has a value, is open…), not by an author prop. */
-const RUNTIME_STATES = new Set(["filled", "empty", "placeholder", "inactive", "open", "opened", "closed", "expanded", "collapsed", "typing", "dragging", "visited", "playing", "paused", "muted", "loaded", "visible", "hidden"]);
+export const RUNTIME_STATES = new Set(["filled", "empty", "placeholder", "inactive", "open", "opened", "closed", "expanded", "collapsed", "typing", "dragging", "visited", "playing", "paused", "muted", "loaded", "visible", "hidden"]);
 /** Code props that hold runtime state (controlled open/expanded…), not a design choice. */
-const RUNTIME_PROPS = new Set(["open", "isopen", "expanded", "isexpanded", "visible", "isvisible", "playing", "isplaying", "muted", "active", "isactive"]);
+export const RUNTIME_PROPS = new Set(["open", "isopen", "expanded", "isexpanded", "visible", "isvisible", "playing", "isplaying", "muted", "active", "isactive"]);
 /** Axis names whose numeric values are sample data, not variants. */
-const DATA_AXIS = /^(value|percent(age)?|progress|count|amount|level|step|score|rating|number)$/i;
-const isNumericValue = (v: string) => /^-?\d+(\.\d+)?\s*%?$/.test(v.trim());
+export const DATA_AXIS = /^(value|percent(age)?|progress|count|amount|level|step|score|rating|number)$/i;
+export const isNumericValue = (v: string) => /^-?\d+(\.\d+)?\s*%?$/.test(v.trim());
 /** "Error (Focus)" → "Error": an interaction layered on a state. */
-const baseState = (v: string) => v.replace(/\s*\([^)]*\)\s*$/, "").trim();
+export const baseState = (v: string) => v.replace(/\s*\([^)]*\)\s*$/, "").trim();
 /** Axes that describe the viewport, which code handles with CSS rather than a prop. */
-const RESPONSIVE_AXIS = /^(breakpoints?|viewport|device|screen( size)?|platform)$/i;
-const BOOLEAN_VALUES = new Set(["true", "false", "yes", "no", "on", "off"]);
+export const RESPONSIVE_AXIS = /^(breakpoints?|viewport|device|screen( size)?|platform)$/i;
+export const BOOLEAN_VALUES = new Set(["true", "false", "yes", "no", "on", "off"]);
 /** Variant-value synonyms that mean the same thing across Figma and code. */
-const VALUE_SYNONYMS: string[][] = [
+export const VALUE_SYNONYMS: string[][] = [
 	["danger", "destructive", "error", "critical", "negative"],
 	["info", "informational", "information", "neutral"],
 	["success", "positive", "confirm"],
@@ -126,8 +129,8 @@ const VALUE_SYNONYMS: string[][] = [
 ];
 const VALUE_CANON = new Map<string, string>();
 for (const g of VALUE_SYNONYMS) for (const v of g) VALUE_CANON.set(v, g[0]);
-const STATE_AXIS = /^(state|states|interaction|status)$|(state|status)$/i;
-const OFF_VALUES = new Set(["default", "no", "off", "false", "hidden", "none", "regular", "base"]);
+export const STATE_AXIS = /^(state|states|interaction|status)$|(state|status)$/i;
+export const OFF_VALUES = new Set(["default", "no", "off", "false", "hidden", "none", "regular", "base"]);
 
 export function parseTypeText(typeText: string): Pick<CodeProp, "kind" | "values"> {
 	const t = typeText.trim();

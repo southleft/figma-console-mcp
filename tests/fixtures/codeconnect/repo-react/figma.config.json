@@ -1,0 +1,9 @@
+{
+	"codeConnect": {
+		"include": ["src/**/*.figma.ts"],
+		"label": "React",
+		"importPaths": {
+			"src/components/*": "@acme/ui"
+		}
+	}
+}

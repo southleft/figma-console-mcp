@@ -1,0 +1,118 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:110",
+	"type": "COMPONENT_SET",
+	"name": "Acme Button",
+	"key": "acmebtn",
+	"remote": false,
+	"publishStatus": "CURRENT",
+	"properties": [
+		{
+			"name": "Size",
+			"base": "Size",
+			"type": "VARIANT",
+			"defaultValue": "Medium",
+			"options": [
+				"Small",
+				"Medium",
+				"Large"
+			]
+		},
+		{
+			"name": "Variant",
+			"base": "Variant",
+			"type": "VARIANT",
+			"defaultValue": "Primary",
+			"options": [
+				"Primary",
+				"Secondary"
+			]
+		},
+		{
+			"name": "Disabled#50:1",
+			"base": "Disabled",
+			"type": "BOOLEAN",
+			"defaultValue": false
+		},
+		{
+			"name": "Icon#50:2",
+			"base": "Icon",
+			"type": "INSTANCE_SWAP",
+			"defaultValue": "5:1",
+			"preferredValues": [
+				{
+					"type": "COMPONENT",
+					"key": "iconstar"
+				}
+			],
+			"drives": [
+				{
+					"field": "mainComponent",
+					"layerPath": [
+						"Icon"
+					],
+					"layerType": "INSTANCE"
+				}
+			]
+		},
+		{
+			"name": "Label#50:3",
+			"base": "Label",
+			"type": "TEXT",
+			"defaultValue": "Button",
+			"drives": [
+				{
+					"field": "characters",
+					"layerPath": [
+						"Label"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		}
+	],
+	"variantCount": 1,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Icon",
+			"depth": 1,
+			"type": "INSTANCE",
+			"boundTo": {
+				"mainComponent": "Icon"
+			},
+			"mainComponent": {
+				"id": "5:1",
+				"name": "Icon/Star",
+				"key": "iconstar",
+				"remote": false
+			}
+		},
+		{
+			"path": [],
+			"name": "Label",
+			"depth": 1,
+			"type": "TEXT",
+			"boundTo": {
+				"characters": "Label"
+			},
+			"characters": "Button"
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Label",
+		"Icon"
+	],
+	"resolvedFrom": "set",
+	"source": "bridge",
+	"fileName": "Acme UI",
+	"defaultVariant": {
+		"id": "10:111",
+		"name": "Size=Medium, Variant=Primary",
+		"values": {
+			"Size": "Medium",
+			"Variant": "Primary"
+		}
+	}
+}

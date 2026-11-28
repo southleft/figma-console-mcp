@@ -1,0 +1,7 @@
+{
+	"name": "cc-fixture-v1",
+	"private": true,
+	"dependencies": {
+		"react": "^18.3.1"
+	}
+}

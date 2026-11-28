@@ -162,6 +162,25 @@ This guide shows real-world scenarios for using Figma Console MCP in your workfl
 
 ---
 
+### Scenario 10b: Connect Components to Code with Code Connect
+
+**Your situation:** Dev Mode and AI-generated code should use your real React components, not markup recreated from the design.
+
+**What to say:**
+
+```
+"Connect the Button component set to src/components/Button.tsx with Code Connect, audit it, and do a publish dry run"
+```
+
+**What happens:**
+1. `figma_generate_code_connect` reads the Button's Figma properties and the code component's props, maps them (`Size=Large` → `size="lg"`), and shows the mapping and anything unmatched before writing `Button.figma.ts`
+2. `figma_audit_code_connect` checks coverage and drift against the library
+3. `figma_publish_code_connect` runs a dry run with your repo's Code Connect CLI and returns a `planId`; publishing then needs your confirmation (Local Mode)
+
+Later, when you implement a screen, `figma_get_code_connect_map` returns the mapped component and a snippet for each instance, so the code uses your components. See the [Code Connect guide](/code-connect).
+
+---
+
 ## ✏️ Design Creation (Local Mode & Cloud Mode)
 
 These scenarios require the Desktop Bridge plugin. In Local Mode, the plugin connects via WebSocket. In Cloud Mode, say "connect to my Figma plugin" first to pair via the cloud relay — then all the same prompts work from web-based AI clients like Claude.ai, v0, Replit, and Lovable.
@@ -662,10 +681,10 @@ or
 
 ### With Figma's Official MCP Server
 
-Figma's official MCP server provides design context for code generation and Code Connect mappings. Console MCP can check the result against the design and the token set.
+Figma's official MCP server provides design context for code generation, including all published Code Connect, and reads and writes the mappings stored in Figma. Console MCP generates, audits and publishes Code Connect from your repo, and can check the result against the design and the token set.
 
 **Workflow:**
-1. Generate component code with the official server's `get_design_context` (and Code Connect, if your team uses it)
+1. Generate component code with the official server's `get_design_context` (and Code Connect from either server, if your team uses it)
 2. Ask Console MCP for the component's token names and values (`figma_get_component_for_development_deep` or `figma_get_variables`)
 3. Replace any hardcoded values with tokens
 4. Run `figma_check_design_parity` to confirm the implementation matches the Figma component

@@ -1,0 +1,21 @@
+{
+  "scenario": "preview-unique",
+  "cliVersion": "2.1.1",
+  "args": [
+    "preview",
+    "<repo>/src/Button.figma.ts",
+    "--output",
+    "json",
+    "--max-combinations",
+    "10",
+    "--unique",
+    "Size"
+  ],
+  "files": [
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "[\n  {\n    \"url\": \"https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\",\n    \"nodeId\": \"1:2\",\n    \"filePath\": \"src/Button.figma.ts\",\n    \"source\": \"https://github.com/acme/ui/blob/main/src/Button.tsx\",\n    \"success\": true,\n    \"snippet\": \"<Button size=\\\"sm\\\" />\",\n    \"language\": \"tsx\",\n    \"component\": \"Button\",\n    \"propertyCombinationLabel\": \"Size=Small\",\n    \"propertyCombinationCount\": 1,\n    \"propertyCombinationLabels\": [\n      \"Size=Small\"\n    ]\n  },\n  {\n    \"url\": \"https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\",\n    \"nodeId\": \"1:2\",\n    \"filePath\": \"src/Button.figma.ts\",\n    \"source\": \"https://github.com/acme/ui/blob/main/src/Button.tsx\",\n    \"success\": true,\n    \"snippet\": \"<Button size=\\\"lg\\\" />\",\n    \"language\": \"tsx\",\n    \"component\": \"Button\",\n    \"propertyCombinationLabel\": \"Size=Large\",\n    \"propertyCombinationCount\": 1,\n    \"propertyCombinationLabels\": [\n      \"Size=Large\"\n    ]\n  }\n]\n",
+  "stderr": "Config file found, parsing <repo> using specified include globs\nUsing label \"React\"\nFound: <repo>/src/Button.figma.ts\nPreviewing 1 component(s)...\n"
+}

@@ -1,0 +1,16 @@
+{
+  "scenario": "parse-unreadable",
+  "cliVersion": "2.1.1",
+  "args": [
+    "parse"
+  ],
+  "files": [
+    "src/Broken.figma.ts",
+    "src/Button.figma.ts",
+    "src/Card.figma.ts"
+  ],
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "Config file found, parsing <repo> using specified include globs\n❌ <repo>/src/Broken.figma.ts\nTypeScript template files only support importing from 'figma' and relative helper files.\nFound in <repo>/src/Broken.figma.ts:\n  import _ from 'lodash'\n\nUse \"const figma = require('figma')\" or \"import figma from 'figma'\" for the Figma API.\nHelper imports must use relative paths (for example: \"./helpers\").\n<repo>/src/Button.figma.ts\n<repo>/src/Card.figma.ts\nUsing label \"React\"\nWrote Code Connect JSON to <repo>/out.json\n",
+  "outFile": "[\n  {\n    \"figmaNode\": \"https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-2\",\n    \"component\": \"Button\",\n    \"template\": \"const figma = require('figma');\\nconst instance = figma.selectedInstance;\\nconst size = instance.getEnum('Size', { Small: 'sm', Large: 'lg' });\\nconst disabled = instance.getBoolean('Disabled');\\nexport default {\\n    example: figma.code `<Button${figma.helpers.react.renderProp('size', size)}${figma.helpers.react.renderProp('disabled', disabled)} />`,\\n    imports: ['import { Button } from \\\"@acme/ui\\\"'],\\n    id: 'button',\\n};\\n\",\n    \"templateData\": {\n      \"nestable\": true,\n      \"isParserless\": true\n    },\n    \"language\": \"jsx\",\n    \"label\": \"React\",\n    \"source\": \"https://github.com/acme/ui/blob/main/src/Button.tsx\",\n    \"sourceLocation\": {\n      \"line\": -1\n    },\n    \"metadata\": {\n      \"cliVersion\": \"2.1.1\"\n    },\n    \"_codeConnectFilePath\": \"<repo>/src/Button.figma.ts\"\n  },\n  {\n    \"figmaNode\": \"https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/Acme-UI?node-id=1-3\",\n    \"component\": \"Card\",\n    \"template\": \"const figma = require('figma');\\nexport default {\\n    example: figma.code `<Card />`,\\n    imports: ['import { Card } from \\\"@acme/ui\\\"'],\\n    id: 'card',\\n};\\n\",\n    \"templateData\": {\n      \"nestable\": true,\n      \"isParserless\": true\n    },\n    \"language\": \"jsx\",\n    \"label\": \"React\",\n    \"source\": \"https://github.com/acme/ui/blob/main/src/Card.tsx\",\n    \"sourceLocation\": {\n      \"line\": -1\n    },\n    \"metadata\": {\n      \"cliVersion\": \"2.1.1\"\n    },\n    \"_codeConnectFilePath\": \"<repo>/src/Card.figma.ts\"\n  }\n]"
+}

@@ -36,6 +36,24 @@ describe("toolsets", () => {
 		for (const word of [/diagrams/, /Mermaid/, /JSON/, /flowchart/, /sequence/, /state/, /ER/, /gantt/, /architecture/]) {
 			expect(TOOLSETS.figjam.description).toMatch(word);
 		}
+		expect(parseToolsetsEnv("codeconnect,assets")).toEqual(new Set(["core", "codeconnect", "assets"]));
+	});
+	it("groups the six Code Connect tools in the codeconnect toolset, right after parity", () => {
+		expect(TOOLSETS.codeconnect.tools).toEqual([
+			"figma_generate_code_connect",
+			"figma_get_code_connect_map",
+			"figma_audit_code_connect",
+			"figma_preview_code_connect",
+			"figma_publish_code_connect",
+			"figma_unpublish_code_connect",
+		]);
+		for (const t of TOOLSETS.codeconnect.tools) expect(toolsetOf(t)).toBe("codeconnect");
+		for (const t of TOOLSETS.codeconnect.tools) expect(CORE_TOOLS).not.toContain(t);
+		// Key order is the catalog order in figma_enable_toolsets' description.
+		const names = Object.keys(TOOLSETS);
+		expect(names.indexOf("codeconnect")).toBe(names.indexOf("parity") + 1);
+		expect(TOOLSETS.codeconnect.description).toMatch(/^Code Connect: /);
+		expect(TOOLSETS.codeconnect.description).toMatch(/publish/);
 	});
 	it("groups SVG/image import and asset export in the assets toolset", () => {
 		expect(TOOLSETS.assets.tools).toEqual(["figma_import_svg", "figma_import_image", "figma_export_assets"]);
@@ -125,6 +143,24 @@ describe("figma_enable_toolsets names the tools figma_call refuses", () => {
 		expect(res.note).toContain("figjam_replace_diagram can delete or overwrite, so it can't run through figma_call. Call it by name;");
 		expect(res.note).toContain("include figjam in FIGMA_TOOLSETS");
 		expect(res.note).not.toContain("figjam_generate_diagram can");
+	});
+
+	it("lists the Code Connect tools that must be called by name, and not map or audit", async () => {
+		const enable = setup({
+			figma_generate_code_connect: true,
+			figma_get_code_connect_map: false,
+			figma_audit_code_connect: false,
+			figma_preview_code_connect: true,
+			figma_publish_code_connect: true,
+			figma_unpublish_code_connect: true,
+		});
+		const res = await enable(["codeconnect"]);
+		expect(res.tools).toEqual(TOOLSETS.codeconnect.tools);
+		expect(res.note).toContain(
+			"figma_generate_code_connect, figma_preview_code_connect, figma_publish_code_connect and figma_unpublish_code_connect can delete or overwrite, so they can't run through figma_call.",
+		);
+		expect(res.note).toContain("include codeconnect in FIGMA_TOOLSETS");
+		expect(res.note).not.toMatch(/figma_get_code_connect_map|figma_audit_code_connect/);
 	});
 
 	it("says nothing extra when every enabled tool can run through figma_call", async () => {

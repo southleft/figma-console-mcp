@@ -29,6 +29,7 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 - **📌 FigJam boards** - Create stickies, flowcharts, tables, and code blocks on collaborative boards, and draw whole diagrams from Mermaid or JSON (flowchart, state, sequence, ER, gantt, architecture) that redraw in place, keeping what the team added, and read back as Mermaid
 - **🎞️ Slides presentations** - Build and manage Figma Slides decks programmatically
 - **♿ Accessibility scanning** - 14 WCAG design checks with conformance level tagging, component scorecards, axe-core code scanning, design-to-code parity
+- **🔗 Code Connect** - Generate Code Connect files from your real code components (props, variants and value mapping, never an invented prop), map Figma instances to code snippets before writing code, audit coverage and drift as a CI gate, and preview and publish through your repo's own Code Connect CLI after a dry run
 - **🔍 Design-code parity & component docs** - Deterministic comparison of a Figma component with its code (visual, spacing, typography, tokens, component API, accessibility), and generated component documentation with per-variant tokens and an optional design + git changelog
 - **📋 Design-system health audits** - Lighthouse-style scored audit across naming, tokens, component metadata, accessibility, consistency, and coverage — available as a plain tool for any MCP client (with per-finding auto-fix guidance) and as a visual dashboard app
 - **🛡 Cross-MCP identity** - Every tool response carries `_mcp: "figma-console-mcp"` and errors are prefixed `[figma-console-mcp]` so attribution stays unambiguous in agents running multiple Figma MCPs
@@ -61,6 +62,7 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 | **FigJam boards (stickies, flowcharts, Mermaid diagrams)** | ✅ | ✅ | ❌ |
 | Real-time monitoring (console, selection) | ✅ | ❌ | ❌ |
 | Codebase → design system extraction (`figma_ds_*`) | ✅ | ❌ | ❌ |
+| Code Connect: publish through your repo's CLI | ✅ | ❌ (generate, map and audit from files you pass) | ❌ |
 | Desktop Bridge plugin | ✅ | ✅ | ❌ |
 | Requires Node.js | Yes | **No** | No |
 | **Total tools available** | **148** | **117** after pairing | Read-only subset |
@@ -402,7 +404,7 @@ When you first use design system tools:
 
 ## 🛠️ Available Tools
 
-> **v2.0: tools load in toolsets (Local Mode).** A core set is always listed: status, navigation, component search and resolve, building, token binding, audit, lint, screenshots and `figma_execute`. Everything else below sits in a toolset that the AI switches on when a task needs it: `inspect`, `variables`, `components`, `parity`, `docs`, `debug`, `motion`, `assets`, `figjam`, `slides` or `extraction`. This keeps every message ~50k tokens lighter. Set `FIGMA_TOOLSETS=all` to list every tool (the pre-2.0 behavior), or `FIGMA_TOOLSETS=variables,parity` to preload the ones you always use. Cloud Mode lists all its tools.
+> **v2.0: tools load in toolsets (Local Mode).** A core set is always listed: status, navigation, component search and resolve, building, token binding, audit, lint, screenshots and `figma_execute`. Everything else below sits in a toolset that the AI switches on when a task needs it: `inspect`, `variables`, `components`, `parity`, `codeconnect`, `docs`, `debug`, `motion`, `assets`, `figjam`, `slides` or `extraction`. This keeps every message ~50k tokens lighter. Set `FIGMA_TOOLSETS=all` to list every tool (the pre-2.0 behavior), or `FIGMA_TOOLSETS=variables,parity` to preload the ones you always use. Cloud Mode lists all its tools.
 
 ### 🧰 Toolsets
 - `figma_enable_toolsets` - Switch on a toolset (sends `tools/list_changed`, so the client refreshes its list)
@@ -515,6 +517,16 @@ Figma Motion (Plugin API beta). Animations play in Figma's preview and in video 
 ### 🔍 Design-Code Parity (All Modes)
 - `figma_check_design_parity` - Compare Figma component specs against code implementation, producing a scored diff report with actionable fix items
 - `figma_generate_component_doc` - Generate platform-agnostic markdown documentation by merging Figma design data with code-side info; the optional `history` parameter adds a changelog from Figma version history and `git log`
+
+### 🔗 Code Connect (Local Mode + Cloud Mode unless noted)
+- `figma_generate_code_connect` - **Code Connect files from your real code components**: reads the Figma component's properties live (any plan, published or not) and your code component's props (TypeScript, `cva` variants and defaults, children, or a Web Components manifest), maps variants, booleans, text, instance swaps, slots and nested instances, and never invents a prop. Writes `.figma.ts` files only with `write: true`; Cloud Mode returns the content. Call it by name (not through `figma_call`)
+- `figma_get_code_connect_map` - The code component each instance in a frame maps to, with a snippet rendered from that instance's own values and its imports. Use it before writing code from a design
+- `figma_audit_code_connect` - Coverage per label and config, and drift (renamed properties, stale variant values, deleted nodes, files the CLI would refuse), with `status: pass|fail` for CI
+- `figma_preview_code_connect` - Figma-rendered snippets through your repo's Code Connect CLI (Local Mode only)
+- `figma_publish_code_connect` - Publish with your repo's own CLI: a dry run returns a `planId`, the real run publishes exactly that after you confirm (Local Mode only)
+- `figma_unpublish_code_connect` - Remove published Code Connect for your files or one component, with the same dry run and confirmation (Local Mode only)
+
+The CLI tools run code from your repo, so the first run asks you to trust that CLI; it runs isolated from the repo's `.env` and config, with the token only in confirmed runs. See the [Code Connect guide](https://docs.figma-console-mcp.southleft.com/code-connect).
 
 ### 🔗 Dev Resources, Usage & Library Analytics
 - `figma_manage_dev_resources` - List, add, edit or delete the code, Storybook and docs links on components (Dev Mode), in bulk
@@ -654,6 +666,14 @@ Our icons changed in code: re-import them and update the existing components
 Draw a rocket icon in our icon style and add it to the icon set
 Export the icon set as SVGs with currentColor into src/assets/icons
 Export the icons and photos used in this screen
+```
+
+### Code Connect
+```
+Connect our Button component set to src/components/Button.tsx with Code Connect
+Audit our Code Connect against the library and tell me what's unmapped or out of date
+Do a publish dry run for Code Connect, then publish it once I've reviewed it
+Implement this frame using the components Code Connect maps it to
 ```
 
 ### Variable Management (Local Mode + Cloud Mode)
@@ -821,6 +841,7 @@ The **Figma Desktop Bridge** plugin is the recommended way to connect Figma to t
 - `FIGMA_MCP_HTTP_PORT` — Also serve MCP over Streamable HTTP at `http://127.0.0.1:<port>/mcp`, so other local clients can share this server's Figma connection. Off by default. See [Sharing one server over HTTP](#sharing-one-server-over-http-optional).
 - `FIGMA_MCP_HTTP_TOKEN` — With `FIGMA_MCP_HTTP_PORT`, require `Authorization: Bearer <token>` on every HTTP request.
 - `FIGMA_CONSOLE_ASSET_TIMEOUT_SCALE` — Multiply how long SVG/image import and asset export wait for Figma at each step (default 1, from 0.05 to 10). Raise it on a slow machine or for a very large file.
+- `FIGMA_CODE_CONNECT_ROOT` — The repository the Code Connect tools work in when a call doesn't pass `repoRoot` (an absolute path).
 
 **Cloud Mode:** The plugin also supports a **Cloud Mode** toggle for pairing with web AI clients (Claude.ai, v0, Replit, Lovable). Toggle "Cloud Mode" in the plugin UI, enter the 6-character pairing code from your AI assistant, and click Connect. See [Cloud Mode](#-cloud-mode-web-ai-clients) for details.
 
@@ -955,7 +976,7 @@ The architecture supports adding new apps with minimal boilerplate — each app 
 
 The two servers are complementary, and both can run in the same MCP client.
 
-**Figma's official MCP server** is hosted by Figma. It focuses on design-to-code context (`get_design_context`), Code Connect, library search, and creating content in Figma: it writes through `use_figma`, creates files, generates FigJam diagrams, generates code layers, and works with shaders.
+**Figma's official MCP server** is hosted by Figma. It focuses on design-to-code context (`get_design_context`), library search, and creating content in Figma: it writes through `use_figma`, creates files, generates FigJam diagrams, generates code layers, and works with shaders. It also reads and writes Code Connect mappings stored in Figma, and feeds published Code Connect into its design context.
 
 **Figma Console MCP** focuses on design-system operations:
 - Deterministic checks: design-code parity, accessibility (canvas and code), and design-system health
@@ -963,6 +984,7 @@ The two servers are complementary, and both can run in the same MCP client.
 - Variable reads and writes on any Figma plan through the Desktop Bridge plugin
 - Component documentation with design and code history, and version-history diffs
 - Codebase → design system extraction
+- Code Connect files generated from your real components, a drift audit that can gate CI, and publishing through your repo's own CLI
 - Icon folders imported as token-bound components and variant sets (updated in place on re-import), and asset export into your repo
 - FigJam diagrams from Mermaid or JSON drawn on the open board, redrawn in place as the source changes (keeping what the team added), and read back as Mermaid
 - Plugin console capture, selection tracking, and multi-file execution (Local Mode)

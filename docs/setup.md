@@ -118,8 +118,9 @@ Before starting, verify you have:
 | **Comments** (`file_comments:read`, `file_comments:write`) | ✅ Read and write | Reading, posting, and deleting comments |
 | **Current user** (`current_user:read`) | ✅ Read | Lets Cloud Mode confirm your token. Optional for Local Mode |
 | **Variables** (`file_variables:read`) | ✅ Read | Variables over the REST API. **Enterprise plans only**, and optional: every plan reads variables through the Desktop Bridge plugin |
+| **Code Connect** (`code_connect:write`) | ✅ Write | Publish, preview and unpublish Code Connect from your repo (Local Mode; optional). See [Code Connect](/code-connect) |
 
-> 💡 **No other scopes are needed.** Leave Webhooks, Dev resources, Library analytics, and the rest as "No access". A tool that needs a scope you didn't grant fails with a **403** naming the request; see [Troubleshooting](/troubleshooting#403-forbidden-from-the-figma-api). Scope reference: [Figma REST API scopes](https://developers.figma.com/docs/rest-api/scopes/).
+> 💡 **No other scopes are needed**, and Code Connect: Write only if you publish Code Connect. Leave Webhooks, Dev resources, Library analytics, and the rest as "No access". A tool that needs a scope you didn't grant fails with a **403** naming the request; see [Troubleshooting](/troubleshooting#403-forbidden-from-the-figma-api). Scope reference: [Figma REST API scopes](https://developers.figma.com/docs/rest-api/scopes/).
 
 4. Click **"Generate token"**
 5. **Copy the token immediately** — you won't see it again!
@@ -196,6 +197,8 @@ Find your client's MCP config file and add:
 
 <Tip>
 **Optional: `FIGMA_TOOLSETS`.** Since v2.0 the server lists a core set of tools and the AI switches on more (variables, parity, docs…) when a task needs them, which keeps every message far lighter. Add `"FIGMA_TOOLSETS": "variables,parity"` to `env` to preload the toolsets you always use, or `"all"` to list every tool as in 1.x. Scripts that call tools by name need `all` or the matching toolset.
+
+**Optional: `FIGMA_CODE_CONNECT_ROOT`.** The absolute path of the repository the [Code Connect](/code-connect) tools work in when a call doesn't pass `repoRoot`.
 </Tip>
 
 ### Step 3: Connect to Figma Desktop (~2 min)
@@ -435,6 +438,7 @@ How to add this depends on your platform:
 - ✅ Set fills, strokes, and text content
 - ✅ Set image fills on nodes
 - ✅ Import SVG icons and images from inline data (SVG markup, base64 images), and export assets inline or as Figma-hosted links
+- ✅ Generate Code Connect files, map instances to code snippets and audit Code Connect, from file contents you pass (nothing is written)
 - ✅ Read design data, take screenshots, extract design systems
 
 ### What's Local-Only (Not Available in Cloud Mode)
@@ -443,6 +447,7 @@ How to add this depends on your platform:
 - ❌ Document change monitoring
 - ❌ Console log streaming
 - ❌ Importing SVG and image files and folders from disk, and writing export files ([Import & Export](/import-export))
+- ❌ Reading and writing Code Connect files in your repo, and running your repo's Code Connect CLI to preview, publish or unpublish ([Code Connect](/code-connect))
 - ❌ MCP Apps (Token Browser, Design System Dashboard)
 
 ### Tips

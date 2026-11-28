@@ -130,6 +130,18 @@ export const TOOLSETS: Record<string, Toolset> = {
 			"figma_get_library_analytics",
 		],
 	},
+	codeconnect: {
+		description:
+			"Code Connect: generate mapping files from your real code components, map selected instances to code snippets, audit coverage and drift, preview and publish/unpublish with your repo's CLI",
+		tools: [
+			"figma_generate_code_connect",
+			"figma_get_code_connect_map",
+			"figma_audit_code_connect",
+			"figma_preview_code_connect",
+			"figma_publish_code_connect",
+			"figma_unpublish_code_connect",
+		],
+	},
 	docs: {
 		description: "component docs, version history, changelogs, comments, annotations",
 		tools: [

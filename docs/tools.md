@@ -100,6 +100,12 @@ This guide provides detailed documentation for each tool, including when to use 
 | | `figma_setup_design_tokens` | Create collection + modes + variables atomically | Local / Cloud |
 | **🔍 Design-Code Parity** | `figma_check_design_parity` | Compare Figma specs vs code implementation | All |
 | | `figma_generate_component_doc` | Generate component documentation from Figma + code, with optional Figma version + git history | All |
+| **🔗 Code Connect** | `figma_generate_code_connect` | **Generate Code Connect files from your real code components**: props, variants and value mapping, never an invented prop. Cloud Mode returns the content | Local / Cloud |
+| | `figma_get_code_connect_map` | Map the instances in a frame or selection to your code components, with snippets rendered from each instance's values | Local / Cloud |
+| | `figma_audit_code_connect` | Coverage and drift of Code Connect against a library, with a pass/fail status for CI | Local / Cloud |
+| | `figma_preview_code_connect` | Figma-rendered snippets through your repo's Code Connect CLI | Local |
+| | `figma_publish_code_connect` | Publish Code Connect with your repo's CLI: dry run, then a confirmed publish | Local |
+| | `figma_unpublish_code_connect` | Remove published Code Connect, with the same dry run and confirmation | Local |
 | **💬 Comments** | `figma_get_comments` | Get comment threads on a Figma file, filtered by node, thread or date | All |
 | | `figma_post_comment` | Post a comment, optionally pinned to a node | All |
 | | `figma_delete_comment` | Delete a comment by ID | All |
@@ -181,6 +187,7 @@ figma_enable_toolsets({ toolsets: ["variables", "parity"] })
 | `variables` | Create, update, rename and delete variables, collections and modes; import and export tokens |
 | `components` | Component sets and variants, component properties, descriptions, slots |
 | `parity` | Library and property parity, code adherence audit, accessibility audits, design-system reports |
+| `codeconnect` | Code Connect: generate mapping files from your real code components, map selected instances to code snippets, audit coverage and drift, preview and publish/unpublish with your repo's CLI |
 | `docs` | Component docs, version history, changelogs, blame, comments, annotations |
 | `debug` | Plugin console, plugin reload and pairing, running code across files |
 | `motion` | Animations, shaders, code layers |
@@ -189,7 +196,7 @@ figma_enable_toolsets({ toolsets: ["variables", "parity"] })
 | `slides` | Figma Slides |
 | `extraction` | `figma_ds_*`: extract a design system from app code |
 
-Tools that overwrite or delete can't run through `figma_call`; call them by name. In the toolsets above that includes `figma_import_svg`, `figma_export_assets` and `figjam_replace_diagram`. `figma_enable_toolsets` names them in its reply.
+Tools that overwrite or delete can't run through `figma_call`; call them by name. In the toolsets above that includes `figma_generate_code_connect`, `figma_preview_code_connect`, `figma_publish_code_connect`, `figma_unpublish_code_connect`, `figma_import_svg`, `figma_export_assets` and `figjam_replace_diagram`. `figma_enable_toolsets` names them in its reply.
 
 - **Everything at once:** set `FIGMA_TOOLSETS=all` to list every tool, as earlier versions did.
 - **Preload some groups:** set e.g. `FIGMA_TOOLSETS=variables,parity`; core is always included.
@@ -772,6 +779,7 @@ The server ships skills (Claude Code shows them as `/figma-console:<name>`; rest
 | `generate-code-with-design-system` | The same for code |
 | `grade-generation` | Have an independent grader subagent check a generation and return PASS/FAIL with evidence |
 | `design-code-parity` | Keep a Figma library and its code library in line |
+| `code-connect` | Set up, generate, audit, preview and publish Code Connect from the repo's real components, and use the map before writing code from a design |
 | `design-tokens-sync` | Export and import tokens between Figma and code |
 | `accessibility-review` | Review designs and code against WCAG |
 | `troubleshoot-connection` | Fix connection, routing, token and timeout problems |
@@ -3064,6 +3072,17 @@ Use it after `figma_get_design_system_summary` to get the values behind specific
 | Review existing feedback threads | `figma_get_comments` |
 | Clean up resolved feedback | `figma_delete_comment` |
 
+### For Code Connect
+
+| Task | Tool |
+|------|------|
+| Write code from a Figma frame in a repo that uses Code Connect | `figma_get_code_connect_map` first, then the snippets it returns |
+| Connect a Figma component to its code component | `figma_generate_code_connect` (review `mapping` and `unmatched`, then `write: true`) |
+| Check coverage and drift, or gate CI | `figma_audit_code_connect` with `failOn` / `minCoverage` |
+| See what Dev Mode will show | `figma_preview_code_connect` (Local Mode) |
+| Publish to Dev Mode | `figma_publish_code_connect`: dry run, then `dryRun: false` with the `planId` (Local Mode) |
+| Remove published Code Connect | `figma_unpublish_code_connect` (Local Mode) |
+
 ### Prerequisites Checklist
 
 Before using write tools, ensure one of the following:
@@ -3281,6 +3300,193 @@ Any `codeInfo.changelog` entries you pass are still rendered, folded in as **Rel
 - Version-history retention is plan-dependent, so lower tiers expose a shorter window
 - Reading version history requires the `file_versions:read` OAuth scope, or the **File versions** Read scope on a Personal Access Token. Without it the section degrades to an explanatory note rather than failing the doc
 - `git` history uses `--follow` (renames traced) only when exactly one path is resolved — git supports it for a single pathspec only
+
+---
+
+## 🔗 Code Connect Tools
+
+Map your Figma library to your real code components so Dev Mode and AI code generation use them. The mappings are files in your repo (`.figma.ts` templates plus `figma.config.json`). Generate, map and audit work in Local and Cloud Mode and never run your repo's CLI. Preview, publish and unpublish are Local Mode only: they run the Code Connect CLI installed in your repo, after you confirm. In Local Mode all six are in the `codeconnect` toolset. The [Code Connect guide](/code-connect) covers setup, token scopes and the whole flow.
+
+Figma's public APIs can't read mappings published from another repo or made in Figma's UI, so these tools work from your repo's files.
+
+### `figma_generate_code_connect`
+
+Generate Code Connect template files that map a Figma component or component set to your code component. Reads the component's properties live from Figma (any plan, published or not) and the code component's props from its source, then maps variants, booleans, text, instance swaps, slots and nested connected instances.
+
+**Mode:** Local / Cloud (Cloud: pass `codeSource` and `files`; content is returned, nothing is written)
+
+**Call this tool directly.** It writes files with `write: true`, so `figma_call` won't run it.
+
+**When to Use:**
+- Connecting a Figma component to the code component that implements it
+- Regenerating a mapping after the component's properties or the code's props changed
+
+**Usage:**
+```javascript
+// Generate, review the mapping, then write
+figma_generate_code_connect({ repoRoot: "/Users/me/acme-ui", targets: [{ nodeId: "42:100" }] })
+figma_generate_code_connect({
+  repoRoot: "/Users/me/acme-ui",
+  targets: [{
+    nodeId: "42:100",
+    codeComponent: { path: "src/components/Button.tsx", importFrom: "@acme/ui" },
+    propMap: [{ figmaProperty: "Size", codeProp: "size", values: [{ figma: "Large", code: "lg" }] }]
+  }],
+  write: true
+})
+
+// Cloud Mode: pass the code component's source and your existing Code Connect files
+figma_generate_code_connect({
+  targets: [{ figmaUrl: "https://www.figma.com/design/<key>/<name>?node-id=42-100" }],
+  codeSource: "export function Button(props: ButtonProps) { … }",
+  codeSourcePath: "src/components/Button.tsx",
+  files: [{ path: "figma.config.json", content: "{ \"codeConnect\": { \"include\": [\"src/**/*.figma.ts\"] } }" }]
+})
+```
+
+**Parameters:**
+- `targets` (required): 1–25 components. Each: `nodeId` (set, component, variant or instance; omit with one target for the current selection) or `figmaUrl`; `codeComponent` (`path`, `exportName`, `importFrom`, `tagName` for web components; discovered when omitted); `propMap` (per Figma property: `codeProp`, `omit`, or `values` mapping); `outputPath`
+- `repoRoot` (Local Mode; defaults to `FIGMA_CODE_CONNECT_ROOT`), `project` (the Code Connect project folder in a monorepo), `configPath`, `configs`
+- `files` (optional): inline file contents instead of a repo (Cloud Mode): up to 300 files, 256 KB each, 4 MB total
+- `codeSource` / `codeSourcePath` (optional): one component's source text and its repo-relative path
+- `format`: `auto` (default), `template` (`.figma.ts`), `react-parser` (legacy `figma.connect`, CLI 1.x only)
+- `framework`: `auto`, `react`, `web-components`, `other`. `language`: `ts` or `js`. `label`
+- `sourceUrl` (`auto`, `repo`, `relative`), `repoUrl`, `defaultBranch`: what `// source=` holds (a repo link shows in Dev Mode as a link)
+- `write` / `overwrite` (Local Mode): write the files; replace existing ones
+- `omitDefaultValues` (default true), `nestedInstances` (`connected`, `exposed`, `none`), `typesReference` (`auto`, `never`)
+- `manifestPath` (Local Mode) or `manifestJson`: a Custom Elements Manifest; `contractsDir` (Local Mode): recorded mapping decisions
+- `fileKey` (optional): the Figma file the targets are in; `includeContext`: include the Figma properties and layers per result
+
+**Returns:** per target: `status` (`generated`, `skeleton`, `error`), `file` (path, content, whether it was written), `mapping` (each property and value), `unmatched` (Figma properties and code props with no counterpart), `nestedInstances`, `warnings`; plus `config` (including a `suggested` config when `include` is missing), `cli` (whether the repo's CLI was found), `summary` and `next`.
+
+**Notes:** it never invents a prop the code doesn't declare. Generated templates use only what the map tool can render. Names from Figma or the repo that contain line breaks or control characters are refused rather than written into a file.
+
+### `figma_get_code_connect_map`
+
+For the instances in a frame (or the current selection), return the code component each one maps to through your repo's Code Connect files, with a snippet rendered from that instance's own property values and the imports it needs.
+
+**Mode:** Local / Cloud (Cloud: pass `files`)
+
+**When to Use:**
+- Before writing code from a design, so the code uses your real components
+- Checking which code component a Figma instance is
+
+**Usage:**
+```javascript
+figma_get_code_connect_map({ repoRoot: "/Users/me/acme-ui", nodeId: "120:4" })
+// The file isn't open in Figma: read it over REST
+figma_get_code_connect_map({ repoRoot: "/Users/me/acme-ui", figmaUrl: "https://www.figma.com/design/<key>/<name>?node-id=120-4" })
+```
+
+**Parameters:**
+- `nodeId` (default: the selection) or `figmaUrl`; `fileKey` (the file `nodeId` is in); `figmaSource` (`auto`, `bridge`, `rest`)
+- `repoRoot` (Local Mode) or `files`; `configs`
+- `label` (which label to show when a component has several), `includeNested`, `expandSlots`, `maxInstances` (1–500, default 100)
+
+**Returns:** `instances` (each with its component, property values and `codeConnect`: component name, snippet, imports, `renderStatus`, `approximations`), `unmapped` (components with no Code Connect, with counts), `foundInside` for connected instances inside unmapped ones, `labels`, `notes`.
+
+**Notes:** snippets are rendered locally from your templates, without running any code. Slot contents show as placeholders and anything not exact is listed under `approximations`; `figma_preview_code_connect` gives Figma-rendered snippets in Local Mode. Don't invent components for `unmapped` instances.
+
+### `figma_audit_code_connect`
+
+Check Code Connect for a Figma library against your repo: coverage per label and per `figma.config.json`, and drift.
+
+**Mode:** Local / Cloud (Cloud: pass `files`)
+
+**When to Use:**
+- Before publishing
+- In CI, to fail a pull request when mappings drift or coverage drops
+
+**Usage:**
+```javascript
+figma_audit_code_connect({ repoRoot: "/Users/me/acme-ui" })
+// CI gate over REST
+figma_audit_code_connect({ repoRoot: "/ci/checkout", figmaSource: "rest", libraryFileKey: "<key>", failOn: "error", minCoverage: 80 })
+```
+
+**Parameters:**
+- `repoRoot` (Local Mode) or `files`; `configs`
+- `libraryFileKey` (default: the file most Code Connect files point at), `fileKey`, `figmaSource`
+- `label` (audit one label), `checks` (`layers`, `codeProps`, `publishStatus`, `config`; all on by default), `suggest` (default true), `componentsDir`
+- `failOn` (`error` default, `warning`, `never`), `minCoverage` (0–100), `maxComponents` (up to 5,000, default 2,000)
+
+**Returns:** `status` (`pass` or `fail`) and `failedBecause`, `coverage` (overall, by label, by config), `mapped`, `unmapped` (with a suggested code counterpart), `private`, `issues` (errors first), `configs`, `notes`, `next`.
+
+**Notes:** drift includes templates pointing at deleted nodes or variants, property names or variant values that no longer exist, missing layers, unpublished components, duplicate mappings, and files Code Connect CLI 2.x would refuse. Read-only and static: it never runs the repo's CLI. Over REST it sees published components only.
+
+### `figma_preview_code_connect`
+
+Render Code Connect snippets on Figma's servers with your repo's `@figma/code-connect` CLI, to see what Dev Mode will show.
+
+**Mode:** Local only
+
+**Call this tool directly.** It runs code from your repo, so `figma_call` won't run it.
+
+**Usage:**
+```javascript
+figma_preview_code_connect({ repoRoot: "/Users/me/acme-ui", mode: "instances", nodeId: "120:4" })
+figma_preview_code_connect({ repoRoot: "/Users/me/acme-ui", mode: "combinations", files: ["src/components/Button.figma.ts"], properties: ["Size"] })
+```
+
+**Parameters:**
+- `mode` (required): `instances` (the instances in `nodeId` / `figmaUrl` / the selection) or `combinations` (property combinations of the components in `files`)
+- `repoRoot`, `project`, `configPath`, `label`
+- Instances: `nodeId`, `figmaUrl`, `fileKey`, `maxRuns` (up to 20, default 10), `budgetMs` (10–120 s, default 60 s)
+- Combinations: `files` (up to 20), `properties` (up to 10 names to vary), `maxCombinations` (up to 500, default 100), `unique` (default true)
+
+**Returns:** `results` (snippet, language, `renderedBy`: `figma` or `local`, `approximations`), `skipped`, `budget`, `notes`, and the scrubbed CLI `log`.
+
+**Notes:** runs the CLI installed in your repo with `FIGMA_ACCESS_TOKEN` from the server's environment and sends the template source and property values to Figma (`api.figma.com`). The first run asks you to trust that CLI. Values with commas or line breaks, nested-instance overrides and slot contents can't be passed to the CLI, so those snippets are marked approximate. Needs CLI 1.5 or later.
+
+### `figma_publish_code_connect`
+
+Publish your repo's Code Connect files to Figma with the repo's own `@figma/code-connect` CLI (never downloaded).
+
+**Mode:** Local only
+
+**Call this tool directly.** It replaces published Dev Mode snippets, so `figma_call` won't run it.
+
+**Usage:**
+```javascript
+// 1. Dry run (the default): parse, lint, get a planId. No token used.
+figma_publish_code_connect({ repoRoot: "/Users/me/acme-ui" })
+// 2. Publish: the same arguments plus dryRun: false and the planId. You confirm in a dialog.
+figma_publish_code_connect({ repoRoot: "/Users/me/acme-ui", dryRun: false, planId: "ccp_1a2b3c4d5e6f7a8b9c0d" })
+```
+
+**Parameters:**
+- `repoRoot`, `project`, `configPath`, `files` (up to 200; default: every file the project's `include` matches), `label`
+- `dryRun` (default true), `planId` (required with `dryRun: false`)
+- `force` (also replace mappings made in Figma's UI), `batchSize`, `allowUnreadableFiles`
+- `lint` (default true), `ignoreLintErrors`, `fileKey` (lint only docs pointing at that file)
+
+**Returns:** `planId`, `docs` and `count`, `config` (including the keys dropped from the config the CLI gets), `skipped`, `unreadable`, `lint`; after a real run, `publish` with `ok` (true only when every doc was published), `published`, `failed`, `uiConflicts`, `unreported`, `validationFailures` and, on a Professional plan, `activeSelection`; plus `warnings`, `exitCode`, the scrubbed `log` and `next`.
+
+**Notes:** the real run refuses with `CC_PLAN_MISMATCH` if the files, the arguments or the CLI changed since the dry run, and with `CC_LINT_BLOCKED` when docs have lint errors or couldn't be linted against Figma at that moment. Plans last 30 minutes in this server session. Publishing replaces the published snippets for those components and labels for everyone using the library. On a Professional plan, the first publish sets the plan's active library and framework. The token needs **Code Connect: Write** and **File content: Read**; it is never put on a command line or returned.
+
+### `figma_unpublish_code_connect`
+
+Remove published Code Connect from Figma with the repo's `@figma/code-connect` CLI: every component in your Code Connect files, or one component and label.
+
+**Mode:** Local only
+
+**Call this tool directly.** It deletes published mappings, so `figma_call` won't run it.
+
+**Usage:**
+```javascript
+figma_unpublish_code_connect({ repoRoot: "/Users/me/acme-ui", mode: "files" })
+figma_unpublish_code_connect({ repoRoot: "/Users/me/acme-ui", mode: "node", figmaUrl: "https://www.figma.com/design/<key>/<name>?node-id=42-100", label: "React" })
+// Then the same arguments plus dryRun: false and the planId
+```
+
+**Parameters:**
+- `mode` (required): `files` or `node`
+- `repoRoot`, `project`, `configPath`; `files` (files mode, up to 200); `figmaUrl` and `label` (node mode; `label` is required there)
+- `dryRun` (default true), `planId` (required with `dryRun: false`)
+
+**Returns:** `planId`, `targets` (what would be or was removed) and `count`; after a real run, `unpublish` with `ok`, `deleted`, `failed` and `noneFound`; plus `exitCode`, the scrubbed `log` and `next`.
+
+**Notes:** node mode removes whatever is published for that node and label, which may have come from another repo or from Figma's UI. Files mode can be undone by publishing the files again.
 
 ---
 

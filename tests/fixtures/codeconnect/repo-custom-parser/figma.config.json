@@ -1,0 +1,8 @@
+{
+	"codeConnect": {
+		"parser": "custom",
+		"parserCommand": "node write-marker.js",
+		"include": ["src/**/*.figma.ts"],
+		"label": "Code"
+	}
+}

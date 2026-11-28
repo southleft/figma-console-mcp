@@ -1,0 +1,113 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:50",
+	"type": "COMPONENT",
+	"name": "Card",
+	"key": "card",
+	"remote": false,
+	"publishStatus": "UNPUBLISHED",
+	"properties": [
+		{
+			"name": "Content#20:1",
+			"base": "Content",
+			"type": "SLOT",
+			"defaultValue": "",
+			"drives": [
+				{
+					"field": "slotContentId",
+					"layerPath": [
+						"Content"
+					],
+					"layerType": "SLOT"
+				}
+			]
+		},
+		{
+			"name": "Title#20:2",
+			"base": "Title",
+			"type": "TEXT",
+			"defaultValue": "Card title",
+			"drives": [
+				{
+					"field": "characters",
+					"layerPath": [
+						"Title"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		},
+		{
+			"name": "Show Footer#20:3",
+			"base": "Show Footer",
+			"type": "BOOLEAN",
+			"defaultValue": true,
+			"drives": [
+				{
+					"field": "visible",
+					"layerPath": [
+						"Footer"
+					],
+					"layerType": "SLOT"
+				}
+			]
+		},
+		{
+			"name": "Footer#20:4",
+			"base": "Footer",
+			"type": "SLOT",
+			"defaultValue": "",
+			"drives": [
+				{
+					"field": "slotContentId",
+					"layerPath": [
+						"Footer"
+					],
+					"layerType": "SLOT"
+				}
+			]
+		}
+	],
+	"variantCount": 1,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Title",
+			"depth": 1,
+			"type": "TEXT",
+			"boundTo": {
+				"characters": "Title"
+			},
+			"characters": "Card title"
+		},
+		{
+			"path": [],
+			"name": "Content",
+			"depth": 1,
+			"type": "SLOT",
+			"boundTo": {
+				"slotContentId": "Content"
+			}
+		},
+		{
+			"path": [],
+			"name": "Footer",
+			"depth": 1,
+			"type": "SLOT",
+			"boundTo": {
+				"visible": "Show Footer",
+				"slotContentId": "Footer"
+			}
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Footer",
+		"Content",
+		"Badge",
+		"Title"
+	],
+	"resolvedFrom": "component",
+	"source": "bridge",
+	"fileName": "Acme UI"
+}

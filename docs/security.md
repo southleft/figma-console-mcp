@@ -101,6 +101,29 @@ Code runs in Figma's **plugin sandbox**, not your system. It cannot access your 
 
 `figma_export_assets` is marked as writing files, so `figma_call` won't run it.
 
+## Code Connect CLI
+
+`figma_preview_code_connect`, `figma_publish_code_connect` and `figma_unpublish_code_connect` (Local Mode only) run the `@figma/code-connect` CLI installed in your repository. `node_modules/@figma/code-connect` is whatever the repository contains, so every run is treated as running code from that repository. The other Code Connect tools (generate, map, audit) never run it: they parse the files themselves, and generate only runs read-only `git` commands, with hooks and `fsmonitor` turned off, to build `// source=` links. Cloud Mode runs no CLI and touches no filesystem.
+
+**The trust question.** The first run of a particular CLI file in a server session asks the person, not the AI, whether to trust it. The question names the repository folder (home shown as `~`), the CLI's folder and version, and whether it runs with the Figma token. Values from the repo or Figma are cleaned before they're shown (no line breaks, bidi or invisible characters), so a folder or version name can't rewrite the question. Trust covers that exact file (real path, version, size, modification time); any change asks again. A trust given for a dry run (no token) doesn't cover runs with the token. Clients that can't show questions, and `FIGMA_CONSOLE_CONFIRM_DESTRUCTIVE=off`, skip it; there, the client's own permission prompt is the gate. The three tools are marked destructive, so clients prompt for them and `figma_call` won't run them.
+
+**Where the CLI may come from.** Only a copy installed between the project folder and `repoRoot` is used, never one from a parent folder, and none is ever downloaded. `repoRoot` can't be the filesystem root, a drive root, or your home folder or one of its parents.
+
+**Isolation.** Each run is boxed in as far as a child process can be:
+
+- The working folder is a fresh temporary folder outside the repository, so the CLI never loads the repo's `.env` (which could switch off the CLI's parser restrictions, set a proxy or a token).
+- The CLI never reads the repo's `figma.config.json`. It gets a sanitized copy: an explicit in-process parser, the literal list of files to publish, and none of `parserCommand`, native-parser paths or the legacy config shape. A config whose `apiUrl` isn't Figma's API is refused, because it would send the token elsewhere. Swift, Compose and custom-parser projects, which build and run native code, aren't run at all.
+- The environment is an allowlist (`PATH`, home and temp folders, locale, CA certificates, proxies) with pinned values; `NODE_OPTIONS` and everything else are never passed. `DO_NOT_TRACK=1` is set unless you set it yourself.
+- Input is closed, so the CLI can't wait on a prompt. Every run has a timeout and an output cap, both ending in SIGKILL of the CLI and its process group. One run per project at a time, and stopping the server kills any CLI still running.
+
+**The token.** Only `FIGMA_ACCESS_TOKEN` from the server's environment is used; no tool takes a token argument. It is passed only in the child's environment, never on its command line, and only for preview and confirmed real publish or unpublish runs. Dry runs get an empty token. Every byte of CLI output is scrubbed before anything reads it: the exact token, anything shaped like a Figma token, `Authorization` / `X-Figma-Token` header values and credentials in URLs are replaced, and paths are shortened to `<repo>` and `~`. CLI output is never logged.
+
+**Publishing only what was reviewed.** A publish or unpublish is a dry run first (the default), which returns a `planId` bound to the parsed docs, the sanitized config, the options and the CLI. The real run needs that `planId` from the same server session (30 minutes), parses the files again and refuses on any change, refuses on lint errors unless told otherwise, and asks the person to confirm. Its result counts a doc as published only when the CLI reports it published, even where the CLI itself exits successfully. A node-mode unpublish never uses the CLI's own `--dry-run` there, which removes mappings anyway.
+
+**Writing files.** `figma_generate_code_connect` writes only with `write: true`, only inside `repoRoot` (real paths checked), never through a symbolic link, and never over an existing file unless `overwrite: true`. Names from Figma or the repo that contain line breaks or control characters are refused rather than written into a comment or directive.
+
+**What this can't stop.** A CLI you trusted is still code running as your user. It can read any file you can, including MCP client configs that hold the token. The trust question is the control that matters: answer it only for repositories you trust.
+
 ## Data Access Scope
 
 <Tabs>
@@ -114,9 +137,10 @@ Code runs in Figma's **plugin sandbox**, not your system. It cannot access your 
     | Console Logs | Read |
     | Design Modifications | Write (via Desktop Bridge) |
     | Files and folders you name (Local Mode) | Read the `.svg` and image files you pass to the import tools; write exports inside the folder you name, or a new temp folder |
+    | The repository you name for Code Connect (Local Mode) | Read its Code Connect files, config and component sources inside `repoRoot`; write `.figma.ts` files there only with `write: true`; run its own Code Connect CLI after you confirm |
   </Tab>
   <Tab title="Cannot Access">
-    - Your filesystem beyond the files and folders you name in a tool call (Cloud Mode has no filesystem access)
+    - Your filesystem beyond the files, folders and repository you name in a tool call (Cloud Mode has no filesystem access)
     - Other applications
     - Browser data
     - Network resources outside Figma
@@ -130,6 +154,7 @@ All network communication is limited to:
 - `api.figma.com` — Figma's official REST API (HTTPS)
 - `localhost:9223–9232` — WebSocket Bridge (Desktop Bridge Plugin communication, port range for multi-instance support)
 - `127.0.0.1:<FIGMA_MCP_HTTP_PORT>` — Optional local MCP over HTTP, only when you set that variable
+- `api.figma.com` from your repo's Code Connect CLI — only for Code Connect preview, publish and unpublish runs you confirm (Local Mode)
 - `*.workers.dev` — Remote mode only (HTTPS)
 
 ### WebSocket Bridge Security
@@ -228,6 +253,8 @@ Please use GitHub's private security advisory feature rather than public issues.
 - Code execution sandboxed in Figma plugin environment
 - Imported SVGs sanitized from an allowlist, with no external references, before they reach Figma
 - Asset export writes only inside the folder you name, never through symbolic links, and never replaces a file unless asked
+- Your repo's Code Connect CLI runs only after you trust it, isolated from the repo's `.env` and config, with the token only in confirmed runs and scrubbed from all output
+- Code Connect publishes only what a dry run showed, after you confirm
 - Local-only deployment option available
 - All network traffic encrypted (HTTPS)
 - No third-party runtime dependencies

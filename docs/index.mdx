@@ -205,6 +205,19 @@ Real component data. Real token values. Real code that uses your actual design s
     [Full Import & Export Guide →](/import-export)
   </Accordion>
 
+  <Accordion title="Code Connect" icon="plug">
+    Link your Figma library to your real code components, so Dev Mode and AI code generation use them instead of invented markup.
+
+    - `figma_generate_code_connect` — Code Connect files generated from your code component's real props (TypeScript types, `cva` variants, defaults, children, or a Web Components manifest), with value mapping such as `Size=Large` → `size="lg"`. Works on any plan, published or not
+    - `figma_get_code_connect_map` — The code component and a rendered snippet for each instance in a frame, to use before writing code from a design
+    - `figma_audit_code_connect` — Coverage and drift against the library, with a pass/fail status for CI
+    - `figma_preview_code_connect`, `figma_publish_code_connect`, `figma_unpublish_code_connect` — Figma-rendered snippets, publishing and unpublishing through your repo's own Code Connect CLI, after a dry run and your confirmation
+
+    Preview, publish and unpublish are Local Mode only. Cloud Mode generates, maps and audits from file contents you pass, and writes nothing.
+
+    [Full Code Connect Guide →](/code-connect)
+  </Accordion>
+
   <Accordion title="Design-Code Parity & Documentation" icon="code-compare">
     Compare a Figma component with its code implementation and generate documentation from both.
 

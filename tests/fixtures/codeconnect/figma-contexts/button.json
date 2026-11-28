@@ -1,0 +1,149 @@
+{
+	"fileKey": "AbCdEfGhIjKlMnOpQrStUv",
+	"nodeId": "10:30",
+	"type": "COMPONENT_SET",
+	"name": "Button",
+	"key": "btnset",
+	"remote": false,
+	"publishStatus": "CURRENT",
+	"properties": [
+		{
+			"name": "Variant",
+			"base": "Variant",
+			"type": "VARIANT",
+			"defaultValue": "Primary",
+			"options": [
+				"Primary",
+				"Secondary",
+				"Ghost"
+			]
+		},
+		{
+			"name": "Size",
+			"base": "Size",
+			"type": "VARIANT",
+			"defaultValue": "Medium",
+			"options": [
+				"Small",
+				"Medium",
+				"Large"
+			]
+		},
+		{
+			"name": "State",
+			"base": "State",
+			"type": "VARIANT",
+			"defaultValue": "Default",
+			"options": [
+				"Default",
+				"Hover",
+				"Pressed",
+				"Disabled",
+				"Error",
+				"Loading"
+			]
+		},
+		{
+			"name": "Show Icon#12:3",
+			"base": "Show Icon",
+			"type": "BOOLEAN",
+			"defaultValue": false,
+			"drives": [
+				{
+					"field": "visible",
+					"layerPath": [
+						"Icon"
+					],
+					"layerType": "INSTANCE"
+				}
+			]
+		},
+		{
+			"name": "Icon#12:4",
+			"base": "Icon",
+			"type": "INSTANCE_SWAP",
+			"defaultValue": "5:1",
+			"preferredValues": [
+				{
+					"type": "COMPONENT",
+					"key": "iconstar"
+				},
+				{
+					"type": "COMPONENT",
+					"key": "iconplus"
+				}
+			],
+			"drives": [
+				{
+					"field": "mainComponent",
+					"layerPath": [
+						"Icon"
+					],
+					"layerType": "INSTANCE"
+				}
+			]
+		},
+		{
+			"name": "Label#12:5",
+			"base": "Label",
+			"type": "TEXT",
+			"defaultValue": "Button",
+			"drives": [
+				{
+					"field": "characters",
+					"layerPath": [
+						"Label"
+					],
+					"layerType": "TEXT"
+				}
+			]
+		}
+	],
+	"variantCount": 3,
+	"descendants": [
+		{
+			"path": [],
+			"name": "Icon",
+			"depth": 1,
+			"type": "INSTANCE",
+			"boundTo": {
+				"visible": "Show Icon",
+				"mainComponent": "Icon"
+			},
+			"mainComponent": {
+				"id": "5:1",
+				"name": "Icon/Star",
+				"key": "iconstar",
+				"remote": false
+			}
+		},
+		{
+			"path": [],
+			"name": "Label",
+			"depth": 1,
+			"type": "TEXT",
+			"boundTo": {
+				"characters": "Label"
+			},
+			"characters": "Button"
+		}
+	],
+	"descendantsTruncated": false,
+	"layerNames": [
+		"Label",
+		"Icon"
+	],
+	"resolvedFrom": "set",
+	"source": "bridge",
+	"fileName": "Acme UI",
+	"description": "Primary action button.",
+	"defaultVariant": {
+		"id": "10:31",
+		"name": "Variant=Primary, Size=Medium, State=Default",
+		"values": {
+			"Variant": "Primary",
+			"Size": "Medium",
+			"State": "Default"
+		}
+	}
+}
