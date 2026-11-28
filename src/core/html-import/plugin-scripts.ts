@@ -838,8 +838,8 @@ function keepOneLine(n, op) {
     n.textAutoResize = "WIDTH_AND_HEIGHT";
     var dw = n.width - w0;
     if (inFlow) {
-      var kids = pa.children.filter(function (c) { return c.visible !== false && c.layoutPositioning !== "ABSOLUTE"; });
-      if (kids.length === 1 && (op.align === "CENTER" || op.align === "RIGHT")) {
+      // Siblings may not be built yet, so the plan says whether this text is the only child.
+      if (op.soleChild && (op.align === "CENTER" || op.align === "RIGHT")) {
         var v = op.align === "CENTER" ? "CENTER" : "MAX";
         if (pa.layoutMode === "VERTICAL") pa.counterAxisAlignItems = v; else if (pa.layoutMode === "HORIZONTAL") pa.primaryAxisAlignItems = v;
       }

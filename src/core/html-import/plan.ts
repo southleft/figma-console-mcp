@@ -647,6 +647,8 @@ interface EmitCtx {
 	/** The parent's box in this frame's document space (rel = node.box − parentBox). */
 	parentBox: Box;
 	parentAuto: boolean;
+	/** The node is its auto-layout parent's only in-flow child. */
+	soleChild?: boolean;
 	/** Document space → container coordinates. */
 	absOrigin: { x: number; y: number };
 	frameIndex: number;
@@ -817,6 +819,9 @@ function emitNode(n: SpecNode, ctx: EmitCtx): void {
 				em.absBox.set(id, synthAbs(rbox(rel)));
 				em.stats.ops++;
 			}
+			// A text that is its auto-layout parent's only in-flow child may take over the parent's
+			// alignment if it has to hug (keepOneLine in the build script).
+			const inFlow = n.children.filter((c) => c.child?.positioning !== "ABSOLUTE" && c.flow !== "fixed").length;
 			for (const c of n.children) {
 				if (ctx.root && c.flow === "fixed") ctx.root.onFixed(c.id);
 				emitNode(c, {
@@ -824,6 +829,7 @@ function emitNode(n: SpecNode, ctx: EmitCtx): void {
 					parentId: n.id,
 					parentBox: n.box,
 					parentAuto: auto,
+					soleChild: auto && inFlow === 1,
 					root: undefined,
 				});
 				if (ctx.root && c.flow === "fixed") {
@@ -997,6 +1003,7 @@ function textOp(n: TextSpec, ctx: EmitCtx, paintCtx: PaintCtx): TextOp {
 		align: n.align,
 		autoResize: n.autoResize,
 	} as TextOp;
+	if (ctx.soleChild) op.soleChild = true;
 	if (n.truncation) op.truncation = { maxLines: n.truncation.maxLines };
 	if (n.paragraphIndent) op.paragraphIndent = n.paragraphIndent;
 	if (n.list)

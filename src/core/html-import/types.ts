@@ -1736,6 +1736,8 @@ export interface TextOp extends BuildOpBase {
 	runs: TextRunOp[];
 	align: TextSpec["align"];
 	autoResize: TextSpec["autoResize"];
+	/** Only in-flow child of an auto-layout parent: a hugging one-line text may align the parent. */
+	soleChild?: boolean;
 	truncation?: { maxLines: number | null };
 	paragraphIndent?: number;
 	list?: TextSpec["list"];

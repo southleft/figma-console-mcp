@@ -578,7 +578,7 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 		if (probe?.ds?.notes?.includes("library-listing-failed") || probe?.ds?.notes?.includes("library-read-failed")) {
 			warnings.add(
 				"LIBRARY_UNAVAILABLE",
-				"Figma's team library didn't answer in time, so library variables weren't listed or imported; local variables and styles were still matched.",
+				"Figma's team library didn't answer in time (or refused), so some library variables weren't listed or imported; local variables and styles were still matched.",
 			);
 		}
 	}
@@ -641,7 +641,7 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 			if (lib.ds?.notes?.includes("library-listing-failed") || lib.ds?.notes?.includes("library-read-failed")) {
 				warnings.add(
 					"LIBRARY_UNAVAILABLE",
-					"Figma's team library didn't answer in time, so library variables weren't listed or imported; local variables and styles were still matched.",
+					"Figma's team library didn't answer in time (or refused), so some library variables weren't listed or imported; local variables and styles were still matched.",
 				);
 			}
 			// Placement, fonts and the pinned page stay the first probe's.
