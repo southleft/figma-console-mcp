@@ -5,6 +5,47 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-11-28
+
+Diagrams, Code Connect and web page import. Ten new tools close the rest of the gap with Figma's own MCP server (`generate_diagram`, `get_figjam`, the Code Connect tools, `generate_figma_design` / `html_to_figma`) and keep the design-system angle: diagrams you can redraw in place and read back, Code Connect generated from your repo's real components and checked in CI, and web pages rebuilt as layers bound to your tokens. Every feature was tested live in Figma (Local Mode) before release, against blank files and the Altitude design system (Figma library + React and Web Components repo); what that testing found is fixed in this release and listed below. Not yet run live: the Code Connect CLI preview/publish/unpublish tools and Cloud Mode, which are covered by the test suite. **No plugin re-import needed.** **158 tools** (Local) / **124 tools** (Cloud).
+
+### Added
+
+- **FigJam diagrams from Mermaid or JSON** (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`, in the `figjam` toolset).
+  - **Generate** draws `flowchart`/`graph`, `stateDiagram`, `sequenceDiagram`, `erDiagram`, `gantt` and `architecture-beta` Mermaid, or a typed JSON graph (nodes, edges, groups) for anything else, as native FigJam shapes, connectors, sections and tables the team can edit. Our own parser reports errors with the line, column and a snippet; layout runs on the server (dagre for graphs, custom sequence, gantt and architecture layouts); the diagram lands in view beside existing content, in its own section. `dryRun` checks syntax and size without drawing.
+  - **Labels never get cut off.** FigJam draws shape text at 150 % line height inside a per-shape text area it doesn't expose, and cuts the rest with "…". We measured that area live for every shapeType (2,128 measurements: padding that grows with size, rounded rectangles that switch insets at 300 px, cylinder and file caps, 16 shape types with an 80 × 80 floor) and size every shape from that model, measuring each label in FigJam's own text style. ER tables use FigJam's real cell padding and minimum column width, and ER ranks leave room for the crow's-foot caps, which FigJam otherwise drops along with the whole line.
+  - **Replace** redraws a diagram in place from new source, or from its stored source to restyle. It keeps the diagram's id; stickies and shapes people added inside move into the new version and their connectors are re-attached; copies are never touched. If people edited the diagram, you're asked first (in Cloud Mode, pass `discardEdits: true` after asking).
+  - **Read** lists the diagrams on a page, returns a diagram's source and exactly what people changed, or turns a hand-drawn board, section or selection into Mermaid (flowchart or ER) and a JSON graph that draws again. The Mermaid always re-parses.
+- **Code Connect from your repo's real components** (`figma_generate_code_connect`, `figma_get_code_connect_map`, `figma_audit_code_connect`, and in Local Mode `figma_preview_code_connect`, `figma_publish_code_connect`, `figma_unpublish_code_connect`; new `codeconnect` toolset).
+  - **Generate** writes `.figma.ts` templates by reading the Figma component's properties live (any plan, published or not) and your code component's real props: TypeScript types, `cva` variants and defaults, children, or a Web Components `custom-elements.json`. React wrappers made with `@lit/react` take their props from the manifest. It maps values (`Size=Large` → `size="lg"`, `Show Text` → `hideText` inverted, `State=Disabled` → `isDisabled`) and never invents a prop the code doesn't declare.
+  - **Map** returns the code component and a snippet rendered from each instance's own values for the instances in a frame, to use before writing code from a design.
+  - **Audit** reports coverage per label and config, and drift the Code Connect CLI doesn't check: renamed properties, stale variant values, deleted nodes, missing layers, and files CLI 2.x would refuse (for example `figma.connect` parser files, which CLI 2 no longer publishes). Its pass/fail status can gate CI.
+  - **Preview, publish and unpublish** run your repo's own Code Connect CLI, isolated from the repo. Publish is a dry run first, and the real run publishes exactly what that dry run showed, after you confirm. Cloud Mode generates, maps and audits from file contents you pass and writes nothing.
+- **Import web pages and HTML as editable Figma layers** (`figma_import_html`, in the `assets` toolset). Give it a live URL, your localhost dev server (Local Mode), an HTML string or a `file://` page; it renders the page in a real Chrome at one to four viewport widths and rebuilds each as a frame: real text with styled ranges and links, images, inline SVG as vectors, gradients, borders, radii and shadows. Auto layout and grids are applied where a simulation of Figma's layout reproduces the render. Colors, spacing (including grid gaps), radii, type and shadows that match your file's variables, text styles and effect styles are bound to them; values with no matching token are reported with the nearest one instead of invented. Capture states with `actions`, parts of a page with `selectors`, dark mode, and preview with `dryRun`. Local Mode uses the Chrome, Chromium, Edge or Brave you already have; Cloud Mode imports public pages through Cloudflare Browser Rendering.
+- **Skills:** `code-connect` and `import-web-page`.
+
+### Changed
+
+- **`figma_bind_tokens` binds grid gaps** (`gridRowGap`, `gridColumnGap`).
+- **`figma_enable_toolsets`** names the new tools that must be called by name because they overwrite or delete (`figjam_replace_diagram`, `figma_generate_code_connect`, `figma_preview/publish/unpublish_code_connect`).
+- **New dependency:** `@dagrejs/dagre` 3.1.4 (MIT), pinned exactly, for graph layout.
+
+### Fixed
+
+- **Asset imports with `import //` or `import /*` in a name or SVG text** no longer fail in Design files. Figma's sandbox refuses any script containing `import` followed by `(`, `//` or `/*`, even inside a string; v2.2.0 escaped only the first form. Payloads now break up the keyword itself, as the new diagram, Code Connect and HTML scripts do.
+- **Found while testing this release live, fixed before it shipped:**
+  - Diagram labels were cut off in about 20 of 30 shape types, and ER table cells wrapped mid-word ("CUSTO / MER").
+  - An ER relationship line between two stacked tables could disappear entirely.
+  - Code Connect mapped nothing for `@lit/react` wrappers, and mapped Figma "Info" to code `neutral` through a synonym although the code declares `info`.
+  - Every web page import failed after 60 s when Figma's team-library service didn't answer; library calls now have a deadline, the import continues with local tokens, and `LIBRARY_UNAVAILABLE` says so.
+  - Web page imports merged nav links into one word ("DocsPricingSign in") and wrapped one-line button labels ("Get / started").
+
+### Security
+
+- **The Code Connect CLI is treated as code from your repo.** Only the three Local Mode CLI tools run it, after you trust that exact CLI file. It runs in a temporary folder outside the repo (so the repo's `.env` is never loaded) with a sanitized config, an allowlisted environment, timeouts and output caps; the token is only in the environment of confirmed runs and is scrubbed from all output.
+- **Web pages load in a throwaway browser.** Each Local import uses a new, empty Chrome profile controlled over a pipe, refuses downloads and popups, and deletes the profile when it ends. Typing into password and payment fields is refused. Pages can't reach the Desktop Bridge's local ports: an in-page guard refuses those sockets, and one that gets through stops the capture (`BRIDGE_ACCESS_BLOCKED`). Cloud Mode refuses localhost, private-network and cloud-metadata addresses and limits imports per sign-in per day.
+
+
 ## [2.2.0] - 2026-11-28
 
 Icons, images and assets, built for design systems. Three new tools bring SVG icon sets into Figma as real components bound to your tokens, place raster images, and export renders, code-ready icon SVGs and original images back into your repo. They cover what Figma's own MCP server does with `upload_assets`, `download_assets` and `generate_vector_illustration`, and add what a design-system team needs on top: variant sets from file names, updates that keep instance overrides, token binding, and exports shaped for code. **No plugin re-import needed**: everything runs through the Desktop Bridge plugin you already have. Local Mode and Cloud Mode.
@@ -1887,6 +1928,7 @@ Connection health protocol — agents no longer need custom health-check logic t
 - Real-time Figma Desktop Bridge plugin
 - Support for both local (stdio) and Cloudflare Workers deployment
 
+[2.3.0]: https://github.com/southleft/figma-console-mcp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/southleft/figma-console-mcp/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/southleft/figma-console-mcp/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/southleft/figma-console-mcp/compare/v2.1.0...v2.1.1
