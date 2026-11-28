@@ -315,7 +315,7 @@ The result's `tokens` section reports what happened, in the same buckets as `fig
 figma_import_html({ url: "https://example.com", designSystem: { sources: ["local", "library"] } })
 ```
 
-That imports up to `maxLibraryVariables` (500 by default) library variables to compare, and the result says how many were added. Dry runs and `mode: "report"` never import library variables unless you also pass `allowLibraryImport: true`.
+That imports up to `maxLibraryVariables` (500 by default) library variables to compare, and the result says how many were added. Dry runs and `mode: "report"` never import library variables unless you also pass `allowLibraryImport: true`. Figma's team library sometimes stops answering plugins. When it does, the import doesn't wait: it stops reading libraries within a fixed time, warns with `LIBRARY_UNAVAILABLE`, and still matches local variables and styles.
 
 ### Signed-in pages (attach mode)
 
