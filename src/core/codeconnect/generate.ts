@@ -21,8 +21,10 @@ import {
 	discoverCodeComponent,
 	figmaBaseName,
 	importStatement,
+	litWrapperTarget,
 	reactCodeModel,
 	resolveImportFrom,
+	withLitWrapperProps,
 } from "./code-model.js";
 import { defaultLabelForFormat, inferLanguageForLabel, type LoadedConfig, loadConfig } from "./config.js";
 import { emitReactParser } from "./emit-react-parser.js";
@@ -815,10 +817,41 @@ async function resolveCodeModel(
 		if (!model) return none(`No custom element in ${where} matches ${cc.tagName ?? figmaBaseName(figma.name)}; pass codeComponent.tagName.`);
 		return { model, candidates: [], notes: [] };
 	};
-	const explicitReact = (src: string, path: string | undefined): ResolvedModel => {
-		const model = reactCodeModel(src, { ...(cc.exportName ? { exportName: cc.exportName } : {}), figmaName: figma.name, ...(path ? { path } : {}) });
+	const explicitReact = async (src: string, path: string | undefined): Promise<ResolvedModel> => {
+		let model = reactCodeModel(src, { ...(cc.exportName ? { exportName: cc.exportName } : {}), figmaName: figma.name, ...(path ? { path } : {}) });
 		model.discoveredBy = "explicit";
-		return { model, candidates: [], notes: [] };
+		const notes: string[] = [];
+		// An @lit/react wrapper's props are its custom element's: read them from the manifest.
+		const lit = model.props.length === 0 ? litWrapperTarget(src, model.componentName) : null;
+		if (lit) {
+			let cemText: string | null = null;
+			const rel = args.manifestPath ?? (cfg.projectDir === "." ? "custom-elements.json" : `${cfg.projectDir}/custom-elements.json`);
+			if (args.manifestJson !== undefined) cemText = args.manifestJson;
+			else {
+				try {
+					const abs = await resolveInsideRoot(ports.fs, ports.root, rel, { mustExist: true, field: "manifestPath" });
+					cemText = await ports.fs.readText(abs, LIMITS.cemBytes);
+				} catch (e) {
+					if (e instanceof CcError && (e.code === "CC_INPUT_TOO_LARGE" || e.code === "CC_PATH_OUTSIDE_ROOT")) throw e;
+				}
+			}
+			let cem: unknown = null;
+			if (cemText !== null) {
+				try {
+					cem = JSON.parse(cemText);
+				} catch {
+					notes.push("The Custom Elements Manifest isn't valid JSON.");
+				}
+			}
+			const enriched = cem ? withLitWrapperProps(model, src, cem, figma.name) : null;
+			if (enriched) model = enriched;
+			else {
+				notes.push(
+					`${model.componentName} wraps the custom element ${lit.className} with @lit/react, so its props are the element's. Pass manifestPath (the web components' custom-elements.json) or manifestJson to read them.`,
+				);
+			}
+		}
+		return { model, candidates: [], notes };
 	};
 
 	if (args.codeSource !== undefined) {
@@ -831,7 +864,7 @@ async function resolveCodeModel(
 			path = toRepoRelative(ports.root, abs, p);
 		}
 		if (fw === "web-components" || path?.endsWith(".json")) return fromCem(args.codeSource, "codeSource");
-		return explicitReact(args.codeSource, path);
+		return await explicitReact(args.codeSource, path);
 	}
 
 	if (cc.path) {
@@ -840,7 +873,7 @@ async function resolveCodeModel(
 		const st = await ports.fs.lstat(abs);
 		if (!st?.isFile) throw targetError("CC_PATH_NOT_FOUND", `codeComponent.path isn't a file: ${rel}`);
 		if (rel.endsWith(".json")) return fromCem(await ports.fs.readText(abs, LIMITS.cemBytes), rel);
-		return explicitReact(await ports.fs.readText(abs, LIMITS.codeComponentSourceBytes), rel);
+		return await explicitReact(await ports.fs.readText(abs, LIMITS.codeComponentSourceBytes), rel);
 	}
 
 	if (fw === "web-components" || cc.tagName) {

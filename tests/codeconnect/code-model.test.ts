@@ -11,9 +11,11 @@ import {
 	importStatement,
 	mapImportPath,
 	reactCodeModel,
+	litWrapperTarget,
 	reactExports,
 	resolveImportFrom,
 	sourceToRepoPath,
+	withLitWrapperProps,
 } from "../../src/core/codeconnect/code-model";
 import { loadConfig, loadConfigs } from "../../src/core/codeconnect/config";
 import { createNodeFsPort, type FsPort } from "../../src/core/codeconnect/fs-port";
@@ -182,6 +184,34 @@ describe("reactCodeModel", () => {
 			["external", "boolean"],
 			["href", "string"],
 		]);
+	});
+});
+
+describe("@lit/react wrappers", () => {
+	const cem = JSON.parse(read("repo-wc/custom-elements.json"));
+	const wrapper = "'use client';\nimport { createComponent } from '@lit/react';\nimport { AcmeButton as WebButton } from '@acme/wc/button';\nimport React from 'react';\nexport const Button = createComponent({ react: React, tagName: 'acme-button', elementClass: WebButton });\n";
+
+	it("finds the element class through an import alias, and a literal tagName", () => {
+		expect(litWrapperTarget(wrapper)).toEqual({ className: "AcmeButton", tagName: "acme-button" });
+		// Altitude's form: the tagName comes from a registry call, so only the class is known.
+		const registry = wrapper.replace("tagName: 'acme-button'", "tagName: elementMap.get(WebButton.el)");
+		expect(litWrapperTarget(registry)).toEqual({ className: "AcmeButton" });
+		expect(litWrapperTarget("export const Button = () => null;")).toBeNull();
+		expect(litWrapperTarget("import { createComponent } from 'other';\nexport const B = createComponent({ elementClass: X });")).toBeNull();
+	});
+
+	it("takes the props, slots and children from the element's CEM entry, keeping the React identity", () => {
+		const base = reactCodeModel(wrapper, { figmaName: "Button", path: "src/Button.tsx" });
+		expect(base.props).toEqual([]);
+		const m = withLitWrapperProps(base, wrapper, cem, "Button");
+		expect(m).not.toBeNull();
+		expect(m?.framework).toBe("react");
+		expect(m?.componentName).toBe("Button");
+		expect(m?.props.map((p) => p.name)).toEqual(["size", "disabled", "variant"]);
+		expect(m?.slots).toEqual(["", "icon"]);
+		expect(m?.acceptsChildren).toBe(true);
+		expect(m?.confidence).toBe("high");
+		expect(withLitWrapperProps(base, wrapper, { modules: [] }, "Button")).toBeNull();
 	});
 });
 

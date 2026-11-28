@@ -238,6 +238,23 @@ describe("registration", () => {
 // ---------------------------------------------------------------------------
 
 describe("figma_generate_code_connect", () => {
+	it("an @lit/react wrapper takes its props from the Custom Elements Manifest, or says to pass one", async () => {
+		const wrapper = "'use client';\nimport { createComponent } from '@lit/react';\nimport { AcmeButton as WebButton } from '@acme/wc/button';\nimport React from 'react';\nexport const WcButton = createComponent({ react: React, tagName: 'acme-button', elementClass: WebButton });\n";
+		const root = copyFixture("repo-react");
+		writeFiles(root, { "src/components/WcButton.tsx": wrapper });
+		const h = harness();
+		const target = { nodeId: "10:30", codeComponent: { path: "src/components/WcButton.tsx", exportName: "WcButton" } };
+		const without = body(await h.generate({ repoRoot: root, targets: [target] }));
+		expect(without.results[0].code.props).toEqual([]);
+		expect(JSON.stringify(without)).toMatch(/wraps the custom element AcmeButton with @lit\/react[^"]*manifestPath/);
+		const cem = fs.readFileSync(path.join(FIXTURES, "repo-wc/custom-elements.json"), "utf8");
+		const withCem = body(await h.generate({ repoRoot: root, manifestJson: cem, targets: [target] }));
+		const res = withCem.results[0];
+		expect(res.code).toMatchObject({ framework: "react", exportName: "WcButton", confidence: "high" });
+		expect(res.code.props.map((p: { name: string }) => p.name)).toEqual(expect.arrayContaining(["size", "variant", "disabled"]));
+		expect(res.mapping.find((m: { figmaProperty: string }) => m.figmaProperty === "Size")).toMatchObject({ codeProp: "size" });
+	});
+
 	it("write:false writes nothing; write:true writes; a repeat reports existed/existingMatches; overwrite replaces", async () => {
 		const root = copyFixture("repo-react");
 		const h = harness();

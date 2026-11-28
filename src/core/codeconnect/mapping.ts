@@ -229,7 +229,10 @@ class Planner {
 			}
 			let code: CodeValue;
 			let how: "exact" | "synonym" | "default-omitted" | "unmatched" = "unmatched";
-			const exact = values.find((v) => v === option);
+			// Exact, then the same word in another case or spelling (Info → info), and
+			// only then a synonym: a synonym group (info ~ neutral) must never win over
+			// a value the code declares under the option's own name.
+			const exact = values.find((v) => v === option) ?? values.find((v) => norm(v) === norm(option));
 			const syn = exact === undefined ? values.find((v) => normValue(v) === normValue(option)) : undefined;
 			if (exact !== undefined) {
 				code = this.codeValue(prop, exact);

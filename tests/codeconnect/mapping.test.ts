@@ -62,6 +62,20 @@ const find = <K extends Binding["kind"]>(bindings: Binding[], kind: K, base?: st
 const buttonModel = () => reactCodeModel(read("repo-react/src/components/Button.tsx"), { figmaName: "Button", path: "src/components/Button.tsx" });
 
 describe("VARIANT", () => {
+	it("a value the code declares under the option's own name wins over a synonym (live: Altitude Badge Info → info, not neutral)", () => {
+		const f = ctx([variant("Variant", ["Neutral", "Info", "Danger"], "Neutral")]);
+		const c = code([enumProp("variant", ["neutral", "info", "success", "warning", "danger"])]);
+		const b = find(planMapping(f, c, OPTS).bindings, "enum", "Variant");
+		expect(b?.values).toEqual([
+			{ figma: "Neutral", code: "neutral", how: "exact" },
+			{ figma: "Info", code: "info", how: "exact" },
+			{ figma: "Danger", code: "danger", how: "exact" },
+		]);
+		// With no 'info' in the code, the synonym group still applies.
+		const noInfo = find(planMapping(f, code([enumProp("variant", ["neutral", "danger"])]), OPTS).bindings, "enum", "Variant");
+		expect(noInfo?.values[1]).toEqual({ figma: "Info", code: "neutral", how: "synonym" });
+	});
+
 	it("Size Small/Medium/Large ↔ sm/md/lg; Medium omitted as default; omitDefaultValues:false keeps it; exhaustive map with unmatched → undefined + warning", () => {
 		const f = ctx([variant("Size", ["Small", "Medium", "Large", "Huge"], "Medium")]);
 		const c = code([enumProp("size", ["sm", "md", "lg"], "md")]);

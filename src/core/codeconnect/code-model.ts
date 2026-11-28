@@ -1017,6 +1017,48 @@ export function cemCodeModel(cem: unknown, opts: CemModelOptions): CodeModel | n
 	return model;
 }
 
+/**
+ * A React component made with @lit/react's `createComponent({ elementClass })`
+ * declares no props of its own: they are the custom element's properties. This
+ * finds the element class (through an `import { X as Y }` alias) and a literal
+ * tagName, so the props can come from the Custom Elements Manifest.
+ */
+export function litWrapperTarget(src: string, exportName?: string): { className: string; tagName?: string } | null {
+	if (!/from\s*["']@lit\/react["']/.test(src) || !/\bcreateComponent\s*\(/.test(src)) return null;
+	let block = src;
+	if (exportName && /^[A-Za-z_$][\w$]*$/.test(exportName)) {
+		const m = new RegExp(`\\b${exportName.replace(/\$/g, "\\$")}\\s*=\\s*createComponent\\s*\\(`).exec(src);
+		if (m) block = src.slice(m.index, m.index + 2_000);
+	}
+	const ec = /\belementClass\s*:\s*([A-Za-z_$][\w$]*)/.exec(block);
+	if (!ec) return null;
+	const local = ec[1];
+	let className = local;
+	for (const im of src.matchAll(/import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*["'][^"']+["']/g)) {
+		for (const part of im[1].split(",")) {
+			const mm = /^\s*([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(part);
+			if (mm && mm[2] === local) className = mm[1];
+		}
+	}
+	const tag = /\btagName\s*:\s*["']([a-z][a-z0-9]*-[\w-]*)["']/.exec(block);
+	return { className, ...(tag ? { tagName: tag[1] } : {}) };
+}
+
+/** The @lit/react wrapper's model with the element's props, slots and children from the CEM, or null. */
+export function withLitWrapperProps(model: CodeModel, src: string, cem: unknown, figmaName: string): CodeModel | null {
+	const target = litWrapperTarget(src, model.componentName);
+	if (!target) return null;
+	const wc = cemCodeModel(cem, { className: target.className, ...(target.tagName ? { tagName: target.tagName } : {}), figmaName });
+	if (!wc) return null;
+	return {
+		...model,
+		props: wc.props,
+		slots: wc.slots,
+		acceptsChildren: model.acceptsChildren || wc.acceptsChildren,
+		confidence: wc.props.length > 0 ? "high" : model.confidence,
+	};
+}
+
 // ---------------------------------------------------------------------------
 // Discovery
 // ---------------------------------------------------------------------------
