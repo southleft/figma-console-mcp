@@ -1024,10 +1024,18 @@ export function cemCodeModel(cem: unknown, opts: CemModelOptions): CodeModel | n
  * tagName, so the props can come from the Custom Elements Manifest.
  */
 export function litWrapperTarget(src: string, exportName?: string): { className: string; tagName?: string } | null {
-	if (!/from\s*["']@lit\/react["']/.test(src) || !/\bcreateComponent\s*\(/.test(src)) return null;
+	const imp = /import\s*\{([^}]*)\}\s*from\s*["']@lit\/react["']/.exec(src);
+	if (!imp) return null;
+	// The local name createComponent is imported under (import { createComponent as wrap }).
+	let fn = "createComponent";
+	for (const part of imp[1].split(",")) {
+		const mm = /^\s*createComponent(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+		if (mm) fn = mm[1] ?? "createComponent";
+	}
+	if (!new RegExp(`\\b${fn.replace(/\$/g, "\\$")}\\s*\\(`).test(src)) return null;
 	let block = src;
 	if (exportName && /^[A-Za-z_$][\w$]*$/.test(exportName)) {
-		const m = new RegExp(`\\b${exportName.replace(/\$/g, "\\$")}\\s*=\\s*createComponent\\s*\\(`).exec(src);
+		const m = new RegExp(`\\b${exportName.replace(/\$/g, "\\$")}\\s*=\\s*${fn.replace(/\$/g, "\\$")}\\s*\\(`).exec(src);
 		if (m) block = src.slice(m.index, m.index + 2_000);
 	}
 	const ec = /\belementClass\s*:\s*([A-Za-z_$][\w$]*)/.exec(block);
@@ -1197,6 +1205,34 @@ export async function discoverCodeComponent(
 	opts: DiscoverOptions = {},
 ): Promise<DiscoverResult> {
 	const notes: string[] = [];
+	// An @lit/react wrapper's props are its custom element's: read them from the manifest (loaded once).
+	let litCem: unknown | undefined;
+	const litEnrich = async (model: CodeModel, src: string): Promise<CodeModel> => {
+		if (model.props.length > 0) return model;
+		const target = litWrapperTarget(src, model.componentName);
+		if (!target) return model;
+		if (litCem === undefined) {
+			litCem = null;
+			const text =
+				opts.manifestJson !== undefined
+					? opts.manifestJson.length <= LIMITS.cemBytes
+						? opts.manifestJson
+						: null
+					: await readInside(fs, root, opts.manifestPath ?? (cfg.projectDir === "." ? "custom-elements.json" : `${cfg.projectDir}/custom-elements.json`), LIMITS.cemBytes, "manifestPath");
+			if (text !== null) {
+				try {
+					litCem = JSON.parse(text);
+				} catch {
+					litCem = null;
+				}
+			}
+		}
+		const enriched = litCem ? withLitWrapperProps(model, src, litCem, figmaName) : null;
+		if (enriched) return enriched;
+		const note = `${model.componentName} wraps the custom element ${target.className} with @lit/react, so its props are the element's. Pass manifestPath (the web components' custom-elements.json) or manifestJson to read them.`;
+		if (!notes.includes(note)) notes.push(note);
+		return model;
+	};
 	// 1. An existing doc for this node.
 	if (index && opts.nodeKey) {
 		const docs = (index.byNode.get(opts.nodeKey) ?? []).filter((d) => !opts.label || d.label === opts.label);
@@ -1206,7 +1242,8 @@ export async function discoverCodeComponent(
 				if (!SOURCE_EXT.test(rel) && !/\.(ts|js)$/.test(rel)) continue;
 				const src = await readInside(fs, root, rel, LIMITS.codeComponentSourceBytes, "source");
 				if (src === null) continue;
-				const model = reactCodeModel(src, { exportName: doc.component && /^[A-Za-z_$][\w$]*$/.test(doc.component) ? doc.component : undefined, figmaName, path: rel });
+				let model = reactCodeModel(src, { exportName: doc.component && /^[A-Za-z_$][\w$]*$/.test(doc.component) ? doc.component : undefined, figmaName, path: rel });
+				model = await litEnrich(model, src);
 				model.discoveredBy = "existing-doc";
 				return { model, candidates: [], notes };
 			}
@@ -1258,7 +1295,7 @@ export async function discoverCodeComponent(
 	for (const rel of paths.slice(0, 20)) {
 		const src = await readInside(fs, root, rel, LIMITS.codeComponentSourceBytes, "source");
 		if (src === null) continue;
-		const model = reactCodeModel(src, { figmaName, path: rel });
+		const model = await litEnrich(reactCodeModel(src, { figmaName, path: rel }), src);
 		let score = model.props.length;
 		if (opts.figma && opts.mappingOptions) {
 			const plan = planMapping(opts.figma, model, opts.mappingOptions);

@@ -20,7 +20,7 @@ The mappings live in your repository: `.figma.ts` template files plus a `figma.c
 
 What this adds to the Code Connect CLI on its own:
 
-- **Mapping from your real code.** Generate reads React props (TypeScript types, `cva` variants and defaults, `children`, native element props) or a Web Components `custom-elements.json`, and maps values (`Size=Large` → `size="lg"`, `State=Disabled` → `disabled`). It never invents a prop the code doesn't declare.
+- **Mapping from your real code.** Generate reads React props (TypeScript types, `cva` variants and defaults, `children`, native element props) or a Web Components `custom-elements.json` (React wrappers made with `@lit/react` take their props from it too; pass `manifestPath`), and maps values (`Size=Large` → `size="lg"`, `State=Disabled` → `disabled`). It never invents a prop the code doesn't declare.
 - **Any Figma plan, published or not.** Component properties are read live through the Desktop Bridge plugin, so you can author and check mappings before a library is published.
 - **Drift checks the CLI doesn't do.** Template files that use a property or variant value Figma no longer has, point at a deleted node, or that CLI 2.x would refuse.
 - **A guarded publish.** The repo's CLI runs isolated, only after you confirm, and only what the dry run showed you gets published.
@@ -126,7 +126,7 @@ figma_generate_code_connect({
 Pass up to 25 targets, or one target without `nodeId` for the current selection. The result has, per component:
 
 - `file.content`: the `.figma.ts` template, with a mapping note per property.
-- `mapping`: how each Figma property maps to a code prop, and how each value maps.
+- `mapping`: how each Figma property maps to a code prop, and how each value maps. A value is `exact` when the code declares the same word, ignoring case and separators (`Top Left` → `top-left`); `synonym` only when it doesn't (`Large` → `lg`, `Info` → `neutral` only if the code has no `info`).
 - `unmatched`: Figma properties with no code prop, and code props with no Figma property.
 - `nestedInstances` and `warnings`.
 

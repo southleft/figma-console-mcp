@@ -213,6 +213,26 @@ describe("@lit/react wrappers", () => {
 		expect(m?.confidence).toBe("high");
 		expect(withLitWrapperProps(base, wrapper, { modules: [] }, "Button")).toBeNull();
 	});
+
+	it("follows an aliased createComponent import", () => {
+		const aliased = wrapper.replace("import { createComponent } from '@lit/react'", "import { createComponent as wrapLit } from '@lit/react'").replace("= createComponent(", "= wrapLit(");
+		expect(litWrapperTarget(aliased, "Button")).toEqual({ className: "AcmeButton", tagName: "acme-button" });
+	});
+
+	it("discovery reads a wrapper found by an existing doc through the manifest, or says to pass one", async () => {
+		const root = copyFixture("repo-react");
+		// Turn the doc's source (src/components/Badge.tsx) into an @lit/react wrapper.
+		fs.writeFileSync(path.join(root, "src/components/Badge.tsx"), wrapper.replace("export const Button", "export const Badge"));
+		const cfg = await loadConfig(nodeFs, root, ".");
+		const index = await scanRepo({ fs: nodeFs, root, configs: [cfg] });
+		const opts = { nodeKey: `${FILE_KEY}:10:20`, label: "React" };
+		const bare = await discoverCodeComponent(nodeFs, root, cfg, index, "Badge", opts);
+		expect(bare.model?.props).toEqual([]);
+		expect(bare.notes.join(" ")).toMatch(/wraps the custom element AcmeButton with @lit\/react/);
+		const withCem = await discoverCodeComponent(nodeFs, root, cfg, index, "Badge", { ...opts, manifestJson: read("repo-wc/custom-elements.json") });
+		expect(withCem.model?.props.map((p) => p.name)).toEqual(["size", "disabled", "variant"]);
+		expect(withCem.model?.discoveredBy).toBe("existing-doc");
+	});
 });
 
 describe("cemCodeModel", () => {
