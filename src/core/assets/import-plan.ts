@@ -20,6 +20,7 @@ import {
 } from "./limits.js";
 import { normalizeNodeId } from "../figma-api.js";
 import type { SvgMeta } from "./svg-sanitize.js";
+import { sandboxSafeJson } from "./plugin-scripts.js";
 import { utf8Length } from "./svg-sanitize.js";
 
 // ===========================================================================
@@ -636,8 +637,8 @@ export function buildChunks(groups: PlanGroup[], n: NormalizedImportArgs): Chunk
 				...(g.untouched !== undefined ? { untouched: g.untouched } : {}),
 			};
 		}
-		// UTF-8 bytes, as the message travels; .length would undercount non-ASCII markup up to 3x.
-		const bytes = utf8Length(JSON.stringify(payload));
+		// UTF-8 bytes of the escaped payload, as the message travels; .length would undercount non-ASCII markup up to 3x.
+		const bytes = utf8Length(sandboxSafeJson(JSON.stringify(payload)));
 		const expanded = members.reduce((s, it) => s + (it.action === "metadata" ? 0 : (it.meta?.expandedCount ?? 0)), 0);
 		if (bytes > CHUNK_HARD_MAX_BYTES) {
 			const what = g.kind === "set" ? "variant group" : "SVG";

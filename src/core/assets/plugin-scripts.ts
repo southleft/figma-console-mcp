@@ -23,24 +23,30 @@
 const LABEL_OK = /^[A-Za-z0-9 :(),-]{1,80}$/;
 
 /**
- * Figma's plugin sandbox refuses a whole script whose source text contains
- * "import" followed by "(" ("Syntax error: possible import expression
- * rejected"), even inside a string. Found live: the restore-version title
- * "Before SVG import (Figma Console MCP)" blocked every update. Icon names,
- * descriptions and SVG text can contain it too, in forms we can't predict
- * (comments, other spacing), so every "(" in the payload is written as the
- * JSON escape backslash-u-0028, which decodes back to "(". In JSON a "(" only
- * ever appears inside strings, so this never changes the data.
+ * Figma's plugin sandbox (Design files) refuses a whole script whose source
+ * text matches \bimport\s*(?:\(|\/[/*]) ("Syntax error: possible import
+ * expression rejected"), even inside a string. Found live: the restore-version
+ * title "Before SVG import (Figma Console MCP)" blocked every update. Icon
+ * names, descriptions and SVG text can hold "import (", "import //" or
+ * "import /*" in forms we can't predict, so the payload JSON is rewritten:
+ * every "(" becomes the escape backslash-u-0028 and the first letter of every
+ * "import", in any case, becomes backslash-u-0069 (or -0049 for "I"). In JSON
+ * neither character is ever part of an escape and both only appear inside
+ * strings, so the decoded data is unchanged (same rule as the diagram scripts).
  */
+export function sandboxSafeJson(json: string): string {
+	return json
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029")
+		.replace(/\(/g, "\\u0028")
+		.replace(/import/gi, (m) => (m[0] === "i" ? "\\u0069" : "\\u0049") + m.slice(1));
+}
 
 /** `// <label>` + the payload as a JSON literal + the body. */
 export function assetScript(label: string, payload: unknown, body: string): string {
+	// LABEL_OK allows no "/", so "import (" is the only form a label could make.
 	if (!LABEL_OK.test(label) || /import\s*\(/i.test(label)) throw new Error("assetScript label must be fixed text");
-	const json = JSON.stringify(payload)
-		.replace(/\u2028/g, "\\u2028")
-		.replace(/\u2029/g, "\\u2029")
-		.replace(/\(/g, "\\u0028");
-	return `// ${label}\nconst P = ${json};\n${body}`;
+	return `// ${label}\nconst P = ${sandboxSafeJson(JSON.stringify(payload))};\n${body}`;
 }
 
 /** Helpers shared by every import script (spec §2.9.1). Function declarations, so order doesn't matter. */
