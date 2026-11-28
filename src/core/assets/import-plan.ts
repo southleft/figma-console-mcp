@@ -646,7 +646,7 @@ export function buildChunks(groups: PlanGroup[], n: NormalizedImportArgs): Chunk
 				it.action = "fail";
 				it.status = "failed";
 				it.stage = "plan";
-				it.reason = `This ${what} is ${formatMB(bytes)} of SVG; one ${g.kind === "set" ? "set" : "call step"} can carry at most ${formatMB(CHUNK_HARD_MAX_BYTES)}. Simplify the SVGs or split the set.`;
+				it.reason = `This ${what} is ${formatMB(bytes)} to send (escaped); one ${g.kind === "set" ? "set" : "call step"} can carry at most ${formatMB(CHUNK_HARD_MAX_BYTES)}. Simplify the SVGs or split the set.`;
 			}
 			continue;
 		}

@@ -299,7 +299,7 @@ describe("chunking", () => {
 		const bigVariants = Array.from({ length: 3 }, (_, i) => mkItem(300 + i, { markup: "x".repeat(4.5 * 1024 * 1024), props: { Size: String(i) } }));
 		const set: PlanGroup = { kind: "set", name: "Big", axes: ["Size"], action: "create", items: bigVariants };
 		expect(buildChunks([set], n)).toEqual([]);
-		for (const it of bigVariants) expect(it).toMatchObject({ status: "failed", action: "fail", reason: expect.stringMatching(/^This variant group is 13\.5 MB of SVG; one set can carry at most 12 MB\./) });
+		for (const it of bigVariants) expect(it).toMatchObject({ status: "failed", action: "fail", reason: expect.stringMatching(/^This variant group is 13\.5 MB to send \(escaped\); one set can carry at most 12 MB\./) });
 	});
 
 	it("a 120-item call sends three chunks and lays them out as one run", async () => {
