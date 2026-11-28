@@ -94,6 +94,7 @@ import {
 	registerDesignSystemDashboardApp,
 } from "./apps/design-system-dashboard/server.js";
 import { registerFigJamTools } from "./core/figjam-tools.js";
+import { registerDiagramTools } from "./core/diagram-tools.js";
 import { registerSlidesTools } from "./core/slides-tools.js";
 import { registerSlotTools } from "./core/slot-tools.js";
 import { registerDevResourceTools } from "./core/dev-resource-tools.js";
@@ -246,7 +247,7 @@ ${
 		? ""
 		: `
 ### TOOLSETS (load what the task needs)
-Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, docs/history, FigJam, Slides, motion, SVG icons and illustrations, image import and asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
+Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, docs/history, FigJam (including diagrams from Mermaid), Slides, motion, SVG icons and illustrations, image import and asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
 `
 }
 This MCP server enables AI-assisted design creation in Figma. Follow these mandatory workflows:
@@ -3507,6 +3508,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 		// Register FigJam-specific tools (sticky notes, connectors, tables, etc.)
 		registerFigJamTools(server, () => this.getDesktopConnector());
+
+		// FigJam diagrams from Mermaid or JSON (figjam_generate_diagram,
+		// figjam_replace_diagram, figjam_read_diagram). Generate and replace are
+		// in LOCAL_TASK_TOOLS, so long builds answer with a task handle.
+		registerDiagramTools(server, () => this.getDesktopConnector(), { getServerVersion });
 
 		// Register Figma Slides tools (slide management, transitions, content)
 		registerSlidesTools(server, () => this.getDesktopConnector());

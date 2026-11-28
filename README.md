@@ -26,7 +26,7 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 - **🔧 Variable management** - Create, update, rename, and delete design tokens
 - **🕰 Version history & time-series awareness** - List versions, diff snapshots, generate markdown changelogs, trace property/variant introduction via binary-search blame, and fold per-component design + git history into generated component docs
 - **⚡ Real-time monitoring** - Watch console logs from the Desktop Bridge plugin
-- **📌 FigJam boards** - Create stickies, flowcharts, tables, and code blocks on collaborative boards
+- **📌 FigJam boards** - Create stickies, flowcharts, tables, and code blocks on collaborative boards, and draw whole diagrams from Mermaid or JSON (flowchart, state, sequence, ER, gantt, architecture) that redraw in place, keeping what the team added, and read back as Mermaid
 - **🎞️ Slides presentations** - Build and manage Figma Slides decks programmatically
 - **♿ Accessibility scanning** - 14 WCAG design checks with conformance level tagging, component scorecards, axe-core code scanning, design-to-code parity
 - **🔍 Design-code parity & component docs** - Deterministic comparison of a Figma component with its code (visual, spacing, typography, tokens, component API, accessibility), and generated component documentation with per-variant tokens and an optional design + git changelog
@@ -58,7 +58,7 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 | **Create components & frames** | ✅ | ✅ | ❌ |
 | **Edit existing designs** | ✅ | ✅ | ❌ |
 | **Manage design tokens/variables** | ✅ | ✅ | ❌ |
-| **FigJam boards (stickies, flowcharts)** | ✅ | ✅ | ❌ |
+| **FigJam boards (stickies, flowcharts, Mermaid diagrams)** | ✅ | ✅ | ❌ |
 | Real-time monitoring (console, selection) | ✅ | ❌ | ❌ |
 | Codebase → design system extraction (`figma_ds_*`) | ✅ | ❌ | ❌ |
 | Desktop Bridge plugin | ✅ | ✅ | ❌ |
@@ -586,6 +586,9 @@ Turn a production codebase into a design system: analyze → extract tokens → 
 - `figjam_auto_arrange` - Arrange nodes in grid, horizontal, or vertical layouts
 - `figjam_get_board_contents` - Read all content from a FigJam board
 - `figjam_get_connections` - Read the connection graph (flowcharts, relationships)
+- `figjam_generate_diagram` - Draw a native diagram from Mermaid (flowchart, state, sequence, ER, gantt, architecture) or a JSON graph
+- `figjam_replace_diagram` - Redraw a generated diagram in place, keeping what people added (asks first if they edited it; call it by name, not through `figma_call`)
+- `figjam_read_diagram` - List generated diagrams, read one back as Mermaid, or turn a hand-drawn board into Mermaid
 
 ### 🎞️ Slides Presentation Tools (Local Mode + Cloud Mode)
 - `figma_list_slides` - List all slides with IDs, positions, and skip status
@@ -672,6 +675,8 @@ Generate component documentation for the Dialog from our design system
 ```
 Create a retrospective board with "Went Well", "To Improve", and "Action Items" columns
 Build a user flow diagram for the checkout process with decision points
+Draw this Mermaid sequence diagram on the board, then update it when I add the refund step
+Turn the flow the team sketched in the "Onboarding" section into Mermaid for our docs
 Read this brainstorming board and summarize the key themes
 Generate an affinity map from these meeting notes
 Create a comparison table of our three platform options
@@ -959,6 +964,7 @@ The two servers are complementary, and both can run in the same MCP client.
 - Component documentation with design and code history, and version-history diffs
 - Codebase → design system extraction
 - Icon folders imported as token-bound components and variant sets (updated in place on re-import), and asset export into your repo
+- FigJam diagrams from Mermaid or JSON drawn on the open board, redrawn in place as the source changes (keeping what the team added), and read back as Mermaid
 - Plugin console capture, selection tracking, and multi-file execution (Local Mode)
 
 **📖 [Full comparison](https://docs.figma-console-mcp.southleft.com/figma-mcp-vs-figma-console-mcp)**

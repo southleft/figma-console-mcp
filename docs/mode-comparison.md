@@ -109,6 +109,7 @@ The MCP server has **three execution modes** and **four setup methods**:
 | **Code layer discovery** (`figma_get_code_layers`) | ❌ | ✅ | ✅ | Desktop Bridge. Finds code layers; their source can't be read or edited through Figma's APIs |
 | **SVG and icon import** (`figma_import_svg`) | ❌ | ⚠️ | ✅ | Desktop Bridge. Cloud Mode imports inline markup only (up to 100 SVGs per call) and skips updates to icons with instances or a published library unless you pass `onExisting: "update"`. Local Mode also reads `.svg` files and folders, and asks before those updates when the client can show the question |
 | **Image import** (`figma_import_image`) | ❌ | ⚠️ | ✅ | Desktop Bridge. Cloud Mode takes base64 data only (up to 50 images per call); Local Mode also reads image files and folders |
+| **FigJam diagrams** (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`) | ❌ | ✅ | ✅ | Desktop Bridge, in an open FigJam board. Cloud Mode has lower node and layout-density limits, has no `fileKey`, and needs `discardEdits: true` to replace a diagram people edited (it can't ask the user). Local Mode asks first when the client can show the question, and runs large builds as MCP tasks |
 | **Asset export** (`figma_export_assets`) | ❌ | ⚠️ | ✅ | Renders through the Desktop Bridge. Cloud Mode returns inline content or Figma-hosted links (`output: "urls"`); only Local Mode writes files |
 | **Design System Reads** | ✅ | ✅ | ✅ | Variables, components, styles via Figma API |
 | **Codebase → Design System Extraction** (`figma_ds_*`) | ❌ | ❌ | ✅ | Local-only — reads and writes your local filesystem |
@@ -240,6 +241,14 @@ Variables & Components Data
 - Asking before updating icons that have instances or are published, when the client can show the question (Cloud Mode skips those updates unless `onExisting: "update"` is passed)
 
 See the [Import & Export guide](/import-export).
+
+**FigJam diagrams (Local Mode only):**
+- Drawing in or reading another connected board with `fileKey`
+- Higher limits: 500 nodes and a layout-density limit of 10,000, against 300 and 5,000 in Cloud Mode
+- Asking the user before a replace discards edits people made (Cloud Mode refuses unless `discardEdits: true` is passed)
+- Long builds answer with an MCP task handle when the client supports tasks
+
+See the [FigJam guide](/figjam#diagrams-from-mermaid-or-json).
 
 ---
 

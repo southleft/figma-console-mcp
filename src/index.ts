@@ -40,6 +40,7 @@ import { CloudWebSocketConnector } from "./core/cloud-websocket-connector.js";
 import { registerWriteTools } from "./core/write-tools.js";
 import { registerTokensTools } from "./core/tokens-tools.js";
 import { registerFigJamTools } from "./core/figjam-tools.js";
+import { registerDiagramTools } from "./core/diagram-tools.js";
 import { registerSlidesTools } from "./core/slides-tools.js";
 import { registerSlotTools } from "./core/slot-tools.js";
 import { registerDevResourceTools } from "./core/dev-resource-tools.js";
@@ -867,6 +868,9 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 
 		// Register FigJam-specific tools (sticky notes, connectors, tables, etc.)
 		registerFigJamTools(this.toolServer, getCloudDesktopConnector);
+		// FigJam diagrams from Mermaid or JSON: no fileKey in the schemas, Cloud caps, and an
+		// edited diagram needs discardEdits (the v1 SDK can't ask the user).
+		registerDiagramTools(this.toolServer, getCloudDesktopConnector, { isRemoteMode: true, getServerVersion: () => cloudBuild.version });
 
 		// Register Annotation tools (read/write design annotations via Desktop Bridge)
 		registerAnnotationTools(this.toolServer, getCloudDesktopConnector);
@@ -1352,6 +1356,8 @@ export default {
 
 			// Register FigJam-specific tools
 			registerFigJamTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);
+			// FigJam diagrams from Mermaid or JSON (Cloud schemas, caps and wording).
+			registerDiagramTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector, { isRemoteMode: true, getServerVersion: () => cloudBuild.version });
 
 			// Register Annotation tools
 			registerAnnotationTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);

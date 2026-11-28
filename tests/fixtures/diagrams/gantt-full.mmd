@@ -1,0 +1,22 @@
+---
+displayMode: compact
+---
+gantt
+    title Release plan
+    dateFormat YYYY-MM-DD
+    axisFormat %b %d
+    excludes weekends
+    todayMarker on
+    section Design
+    Research           :done,    des1, 2024-01-01, 2024-01-05
+    Wireframes         :active,  des2, after des1, 5d
+    Review             :crit,    des3, after des2, 2d
+    section Build
+    Backend            :         dev1, after des2, 10d
+    Frontend           :         dev2, after des2, until rel
+    Integration        :crit, done, dev3, after dev1 dev2, 3d
+    section Release
+    Code freeze        :vert,    frz, 2024-02-05, 0d
+    Launch             :milestone, rel, 2024-02-12, 0d
+    Retro              :         2d
+    click dev1 href "https://example.com/backend"

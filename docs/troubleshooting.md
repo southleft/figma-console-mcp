@@ -241,6 +241,28 @@ You'll see all your `[Main]`, `[Swapper]`, `[Serializer]`, etc. plugin logs imme
 2. To stop the script now, close and reopen the Desktop Bridge plugin in that file.
 3. For scripts that are meant to run long, pass a larger `timeout` to `figma_execute` (up to 300000 ms), or split the work into smaller calls.
 
+### Issue: A FigJam diagram is "too dense for automatic layout"
+
+**Symptom:** `figjam_generate_diagram` or `figjam_replace_diagram` returns `LIMIT_EXCEEDED` with *"This graph is too dense for automatic layout (layered size …; the limit is …)"*, or with *"… edges for … nodes"* in the brackets.
+
+**Cause:** layout time depends on how tangled a graph is more than on its size. A tree of 500 nodes lays out in under a second, but a graph with many long cross-links can take seconds. The tool estimates the work before laying anything out and refuses graphs over the limit (10,000 in Local Mode, 5,000 in Cloud Mode), or with far more connections than nodes, so the server never stalls.
+
+**Solutions:**
+1. Split the diagram into smaller ones, for example one per subgraph or area of the system.
+2. Remove cross-links that skip several ranks, or show them in a separate diagram.
+3. Check before drawing with `dryRun: true`: it reports the estimate (`layout.layeredSize`) and whether it fits in each mode.
+
+### Issue: A FigJam diagram call timed out or lost its connection
+
+**Symptom:** a diagram call returns `TIMEOUT` with `rolledBack: "unknown"`, or a `BRIDGE_ERROR` saying the connection dropped while the diagram was being drawn.
+
+**Cause:** the server stopped waiting, but the plugin script may still be finishing in Figma. Diagram scripts stop at their own deadline and remove what they created, unless they had started replacing an old version.
+
+**Solutions:**
+1. Wait a few seconds, then call `figjam_read_diagram()` to see what's on the board before calling again, so the diagram isn't drawn twice.
+2. If a replace left part of the old version behind, the next `figjam_replace_diagram` for that diagram removes it.
+3. For very large diagrams, split them into smaller ones.
+
 ### Issue: No Console Logs Captured
 
 **Symptoms:**

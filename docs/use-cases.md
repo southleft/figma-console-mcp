@@ -385,6 +385,62 @@ This workflow leverages the screenshot feedback loop for precise design control.
 
 ---
 
+## 📌 FigJam Diagrams (Local Mode & Cloud Mode)
+
+These scenarios need a FigJam board open in Figma Desktop with the Desktop Bridge plugin running in it. In Local Mode the AI switches on the `figjam` toolset first.
+
+### Scenario: User Flow Diagram from a Description
+
+**Your situation:** You want the checkout flow on the team's planning board.
+
+**What to say:**
+
+```
+"Draw our checkout user flow on this FigJam board: View cart, then a
+'Has account?' decision that branches to Sign in or Guest checkout,
+both leading to Enter shipping, Payment and Order confirmed."
+```
+
+**What happens:**
+1. The AI writes the flow as a Mermaid flowchart
+2. `figjam_generate_diagram` lays it out and draws it in one call, in its own section beside what's already on the board
+3. The result maps each step's id to its FigJam node, so the AI can point at any step later
+
+### Scenario: Keep a Diagram Current After the Team Edits It
+
+**Your situation:** The team relabeled steps and added stickies to the diagram, and now the flow itself has changed.
+
+**What to say:**
+
+```
+"The checkout flow now has an Apple Pay step before Payment. Update the
+diagram, and keep what the team changed and added."
+```
+
+**What happens:**
+1. `figjam_read_diagram` lists what people changed since the diagram was drawn, with Mermaid for its current state
+2. The AI folds those changes into the source and adds the new step
+3. `figjam_replace_diagram` redraws it in the same place. The stickies people added move into the new version, and you're asked to confirm because the board's version is replaced
+
+### Scenario: Document a Whiteboard Sketch as Mermaid
+
+**Your situation:** The team sketched an onboarding flow by hand, and you want it in the repo's docs.
+
+**What to say:**
+
+```
+"Turn the flow in the 'Onboarding' section of this board into Mermaid I
+can paste into our README."
+```
+
+**What happens:**
+1. `figjam_read_diagram` reads the section: shapes, stickies, nested sections and connectors
+2. It returns a Mermaid flowchart that always parses, plus a JSON graph that `figjam_generate_diagram` can draw again
+
+See the [FigJam guide](figjam#diagrams-from-mermaid-or-json) for the diagram types and syntax.
+
+---
+
 ## ☁️ Cloud Mode Workflows
 
 These scenarios are for web-based AI clients (Claude.ai, v0, Replit, Lovable) that connect to Figma through the cloud relay. No local installation required — just the Desktop Bridge plugin running in Figma.

@@ -1,0 +1,21 @@
+flowchart LR
+  classDef default fill:#f9f9f9,stroke:#333
+  classDef hot fill:#f9f,stroke:#333,stroke-width:4px,color:#fff
+  classDef cool fill:#ccffcc,stroke-dasharray:5 5,font-weight:bold,font-style:italic,font-size:18px,opacity:0.8,rx:5
+  plain[Plain node]
+  a[Hot]:::hot
+  b[Cool]
+  c[Both]
+  class b cool
+  class c hot,cool
+  style c fill:#ff0000
+  subgraph grp [Group]
+    g1
+  end
+  style grp fill:#ffffde
+  plain --> a --> b
+  b ~~~ c
+  c --> g1
+  linkStyle default stroke:#333
+  linkStyle 0,3 stroke:#f00,stroke-width:3px,color:#f00
+  linkStyle 1 interpolate linear stroke-dasharray:4

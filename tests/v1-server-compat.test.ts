@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerSlotTools } from "../src/core/slot-tools";
 import { registerAssetTools } from "../src/core/asset-tools";
+import { registerDiagramTools } from "../src/core/diagram-tools";
 import { withToolIdentity } from "../src/core/identity";
 
 describe("v1 McpServer runs the v2-style shared tool modules", () => {
@@ -58,6 +59,37 @@ describe("v1 McpServer runs the v2-style shared tool modules", () => {
 		const files = await client.callTool({ name: "figma_export_assets", arguments: { output: "files" } });
 		expect(files.isError).toBe(true);
 		expect(JSON.stringify(files.content)).toContain("Writing files is Local Mode only.");
+		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
+
+		await client.close();
+		await server.close();
+	});
+
+	it("lists, validates and calls the FigJam diagram tools as Cloud registers them", async () => {
+		const server = new (withToolIdentity(McpServer))({ name: "cloud", version: "0" });
+		const connector = { executeCodeViaUI: jest.fn() };
+		registerDiagramTools(server as any, async () => connector as any, { isRemoteMode: true, getServerVersion: () => "0" });
+
+		const [ct, st] = InMemoryTransport.createLinkedPair();
+		await server.connect(st);
+		const client = new Client({ name: "c", version: "0" });
+		await client.connect(ct);
+
+		const { tools } = await client.listTools();
+		expect(tools.map((t) => t.name).sort()).toEqual(["figjam_generate_diagram", "figjam_read_diagram", "figjam_replace_diagram"]);
+		for (const t of tools) {
+			expect(t.inputSchema.type).toBe("object");
+			expect(Object.keys(t.inputSchema.properties ?? {})).not.toContain("fileKey");
+		}
+
+		// Schema validation answers isError for each tool before Figma is contacted.
+		expect((await client.callTool({ name: "figjam_generate_diagram", arguments: { mermaid: 42 } })).isError).toBe(true);
+		expect((await client.callTool({ name: "figjam_replace_diagram", arguments: {} })).isError).toBe(true);
+		expect((await client.callTool({ name: "figjam_read_diagram", arguments: { maxNodes: 0 } })).isError).toBe(true);
+		// dryRun parses and lays out with no connection.
+		const dry = await client.callTool({ name: "figjam_generate_diagram", arguments: { mermaid: "sequenceDiagram\n  A->>B: hi", dryRun: true } });
+		expect(dry.isError).toBeFalsy();
+		expect(JSON.parse((dry.content as Array<{ text: string }>)[0].text)).toMatchObject({ success: true, dryRun: true, kind: "sequence" });
 		expect(connector.executeCodeViaUI).not.toHaveBeenCalled();
 
 		await client.close();

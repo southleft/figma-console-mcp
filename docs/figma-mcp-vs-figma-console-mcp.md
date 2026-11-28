@@ -7,7 +7,7 @@ description: "How Figma's official MCP server and Figma Console MCP differ, wher
 Figma's official MCP server and Figma Console MCP both connect AI assistants to Figma, and both can read from and write to Figma files. They were built for different jobs, and many teams run both in the same MCP client.
 
 - **The official Figma MCP server** is Figma's hosted server. It focuses on design-to-code context, Code Connect, and creating content in Figma: design files, FigJam diagrams, motion, and shaders.
-- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, and plugin console debugging.
+- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
 
 This page reflects both servers as of November 2026. Figma's server changes often, so check [Figma's documentation](https://developers.figma.com/docs/figma-mcp-server/) for its current capabilities.
 
@@ -41,7 +41,8 @@ Both servers can do the following. How they do it differs: the official server u
 | Read variables | `get_variable_defs` | `figma_get_variables`, `figma_get_token_values` |
 | Search design-system assets | `search_design_system`, `get_libraries` | `figma_search_components`, library component and variable tools |
 | Run Plugin API JavaScript (writes to Figma) | `use_figma` | `figma_execute` |
-| Read FigJam boards | `get_figjam` | `figjam_get_board_contents`, `figjam_get_connections` |
+| Read FigJam boards | `get_figjam` (an XML outline and screenshots) | `figjam_get_board_contents`, `figjam_get_connections`, and `figjam_read_diagram`, which turns a board, section or selection into Mermaid and a JSON graph |
+| Generate FigJam diagrams from Mermaid | `generate_diagram` (flowchart, sequence, state, gantt and ER, plus its own software-architecture layout option, into a new FigJam file or an existing one) | `figjam_generate_diagram` (plus `figjam_replace_diagram` and `figjam_read_diagram`): draws on the open board, also takes Mermaid's `architecture-beta` syntax and JSON graphs, keeps sequence notes, gantt colors, line breaks and emoji (which Figma's tool asks the model to leave out), redraws a diagram in place while keeping what people added, and reads it back as Mermaid |
 | Import SVGs as editable vectors | `upload_assets` (SVG part: up to 10 MB per asset, placed on a page) | `figma_import_svg`: also fits to a size, makes icon components and variant sets from file names, binds color to a variable, updates existing icons in place, and reads files and folders in Local Mode. Up to 5 MB per SVG, sanitized first |
 | Import raster images | `upload_assets` (PNG, JPG, GIF, WebP, as fills of existing nodes or new frames) | `figma_import_image` (PNG, JPEG, GIF as new layers or fills of existing layers; files and folders in Local Mode; WebP isn't accepted by Figma's plugin API), or `figma_set_image_fill` for one image onto existing layers |
 | Export assets | `download_assets` (one node per call: a render, up to 20 original images, up to 20 icon SVGs; temporary links) | `figma_export_assets` (up to 50 nodes per call; renders that honor Export panel settings, icon SVGs found inside the nodes, original images; written to files in Local Mode, returned inline, or as links) |
@@ -59,7 +60,6 @@ These are areas where the official server has first-party capabilities that Cons
 | Design context for code generation | `get_design_context`, `get_metadata`, `get_screenshot` |
 | Code Connect: map Figma components to code components | `get_code_connect_map`, `add_code_connect_map`, `get_code_connect_suggestions`, `send_code_connect_mappings`, and related tools |
 | Create new Figma, FigJam, and Slides files | `create_new_file` |
-| Generate FigJam diagrams from Mermaid | `generate_diagram` |
 | Motion context for code generation | `get_motion_context` |
 | Create code layers from local code | `send_code_to_figma` |
 | Create and edit shaders | `create_shader`, `update_shader`, `get_shader`, `list_shaders`, `list_file_shaders` |
@@ -111,6 +111,14 @@ Seven `figma_ds_*` tools (Local Mode) analyze a production codebase, extract its
 
 See the [Import & Export guide](/import-export).
 
+### Diagrams you keep editing
+
+- `figjam_generate_diagram` draws Mermaid (flowchart, state, sequence, ER, gantt, architecture) or a JSON graph on the open FigJam board as native shapes, connectors, sections and tables, with a server-side layout and every label measured in FigJam first.
+- `figjam_replace_diagram` redraws a diagram in the same place when the source changes. It keeps the stickies people added inside it and the connectors they drew to it, leaves copies alone, and asks before discarding edits people made.
+- `figjam_read_diagram` shows what people changed in a generated diagram and returns Mermaid for its current state, or turns a hand-drawn board into Mermaid and a JSON graph, so the diagram can live in the repo too.
+
+See the [FigJam guide](/figjam#diagrams-from-mermaid-or-json).
+
 ### Plugin debugging and live file awareness (Local Mode)
 
 Console log capture from the Desktop Bridge plugin (`figma_get_console_logs`, `figma_watch_console`), the current selection (`figma_get_selection`), buffered document changes (`figma_get_design_changes`), multi-file targeting and `figma_execute_across_files`, and a plain-language health check (`figma_diagnose`).
@@ -160,7 +168,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
   </Tab>
   <Tab title="Designers and Design System Teams">
     **The official Figma MCP** fits when:
-    - You want an agent to create designs, files, or FigJam diagrams
+    - You want an agent to create designs or new files, including a new FigJam file for a diagram
     - You want to create or edit shader code, or want code layers generated from your code
 
     **Figma Console MCP** fits when:
@@ -171,6 +179,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
     - You want to audit design-code drift
     - You want version-history diffs, changelogs, or blame for components
     - You want to read or write annotations, or post review comments on components
+    - You want diagrams from Mermaid on a board the team already uses, redrawn in place as they change and read back as Mermaid
   </Tab>
   <Tab title="Using Both">
     Both servers can be configured in the same MCP client. One workflow:
@@ -194,6 +203,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 | *Can it create new files?* | Yes (`create_new_file`) | No |
 | *Does it export tokens to code formats and import them back?* | Not as dedicated tools | Yes (10 export formats, DTCG import) |
 | *Does it compare a Figma component with its code?* | Not as a dedicated tool | Yes (`figma_check_design_parity`) |
+| *Can it draw FigJam diagrams from Mermaid?* | Yes (`generate_diagram`, into a new or existing file) | Yes (`figjam_generate_diagram` on the open board; `figjam_replace_diagram` redraws in place and `figjam_read_diagram` reads back as Mermaid) |
 | *Can it import icons and export assets?* | Yes (`upload_assets`, `download_assets`) | Yes (`figma_import_svg`, `figma_import_image`, `figma_export_assets`), including icon components, variant sets and files written to your repo |
 | *Where does it run?* | Hosted by Figma | Your machine, Cloud Mode, or your own deployment |
 | *Is the source available?* | See Figma's documentation | Yes (MIT) |
@@ -203,7 +213,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 
 ## How This Page Has Changed
 
-When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground.
+When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too.
 
 <Note>
 **Figma Console MCP** is an open-source project built by [Southleft](https://southleft.com). It is not a Figma product and is not supported by Figma. The official **Figma MCP server** is built and maintained by Figma.

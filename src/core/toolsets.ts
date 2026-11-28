@@ -178,7 +178,7 @@ export const TOOLSETS: Record<string, Toolset> = {
 		tools: ["figma_import_svg", "figma_import_image", "figma_export_assets"],
 	},
 	figjam: {
-		description: "FigJam boards",
+		description: "FigJam boards: stickies, shapes, connectors, tables, and diagrams from Mermaid or JSON (flowchart, sequence, state, ER, gantt, architecture)",
 		tools: [
 			"figjam_get_board_contents",
 			"figjam_get_connections",
@@ -190,6 +190,9 @@ export const TOOLSETS: Record<string, Toolset> = {
 			"figjam_create_table",
 			"figjam_create_code_block",
 			"figjam_auto_arrange",
+			"figjam_generate_diagram",
+			"figjam_replace_diagram",
+			"figjam_read_diagram",
 		],
 	},
 	slides: {

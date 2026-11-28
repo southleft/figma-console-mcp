@@ -1,0 +1,35 @@
+erDiagram
+  direction LR
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ LINE_ITEM : contains
+  CUSTOMER }|..|{ DELIVERY_ADDRESS : uses
+  p[Product] |o--o| LINE_ITEM : "appears in"
+  CUSTOMER {
+    string name
+    string customer_id PK "unique per tenant"
+    varchar(255) email UK
+    int? loyalty_points
+  }
+  ORDER {
+    int id PK
+    int customer_id FK
+    datetime created_at
+    decimal(10,2) total
+    string[] tags
+  }
+  LINE_ITEM {
+    int *line_no
+    int order_id PK, FK "composite key"
+  }
+  "Delivery Address" {
+    string street
+  }
+  DELIVERY_ADDRESS
+  CUSTOMER only one to zero or more INVOICE : receives
+  INVOICE one or more optionally to 1 ORDER : covers
+  subgraph Billing [Billing domain]
+    INVOICE
+  end
+  classDef hot fill:#f99
+  ORDER:::hot
+  style CUSTOMER fill:#cfc

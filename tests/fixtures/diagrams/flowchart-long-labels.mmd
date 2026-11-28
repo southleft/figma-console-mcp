@@ -1,0 +1,5 @@
+flowchart TD
+  start([Start]) -->|this connector label is long enough that it has to be wrapped onto several lines| check{Is the input valid and complete?}
+  check -- yes, the input passed every validation rule we have defined so far --> save[(Save the record to the primary database)]
+  check -- no, something is missing or malformed in the submitted form --> fix[Ask the user to fix the highlighted fields and submit again]
+  fix --> check
