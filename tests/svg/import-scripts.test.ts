@@ -1280,3 +1280,83 @@ describe("Figma's sandbox rule: no import( text anywhere in a script", () => {
 		for (const [name, text] of bodies) expect({ name, hasImportCall: IMPORT_CALL.test(text) }).toEqual({ name, hasImportCall: false });
 	});
 });
+
+// Figma's team library can leave its promises pending forever (seen live 2026-11-28): every
+// library call in the SVG scripts must give up with a clear message instead of waiting.
+describe("team library that never answers", () => {
+	const never = () => new Promise<never>(() => {});
+	const FAST = 60;
+	const localColors = (fake: FakeFigma) => {
+		fake.collections = [{ id: "C1", name: "Icons" }];
+		fake.localVariables = [{ id: "V3", key: "K3", name: "icon/muted", resolvedType: "COLOR", variableCollectionId: "C1" }];
+	};
+	const preflight = (api: unknown, color: Record<string, unknown>) =>
+		runScript(assetScript("Import SVG: check target", preflightPayload({ color, libraryTimeoutMs: FAST }), SVG_PREFLIGHT_BODY), api);
+
+	it("a stalled listing ends the name lookup with a clear error; local variables still resolve", async () => {
+		const fake = new FakeFigma();
+		localColors(fake);
+		const api = fake.api();
+		const list = jest.fn(never);
+		api.teamLibrary.getAvailableLibraryVariableCollectionsAsync = list;
+		const t0 = Date.now();
+		const miss = await preflight(api, { variable: "icon/mutd" });
+		expect(Date.now() - t0).toBeLessThan(1000);
+		expect(miss.fatal).toBe(
+			'No local COLOR variable named "icon/mutd", and Figma\'s team library didn\'t answer within 1 s, so its libraries weren\'t checked. Close names: "Icons/icon/muted". Local variables and color.value still work; try the library name again in a moment.',
+		);
+		expect(miss.options).toEqual(["Icons/icon/muted"]);
+		// A local match never waits on the library.
+		list.mockClear();
+		expect((await preflight(api, { variable: "icon/muted" })).variable).toMatchObject({ id: "V3", remote: false });
+		expect(list).not.toHaveBeenCalled();
+	});
+
+	it("a stalled listing ends a variableKey check with a clear error", async () => {
+		const api = new FakeFigma().api();
+		api.teamLibrary.getAvailableLibraryVariableCollectionsAsync = never;
+		const r = await preflight(api, { variableKey: "LK" });
+		expect(r.fatal).toBe('Figma\'s team library didn\'t answer within 1 s, so color.variableKey "LK" couldn\'t be checked. Local variables (color.variable) and color.value still work; try the key again in a moment.');
+	});
+
+	it("one collection that never answers doesn't hide the others", async () => {
+		const fake = new FakeFigma();
+		fake.libraryCollections = [
+			{ key: "STUCK", name: "Legacy", libraryName: "Old DS", vars: [] },
+			{ key: "LC", name: "Core", libraryName: "Core DS", vars: [{ key: "LK", name: "icon/brand", resolvedType: "COLOR" }] },
+		];
+		const api = fake.api();
+		const read = api.teamLibrary.getVariablesInLibraryCollectionAsync;
+		api.teamLibrary.getVariablesInLibraryCollectionAsync = (key: string) => (key === "STUCK" ? never() : read(key));
+		const t0 = Date.now();
+		expect((await preflight(api, { variableKey: "LK" })).variable).toMatchObject({ key: "LK", label: "Core/icon/brand", remote: true });
+		expect((await preflight(api, { variable: "icon/brand" })).fatal).toMatch(/^No local COLOR variable named "icon\/brand"\. Library matches: "Core\/icon\/brand"/);
+		// Not found anywhere that answered, but one library didn't answer: don't claim it's absent.
+		expect((await preflight(api, { variableKey: "NOPE" })).fatal).toMatch(/couldn't be checked/);
+		expect(Date.now() - t0).toBeLessThan(2000);
+	});
+
+	it("a library that answers normally still works with the deadline in place", async () => {
+		const fake = new FakeFigma();
+		fake.libraryCollections = [{ key: "LC", name: "Core", libraryName: "Core DS", vars: [{ key: "LK", name: "icon/brand", resolvedType: "COLOR" }] }];
+		expect((await preflight(fake.api(), { variableKey: "NOPE" })).fatal).toMatch(/^No COLOR variable with key "NOPE" in the libraries this file uses/);
+	});
+
+	it("an import step whose variable import never answers fails the batch cleanly, changing nothing", async () => {
+		const fake = new FakeFigma();
+		const api = fake.api();
+		api.variables.importVariableByKeyAsync = jest.fn(never);
+		const before = fake.currentPage.children.length;
+		const t0 = Date.now();
+		await expect(
+			runScript(
+				assetScript("Import SVG (1 items)", payload(fake, { libraryTimeoutMs: FAST, opts: { color: { variableKey: "LIBKEY", apply: "single", label: "Brand/icon/default" }, colorRef: "var:LIBKEY" }, groups: singles(item(STROKE_ICON)) }), SVG_IMPORT_BODY),
+				api,
+			),
+		).rejects.toThrow("Figma's team library didn't finish importing the color variable within 1 s, so nothing in this batch was changed. Try again in a moment, or use a local variable or color.value.");
+		expect(Date.now() - t0).toBeLessThan(1000);
+		expect(fake.currentPage.children.length).toBe(before);
+		// The busy marker is released, so the next run can start.
+		expect((globalThis as any).__figmaConsoleSvgImport).toBeUndefined();
+	});
+});

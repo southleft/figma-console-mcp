@@ -2072,9 +2072,12 @@ figma_get_library_variables({
 - `resolvedType` (optional, `"COLOR" | "FLOAT" | "STRING" | "BOOLEAN"`): Filter to a single token type. Auto-prunes empty collections after filtering.
 
 **Returns:**
-- `summary`: `{ totalCollections, totalVariables }`
+- `summary`: `{ totalCollections, totalVariables }`, plus `unreadCollections` when Figma didn't answer for some collections
 - `filters`: echoed back so you can verify
-- `collections[]`: `[{ libraryName, collectionKey, collectionName, variableCount, variables: [{ key, name, resolvedType }] }]`
+- `collections[]`: `[{ libraryName, collectionKey, collectionName, variableCount, variables: [{ key, name, resolvedType }] }]`. A collection Figma didn't answer for in time has `timedOut: true` and an `error`.
+- `warnings[]` (only when needed): names the collections that weren't read
+
+**When Figma doesn't answer:** Figma's team library sometimes leaves a plugin's request pending forever. The listing gives up after 10 s with an error (the file's own variables still work through `figma_get_variables`), each collection after 8 s, and the whole call after about 22 s. Name filters are applied before any collection is read, so `libraryName` or `collectionName` also makes the call faster.
 
 **Plan requirements:** Works on **all Figma plans**. Requires the Desktop Bridge plugin to be running. Only libraries the user has explicitly enabled in the current file appear (subscribing libraries is UI-only — the Plugin API cannot subscribe libraries for you).
 
@@ -2082,7 +2085,7 @@ figma_get_library_variables({
 
 ### `figma_import_library_variable`
 
-Import a single variable from a subscribed library into the current file. After import, the variable becomes locally addressable by its returned `id` and can be passed to any tool that binds variables to nodes (`figma_set_fills`, `figma_update_variable`, etc.). Idempotent — calling twice returns the same local id.
+Import a single variable from a subscribed library into the current file. After import, the variable becomes locally addressable by its returned `id` and can be passed to any tool that binds variables to nodes (`figma_set_fills`, `figma_update_variable`, etc.). Idempotent — calling twice returns the same local id. If Figma doesn't finish the import within 15 s the call returns an error; running it again is safe.
 
 **When to Use:**
 - After `figma_get_library_variables`, you've picked a token and want to use it in the current file

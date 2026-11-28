@@ -127,6 +127,12 @@ function within(promise, ms, fallback) {
   const guard = new Promise(function (resolve) { timer = setTimeout(function () { resolve(fallback); }, ms); });
   return Promise.race([Promise.resolve(promise).catch(function () { return fallback; }), guard]).then(function (v) { clearTimeout(timer); return v; });
 }
+// Like within, but a timeout rejects with message and the promise's own errors pass through.
+function deadline(promise, ms, message) {
+  let timer;
+  const guard = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error(message)); }, ms); });
+  return Promise.race([promise, guard]).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
+}
 function mul(a, b) {
   return [
     [a[0][0] * b[0][0] + a[0][1] * b[1][0], a[0][0] * b[0][1] + a[0][1] * b[1][1], a[0][0] * b[0][2] + a[0][1] * b[1][2] + a[0][2]],
@@ -197,13 +203,38 @@ const PREFLIGHT_MAIN = String.raw`
 function normName(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function bigrams(s) { const out = []; for (let i = 0; i < s.length - 1; i++) out.push(s.slice(i, i + 2)); return out; }
 function similarity(a, b) { const x = bigrams(normName(a)), y = bigrams(normName(b)); if (!x.length || !y.length) return 0; let hit = 0; for (const g of x) if (y.indexOf(g) >= 0) hit++; return hit / Math.max(x.length, y.length); }
+// Figma's team library can leave its promises pending forever (seen live 2026-11-28), so the
+// whole lookup has one deadline and each call gets what's left of it. Collections are read four
+// at a time, so one that never answers doesn't stop the others being checked. unanswered: some
+// or all of the libraries weren't checked. A library that refuses is skipped, as before.
+function libraryWait() { return P.libraryTimeoutMs || 15000; }
+function librarySilence() { return "Figma's team library didn't answer within " + Math.max(1, Math.round(libraryWait() / 1000)) + ' s'; }
 async function libraryColorVariables(filter) {
   const out = [];
+  const end = Date.now() + libraryWait();
+  const NO_ANSWER = {}, REFUSED = {};
+  const ask = function (p) { return within(Promise.resolve(p).then(null, function () { return REFUSED; }), Math.max(0, end - Date.now()), NO_ANSWER); };
+  let unanswered = false;
   try {
-    if (!figma.teamLibrary) return out;
-    const cols = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
-    for (const c of cols) {
-      const vs = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(c.key);
+    if (!figma.teamLibrary) return { vars: out, unanswered: false };
+    const cols = await ask(figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync());
+    if (cols === NO_ANSWER) return { vars: out, unanswered: true };
+    if (cols === REFUSED || !cols) return { vars: out, unanswered: false };
+    const read = new Array(cols.length);
+    let next = 0;
+    const worker = async function () {
+      while (next < cols.length) {
+        const i = next++;
+        read[i] = Date.now() >= end ? NO_ANSWER : await ask(figma.teamLibrary.getVariablesInLibraryCollectionAsync(cols[i].key));
+      }
+    };
+    const workers = [];
+    for (let w = 0; w < Math.min(4, cols.length); w++) workers.push(worker());
+    await Promise.all(workers);
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i], vs = read[i];
+      if (vs === NO_ANSWER) { unanswered = true; continue; }
+      if (vs === REFUSED || !vs) continue;
       for (const v of vs) {
         if (v.resolvedType !== 'COLOR') continue;
         const full = c.name + '/' + v.name;
@@ -211,7 +242,7 @@ async function libraryColorVariables(filter) {
       }
     }
   } catch (e) {}
-  return out;
+  return { vars: out, unanswered: unanswered };
 }
 async function resolveColorVariable(ref) {
   const api = variablesApi();
@@ -230,18 +261,23 @@ async function resolveColorVariable(ref) {
     if (hits.length > 1) return { error: 'Several COLOR variables match ' + JSON.stringify(ref) + '; use Collection/name or the id.', options: hits.slice(0, 10).map(full) };
   }
   const n = normName(ref);
-  const lib = await within(libraryColorVariables(function (v, f) { return v.name === ref || f === ref || normName(v.name) === n || normName(f) === n; }), 15000, []);
-  if (lib && lib.length) {
+  const found = await libraryColorVariables(function (v, f) { return v.name === ref || f === ref || normName(v.name) === n || normName(f) === n; });
+  const lib = found.vars;
+  if (lib.length) {
     const list = lib.slice(0, 5).map(function (l) { return '"' + l.full + '" (variableKey "' + l.key + '")'; }).join(', ');
     return { error: 'No local COLOR variable named ' + JSON.stringify(ref) + '. Library matches: ' + list + '. Pass color.variableKey to use one.', options: lib.slice(0, 5).map(function (l) { return l.full; }) };
   }
   const close = vars.map(function (v) { return { f: full(v), s: similarity(full(v), ref) }; })
     .filter(function (x) { return x.s > 0.2; }).sort(function (a, b) { return b.s - a.s; }).slice(0, 5).map(function (x) { return x.f; });
-  return { error: 'No COLOR variable named ' + JSON.stringify(ref) + ' in this file or its libraries.' + (close.length ? ' Close names: ' + close.map(function (c) { return '"' + c + '"'; }).join(', ') + '.' : ''), options: close };
+  const closeText = close.length ? ' Close names: ' + close.map(function (c) { return '"' + c + '"'; }).join(', ') + '.' : '';
+  if (found.unanswered) return { error: 'No local COLOR variable named ' + JSON.stringify(ref) + ", and " + librarySilence() + ", so its libraries weren't checked." + closeText + ' Local variables and color.value still work; try the library name again in a moment.', options: close };
+  return { error: 'No COLOR variable named ' + JSON.stringify(ref) + ' in this file or its libraries.' + closeText, options: close };
 }
 async function findLibraryColorVariable(key) {
-  const hits = await within(libraryColorVariables(function (v) { return v.key === key; }), 15000, []);
-  if (!hits || !hits.length) return { error: 'No COLOR variable with key ' + JSON.stringify(key) + ' in the libraries this file uses. Enable the library in this file (Assets → Libraries) first.' };
+  const found = await libraryColorVariables(function (v) { return v.key === key; });
+  const hits = found.vars;
+  if (!hits.length && found.unanswered) return { error: librarySilence() + ', so color.variableKey ' + JSON.stringify(key) + " couldn't be checked. Local variables (color.variable) and color.value still work; try the key again in a moment." };
+  if (!hits.length) return { error: 'No COLOR variable with key ' + JSON.stringify(key) + ' in the libraries this file uses. Enable the library in this file (Assets → Libraries) first.' };
   const h = hits[0];
   return { key: h.key, name: h.name, collection: h.collection, label: h.full, remote: true };
 }
@@ -1130,7 +1166,11 @@ try {
   if (!target) throw new Error('The target layer ' + P.targetId + ' no longer exists.');
   if (target.type === 'PAGE') await target.loadAsync();
   if (opts.color && (opts.color.variableKey || opts.color.variableId) && !variablesApi()) throw new Error("Binding variables isn't available in this editor.");
-  if (opts.color && opts.color.variableKey) variable = await variablesApi().importVariableByKeyAsync(opts.color.variableKey);
+  if (opts.color && opts.color.variableKey) {
+    const wait = P.libraryTimeoutMs || 10000;
+    variable = await deadline(variablesApi().importVariableByKeyAsync(opts.color.variableKey), wait,
+      "Figma's team library didn't finish importing the color variable within " + Math.max(1, Math.round(wait / 1000)) + " s, so nothing in this batch was changed. Try again in a moment, or use a local variable or color.value.");
+  }
   else if (opts.color && opts.color.variableId) {
     variable = await variablesApi().getVariableByIdAsync(opts.color.variableId);
     if (!variable) throw new Error('The color variable ' + opts.color.variableId + ' is no longer in this file.');

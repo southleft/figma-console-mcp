@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { FigmaAPI } from "./figma-api.js";
 import type { IFigmaConnector } from "./figma-connector.js";
 import { extractVisualSpec } from "./design-system-tools.js";
+import { sandboxSafeJson } from "./assets/plugin-scripts.js";
 import { createChildLogger } from "./logger.js";
 
 const logger = createChildLogger({ component: "library-tools" });
@@ -468,6 +469,152 @@ function unwrapBridgeResult(raw: any): any {
 	return raw;
 }
 
+/**
+ * Deadlines for the team-library calls these tools make. Figma's library
+ * service can leave its promises pending forever (seen live 2026-11-28 with
+ * getAvailableLibraryVariableCollectionsAsync in a blank file and in a library
+ * file), so every call is bounded, and the whole listing stays inside the
+ * bridge timeout (LIST_BRIDGE_TIMEOUT_MS) with room to send the result.
+ */
+export const LIBRARY_LOOKUP_LIMITS = {
+	/** getAvailableLibraryVariableCollectionsAsync. */
+	listMs: 10_000,
+	/** One getVariablesInLibraryCollectionAsync. */
+	collectionMs: 8_000,
+	/** Everything the listing script does, from its start. */
+	budgetMs: 22_000,
+	/** Collections read at the same time. */
+	concurrency: 4,
+	/** importVariableByKeyAsync. */
+	importMs: 15_000,
+};
+const LIST_BRIDGE_TIMEOUT_MS = 30_000;
+const IMPORT_BRIDGE_TIMEOUT_MS = 20_000;
+
+/**
+ * JSON for a value embedded in a plugin script. Figma's Design-file sandbox
+ * rejects any script whose text looks like an import expression, even inside a
+ * string, so the shared escaping from the asset scripts is applied.
+ */
+function scriptJson(value: unknown): string {
+	return sandboxSafeJson(JSON.stringify(value));
+}
+
+/**
+ * The plugin script behind figma_get_library_variables. Name filters are
+ * applied before any collection is read, so a filtered call reads less.
+ * Returns the collections array, `{ __timeout: "list" }` when Figma never
+ * answered the listing, or `{ __error }` when the API is missing. A collection
+ * Figma didn't answer for in time comes back with `timedOut: true`.
+ */
+export function buildLibraryVariablesScript(
+	filters: { libraryName?: string; collectionName?: string } = {},
+	limits: typeof LIBRARY_LOOKUP_LIMITS = LIBRARY_LOOKUP_LIMITS,
+): string {
+	const lib = filters.libraryName ? filters.libraryName.toLowerCase() : null;
+	const coll = filters.collectionName ? filters.collectionName.toLowerCase() : null;
+	return `
+					const L = ${scriptJson(limits)};
+					const LIB = ${scriptJson(lib)}, COLL = ${scriptJson(coll)};
+					const started = Date.now();
+					const TIMEOUT = 'figma-console-mcp: no answer';
+					function within(p, ms) {
+						let timer;
+						const guard = new Promise(function(_, reject) { timer = setTimeout(function() { reject(new Error(TIMEOUT)); }, Math.max(0, ms)); });
+						return Promise.race([p, guard]).then(
+							function(v) { clearTimeout(timer); return v; },
+							function(e) { clearTimeout(timer); throw e; }
+						);
+					}
+					if (!figma.teamLibrary || typeof figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync !== 'function') {
+						return { __error: 'figma.teamLibrary API not available. Requires a recent Figma Desktop build.' };
+					}
+					let collections;
+					try {
+						collections = await within(figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), L.listMs);
+					} catch (listErr) {
+						if (listErr && listErr.message === TIMEOUT) return { __timeout: 'list', ms: L.listMs };
+						throw listErr;
+					}
+					collections = (collections || []).filter(function(c) {
+						if (LIB !== null && !(typeof c.libraryName === 'string' && c.libraryName.toLowerCase().includes(LIB))) return false;
+						if (COLL !== null && !(typeof c.name === 'string' && c.name.toLowerCase().includes(COLL))) return false;
+						return true;
+					});
+					const out = new Array(collections.length);
+					let next = 0;
+					async function worker() {
+						while (next < collections.length) {
+							const i = next++;
+							const c = collections[i];
+							const base = { libraryName: c.libraryName || null, collectionKey: c.key, collectionName: c.name };
+							const left = L.budgetMs - (Date.now() - started);
+							if (left <= 0) {
+								out[i] = Object.assign(base, { timedOut: true, error: 'Not read: Figma\\'s team library took too long to read every collection in one call. Pass libraryName or collectionName to read fewer.', variables: [], variableCount: 0 });
+								continue;
+							}
+							const ms = Math.min(L.collectionMs, left);
+							try {
+								const vars = await within(figma.teamLibrary.getVariablesInLibraryCollectionAsync(c.key), ms);
+								out[i] = Object.assign(base, {
+									variableCount: vars.length,
+									variables: vars.map(function(v) {
+										return { key: v.key, name: v.name, resolvedType: v.resolvedType };
+									}),
+								});
+							} catch (innerErr) {
+								const timedOut = !!(innerErr && innerErr.message === TIMEOUT);
+								out[i] = Object.assign(base, timedOut
+									? { timedOut: true, error: 'Figma\\'s team library didn\\'t answer within ' + Math.round(ms / 1000) + ' s, so this collection\\'s variables aren\\'t listed.' }
+									: { error: innerErr && innerErr.message ? innerErr.message : String(innerErr) },
+									{ variables: [], variableCount: 0 });
+							}
+						}
+					}
+					const workers = [];
+					for (let w = 0; w < Math.min(L.concurrency, collections.length); w++) workers.push(worker());
+					await Promise.all(workers);
+					return out;
+				`;
+}
+
+/** The plugin script behind figma_import_library_variable. */
+export function buildImportLibraryVariableScript(
+	variableKey: string,
+	importMs: number = LIBRARY_LOOKUP_LIMITS.importMs,
+): string {
+	return `
+					const TIMEOUT = 'figma-console-mcp: no answer';
+					if (!figma.variables || typeof figma.variables.importVariableByKeyAsync !== 'function') {
+						return { __error: 'figma.variables.importVariableByKeyAsync not available.' };
+					}
+					let timer;
+					try {
+						const guard = new Promise(function(_, reject) { timer = setTimeout(function() { reject(new Error(TIMEOUT)); }, ${Math.max(0, Math.round(importMs))}); });
+						const imported = await Promise.race([figma.variables.importVariableByKeyAsync(${scriptJson(variableKey)}), guard]);
+						clearTimeout(timer);
+						if (!imported) {
+							return { __error: 'Import returned no variable. The key may be invalid or the source library is not subscribed by this file.' };
+						}
+						return {
+							id: imported.id,
+							key: imported.key,
+							name: imported.name,
+							resolvedType: imported.resolvedType,
+							description: imported.description || null,
+							variableCollectionId: imported.variableCollectionId,
+							remote: imported.remote === true,
+						};
+					} catch (e) {
+						clearTimeout(timer);
+						if (e && e.message === TIMEOUT) {
+							return { __error: 'Figma didn\\'t finish importing the variable within ${Math.round(importMs / 1000)} s.', __timedOut: true };
+						}
+						return { __error: (e && e.message) ? e.message : String(e) };
+					}
+				`;
+}
+
 export function registerLibraryVariableTools(
 	server: McpServer,
 	getDesktopConnector: () => Promise<IFigmaConnector>,
@@ -519,48 +666,11 @@ export function registerLibraryVariableTools(
 			try {
 				const connector = await getDesktopConnector();
 
-				// Script runs inside Plugin sandbox; receives no external bindings.
-				// Build a result array and return it for the bridge to forward.
-				const script = `
-					if (!figma.teamLibrary || typeof figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync !== 'function') {
-						return { __error: 'figma.teamLibrary API not available. Requires a recent Figma Desktop build.' };
-					}
-					const collections = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
-					const out = [];
-					for (let i = 0; i < collections.length; i++) {
-						const coll = collections[i];
-						let vars = [];
-						try {
-							vars = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(coll.key);
-						} catch (innerErr) {
-							out.push({
-								libraryName: coll.libraryName || null,
-								collectionKey: coll.key,
-								collectionName: coll.name,
-								error: innerErr && innerErr.message ? innerErr.message : String(innerErr),
-								variables: [],
-								variableCount: 0,
-							});
-							continue;
-						}
-						out.push({
-							libraryName: coll.libraryName || null,
-							collectionKey: coll.key,
-							collectionName: coll.name,
-							variableCount: vars.length,
-							variables: vars.map(function(v) {
-								return {
-									key: v.key,
-									name: v.name,
-									resolvedType: v.resolvedType,
-								};
-							}),
-						});
-					}
-					return out;
-				`;
+				// Every team-library call in the script has a deadline: Figma can
+				// leave them pending forever.
+				const script = buildLibraryVariablesScript({ libraryName, collectionName });
 
-				const raw = await connector.executeCodeViaUI(script, 30000);
+				const raw = await connector.executeCodeViaUI(script, LIST_BRIDGE_TIMEOUT_MS);
 				const payload = unwrapBridgeResult(raw);
 
 				// Detect the wrapped-error sentinel
@@ -580,9 +690,29 @@ export function registerLibraryVariableTools(
 					};
 				}
 
+				// Figma never answered the listing itself: nothing to show.
+				if (payload && typeof payload === "object" && payload.__timeout === "list") {
+					const secs = Math.round((payload.ms ?? LIBRARY_LOOKUP_LIMITS.listMs) / 1000);
+					return {
+						content: [
+							{
+								type: "text",
+								text: JSON.stringify({
+									_mcp: "figma-console-mcp",
+									error: `Figma's team library didn't answer within ${secs} s, so library variables couldn't be listed.`,
+									hint: "This comes from Figma, not the file: the file's own variables still work (figma_get_variables lists them). Try again in a moment; if it keeps timing out, restart Figma Desktop.",
+								}),
+							},
+						],
+						isError: true,
+					};
+				}
+
 				let collections = Array.isArray(payload) ? payload : [];
 
-				// Apply server-side filters (cheaper to filter here than in plugin)
+				// The plugin already applied the name filters before reading
+				// collections; filtering again here keeps the result right if an
+				// older script shape ever comes back.
 				if (libraryName) {
 					const needle = libraryName.toLowerCase();
 					collections = collections.filter(
@@ -599,6 +729,9 @@ export function registerLibraryVariableTools(
 							c.collectionName.toLowerCase().includes(needle),
 					);
 				}
+				// Collections Figma didn't answer for in time, before the type
+				// filter drops them for having no variables.
+				const unread = collections.filter((c: any) => c && c.timedOut === true);
 				if (resolvedType) {
 					collections = collections.map((c: any) => ({
 						...c,
@@ -617,6 +750,15 @@ export function registerLibraryVariableTools(
 					(sum: number, c: any) => sum + (c.variableCount || 0),
 					0,
 				);
+				const warnings: string[] = [];
+				if (unread.length > 0) {
+					warnings.push(
+						`Figma's team library didn't answer in time for ${unread.length} collection${unread.length === 1 ? "" : "s"} (${unread
+							.slice(0, 10)
+							.map((c: any) => `${c.libraryName ?? "?"} / ${c.collectionName ?? "?"}`)
+							.join(", ")}${unread.length > 10 ? ", …" : ""}), so ${unread.length === 1 ? "its" : "their"} variables aren't listed. The other collections are complete. Retry with libraryName or collectionName to read just the missing ones.`,
+					);
+				}
 
 				return {
 					content: [
@@ -627,7 +769,9 @@ export function registerLibraryVariableTools(
 								summary: {
 									totalCollections: collections.length,
 									totalVariables,
+									...(unread.length > 0 ? { unreadCollections: unread.length } : {}),
 								},
+								...(warnings.length > 0 ? { warnings } : {}),
 								filters: {
 									libraryName: libraryName || null,
 									collectionName: collectionName || null,
@@ -693,37 +837,19 @@ After import, the variable becomes locally addressable by its returned 'id' and 
 			try {
 				const connector = await getDesktopConnector();
 
-				const script = `
-					if (!figma.variables || typeof figma.variables.importVariableByKeyAsync !== 'function') {
-						return { __error: 'figma.variables.importVariableByKeyAsync not available.' };
-					}
-					try {
-						const imported = await figma.variables.importVariableByKeyAsync(${safeKey(variableKey)});
-						if (!imported) {
-							return { __error: 'Import returned no variable. The key may be invalid or the source library is not subscribed by this file.' };
-						}
-						return {
-							id: imported.id,
-							key: imported.key,
-							name: imported.name,
-							resolvedType: imported.resolvedType,
-							description: imported.description || null,
-							variableCollectionId: imported.variableCollectionId,
-							remote: imported.remote === true,
-						};
-					} catch (e) {
-						return { __error: (e && e.message) ? e.message : String(e) };
-					}
-				`;
+				const script = buildImportLibraryVariableScript(variableKey);
 
-				const raw = await connector.executeCodeViaUI(script, 20000);
+				const raw = await connector.executeCodeViaUI(script, IMPORT_BRIDGE_TIMEOUT_MS);
 				const imported = unwrapBridgeResult(raw);
 
 				if (imported && typeof imported === "object" && imported.__error) {
 					const errMsg = imported.__error as string;
 					let hint =
 						"Verify the variableKey was returned by figma_get_library_variables and that the source library is subscribed by the current file.";
-					if (/not subscribed|not enabled|access/i.test(errMsg)) {
+					if (imported.__timedOut === true) {
+						hint =
+							"Figma's team library didn't answer. The import may still finish in the background; importing is idempotent, so run this tool again in a moment to get the variable's id. The file's own variables are unaffected.";
+					} else if (/not subscribed|not enabled|access/i.test(errMsg)) {
 						hint =
 							"The library containing this variable is not subscribed by the current file. Subscribe it via Figma > Assets panel > Libraries, then retry.";
 					}

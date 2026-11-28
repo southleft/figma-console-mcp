@@ -142,6 +142,8 @@ figma_import_svg({
 - `color.variableKey`: the key of a COLOR variable in a library the file uses (from `figma_get_library_variables`). It is imported into the file automatically.
 - `color.value`: a literal color (hex or any CSS color) instead of a variable.
 
+Figma's team library sometimes stops answering plugins. When it does, the library check gives up after 15 s and the import fails with an error saying the libraries weren't checked. Nothing is changed. Local variables and `color.value` still work.
+
 By default (`color.apply: "auto"`) only the paints that were `currentColor` in the SVG are bound, or every paint when the SVG is a single color. A two-tone icon with a fixed accent keeps its accent. `apply: "currentColor"` binds only `currentColor` paints; `apply: "all"` recolors every solid paint. `color.targets` limits it to `fills` or `strokes`.
 
 ### Re-importing: updates in place

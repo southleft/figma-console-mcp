@@ -544,6 +544,7 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 				effectStyles: ds.effectStyles,
 				importLibrary,
 				maxLibraryVariables: ds.maxLibraryVariables,
+				libraryBudgetMs: L.probeLibraryExtraMs,
 			};
 		if (o.ds?.importLibrary && attachConfirm) {
 			// The fonts and placement come from this first probe; the second only adds the variables.

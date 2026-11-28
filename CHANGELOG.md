@@ -5,6 +5,12 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Team library calls no longer hang when Figma stops answering.** Figma's team library can leave a plugin's request pending forever (seen live in 2.3.0 testing, in a blank file and in a library file). `figma_get_library_variables` now gives up on the listing after 10 s with an error saying the file's own variables still work. It lists every collection that answered and names the ones that didn't. Name filters are applied before anything is read, so a filtered call reads less. `figma_import_library_variable` gives up after 15 s and says a retry is safe. `figma_import_svg` with `color.variable` or `color.variableKey` stops its library lookup after 15 s. It reports that the libraries weren't checked instead of saying the variable doesn't exist, and one stuck library no longer hides the others. Its write step's variable import also gives up after 10 s without changing anything. `figma_import_html` keeps all of its library work within one overall time limit, so many slow libraries can't outlast the bridge timeout. No plugin re-import needed.
+
 ## [2.3.0] - 2026-11-28
 
 Diagrams, Code Connect and web page import. Ten new tools close the rest of the gap with Figma's own MCP server (`generate_diagram`, `get_figjam`, the Code Connect tools, `generate_figma_design` / `html_to_figma`) and keep the design-system angle: diagrams you can redraw in place and read back, Code Connect generated from your repo's real components and checked in CI, and web pages rebuilt as layers bound to your tokens. Every feature was tested live in Figma (Local Mode) before release, against blank files and the Altitude design system (Figma library + React and Web Components repo); what that testing found is fixed in this release and listed below. Not yet run live: the Code Connect CLI preview/publish/unpublish tools and Cloud Mode, which are covered by the test suite. **No plugin re-import needed.** **158 tools** (Local) / **124 tools** (Cloud).

@@ -114,6 +114,15 @@ export const BUSY_MARKER_STALE_MS = 900_000;
 export const PREFLIGHT_TIMEOUT_FILE_MS = 60_000;
 export const PREFLIGHT_TIMEOUT_PAGE_MS = 20_000;
 export const PREFLIGHT_LIBRARY_EXTRA_MS = 15_000;
+/**
+ * Figma's team library can leave its promises pending forever (seen live
+ * 2026-11-28), so the preflight's library lookup gives up after this (it fits
+ * inside PREFLIGHT_LIBRARY_EXTRA_MS), and a write step's
+ * importVariableByKeyAsync after LIBRARY_IMPORT_TIMEOUT_MS, inside the
+ * smallest chunk timeout.
+ */
+export const LIBRARY_LOOKUP_TIMEOUT_MS = 15_000;
+export const LIBRARY_IMPORT_TIMEOUT_MS = 10_000;
 export const CHECKPOINT_TIMEOUT_MS = 30_000;
 export const CONTAINER_TIMEOUT_MS = 15_000;
 
