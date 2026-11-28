@@ -274,6 +274,8 @@ export interface ProbeOptions {
 		effectStyles: boolean;
 		importLibrary: boolean;
 		maxLibraryVariables: number;
+		/** Deadline for each team-library listing call (default 8 s; imports get 10 s). Tests shorten it. */
+		libraryTimeoutMs?: number;
 	};
 	/**
 	 * A repeat probe (attach mode's library import, after the confirmation) must run in the file
@@ -338,8 +340,11 @@ if (parentNode) {
 }
 if (P.ds) {
   var ds = { variables: [], collections: [], libraries: [], textStyles: [], effectStyles: [], libraryImported: 0, libraryFailed: 0, notes: [] };
+  // Figma's library service can leave these promises pending forever (seen live 2026-11-28 in a
+  // file with no libraries), so every team-library call gets a deadline.
+  function within(p, ms) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); })]); }
   try {
-    var libs = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+    var libs = await within(figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), P.ds.libraryTimeoutMs || 8000);
     for (var li = 0; li < libs.length && li < 50; li++) ds.libraries.push({ libraryName: String(libs[li].libraryName).slice(0, 120), collectionName: String(libs[li].name).slice(0, 120), key: String(libs[li].key) });
   } catch (e) { ds.notes.push("library-listing-failed"); }
   var seenVar = {}; var seenCol = {}; var pending = [];
@@ -376,7 +381,7 @@ if (P.ds) {
     var keys = [];
     for (var lk = 0; lk < ds.libraries.length && keys.length < P.ds.maxLibraryVariables; lk++) {
       try {
-        var lvs = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(ds.libraries[lk].key);
+        var lvs = await within(figma.teamLibrary.getVariablesInLibraryCollectionAsync(ds.libraries[lk].key), P.ds.libraryTimeoutMs || 8000);
         for (var q = 0; q < lvs.length && keys.length < P.ds.maxLibraryVariables; q++) {
           var rt = lvs[q].resolvedType;
           if (rt === "COLOR" || rt === "FLOAT" || rt === "STRING") keys.push(lvs[q].key);
@@ -385,7 +390,7 @@ if (P.ds) {
     }
     for (var b = 0; b < keys.length; b += 25) {
       var batch = keys.slice(b, b + 25).map(function (k) {
-        return figma.variables.importVariableByKeyAsync(k).then(function (v) { return { ok: true, v: v }; }, function () { return { ok: false }; });
+        return within(figma.variables.importVariableByKeyAsync(k), (P.ds.libraryTimeoutMs || 8000) + 2000).then(function (v) { return { ok: true, v: v }; }, function () { return { ok: false }; });
       });
       var settled = await Promise.all(batch);
       for (var s = 0; s < settled.length; s++) {
@@ -814,6 +819,36 @@ function applyText(n, op) {
   });
   if (op.truncation) safe("text:truncation", function () { n.textTruncation = "ENDING"; if (op.truncation.maxLines) n.maxLines = op.truncation.maxLines; });
 }
+// One line in the browser must stay one line: Figma's metrics (or a substituted weight) can make
+// the text a few pixels wider than the box Chrome gave it, and a fixed-width box then wraps it
+// ("Get / started"). Such a text hugs its width instead, keeping its centre or right edge.
+function keepOneLine(n, op) {
+  if (op.autoResize !== "HEIGHT" || /\n/.test(op.characters || "")) return;
+  var size = 0;
+  for (var i = 0; i < op.runs.length; i++) if (op.runs[i].size > size) size = op.runs[i].size;
+  if (!size) size = typeof n.fontSize === "number" ? n.fontSize : 16;
+  if (!(op.rel.h <= size * 2.2) || !(n.height > op.rel.h * 1.3)) return;
+  safe("text:oneLine", function () {
+    var w0 = n.width, x0 = n.x;
+    var pa = n.parent;
+    var inFlow = isAuto(pa) && n.layoutPositioning !== "ABSOLUTE";
+    // A fill-width child can't hug; it hugs now, and a parent that holds only this text centres
+    // (or right-aligns) it the way text-align did.
+    if (inFlow) n.layoutSizingHorizontal = "HUG";
+    n.textAutoResize = "WIDTH_AND_HEIGHT";
+    var dw = n.width - w0;
+    if (inFlow) {
+      var kids = pa.children.filter(function (c) { return c.visible !== false && c.layoutPositioning !== "ABSOLUTE"; });
+      if (kids.length === 1 && (op.align === "CENTER" || op.align === "RIGHT")) {
+        var v = op.align === "CENTER" ? "CENTER" : "MAX";
+        if (pa.layoutMode === "VERTICAL") pa.counterAxisAlignItems = v; else if (pa.layoutMode === "HORIZONTAL") pa.primaryAxisAlignItems = v;
+      }
+    } else if (dw > 0) {
+      if (op.align === "CENTER") n.x = x0 - dw / 2;
+      else if (op.align === "RIGHT") n.x = x0 - dw;
+    }
+  });
+}
 async function applyTextStyles(n, op) {
   for (var i = 0; i < op.runs.length; i++) {
     var r = op.runs[i];
@@ -969,7 +1004,7 @@ for (var oi = 0; oi < P.ops.length; oi++) {
     if (op.effectStyleId) {
       try { await n.setEffectStyleIdAsync(op.effectStyleId); effectStyles++; } catch (e) { warn("PROP_FAILED:effectStyle", fhMsg(e)); }
     }
-    if (op.op === "text") await applyTextStyles(n, op);
+    if (op.op === "text") { await applyTextStyles(n, op); keepOneLine(n, op); }
     nodes[op.id] = n;
     if (op.keepId) ids[op.id] = n.id;
   } catch (e) {

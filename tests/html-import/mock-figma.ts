@@ -681,7 +681,8 @@ export function sandboxSourceProblem(source: string): string | null {
 export class PluginHost {
 	readonly context: vm.Context;
 	constructor(readonly figma: MockFigma) {
-		this.context = vm.createContext({ figma, console });
+		// Figma's plugin sandbox has timers (code.js and the import scripts' deadlines use them).
+		this.context = vm.createContext({ figma, console, setTimeout, clearTimeout });
 	}
 
 	async run(code: string, timeoutMs?: number): Promise<Any> {

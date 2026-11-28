@@ -220,6 +220,16 @@ suite("e2e: real Chrome → LayerSpec", () => {
 		).toBe(true);
 	}, 60_000);
 
+	it("inline spacing: a one-line row of margin-spaced links stays separate; a wrapped paragraph still composes", async () => {
+		if (skip) return;
+		const frame = await capture("inline-spacing.html", 800);
+		const texts = all(frame.root).filter((n): n is TextSpec => n.type === "TEXT");
+		for (const word of ["Docs", "Pricing", "Sign in"]) expect(texts.some((t) => t.characters === word)).toBe(true);
+		expect(texts.some((t) => t.characters.includes("DocsPricing"))).toBe(false);
+		const para = texts.find((t) => t.characters.startsWith("A long paragraph"));
+		expect(para?.characters).toContain("a spaced link inside it");
+	}, 60_000);
+
 	it("leaves no Chrome process behind", async () => {
 		if (skip) return;
 		await session?.close();

@@ -2637,6 +2637,9 @@ function collectMain(o: any): string {
 			if (d === "none") continue;
 			if (d !== "inline" && d !== "contents") return false;
 			if (depth > 30) return false;
+			// Horizontal margins between inline boxes (nav links, toolbars) can't survive in one
+			// text node; the caller keeps such a one-line block as separate boxes.
+			if (d === "inline" && Math.abs(parseFloat(cs.marginLeft) || 0) + Math.abs(parseFloat(cs.marginRight) || 0) >= 4) res.spaced = true;
 			if (!inlineScan(c, depth + 1, res)) return false;
 		}
 		return true;
@@ -3227,13 +3230,22 @@ function collectMain(o: any): string {
 		const n = emitNode(el, p, "el", tag, r, cs, vis);
 		pseudoCheck(el, n.i);
 		if (cs.contentVisibility === "hidden") return;
-		const scan = { hasText: false };
-		if (inlineScan(el, 0, scan) && scan.hasText) {
+		const scan = { hasText: false, spaced: false };
+		const composable = inlineScan(el, 0, scan) && scan.hasText;
+		// One line of inline boxes spaced by margins (a nav of links) stays as separate boxes so the
+		// gaps survive; wrapped paragraph text still composes (its flow matters more than margins).
+		let oneLine = false;
+		if (composable && scan.spaced) {
+			const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.25;
+			const inner = r[3] - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - (parseFloat(cs.borderTopWidth) || 0) - (parseFloat(cs.borderBottomWidth) || 0);
+			oneLine = inner <= lh * 1.6;
+		}
+		if (composable && !(scan.spaced && oneLine)) {
 			const txt = buildText(kids(el), n.i, n.i, cs, ctx, el);
 			if (txt) n.text = txt;
 			return;
 		}
-		visitChildren(el, n.i, ctx, n);
+		visitChildren(el, n.i, ctx, n, scan.spaced && oneLine);
 		if ((tag === "ul" || tag === "ol") && !stopped) detectList(el, n);
 	}
 
@@ -3272,7 +3284,7 @@ function collectMain(o: any): string {
 		};
 	}
 
-	function visitChildren(container: any, p: number, ctx: any, pn: any): void {
+	function visitChildren(container: any, p: number, ctx: any, pn: any, spaced = false): void {
 		const ch = kids(container);
 		let group: any[] = [];
 		let groupText = false;
@@ -3340,7 +3352,10 @@ function collectMain(o: any): string {
 			}
 			if (d === "inline" && !REPLACED[tag]) {
 				const sc = { hasText: false };
-				if (inlineScan(c, 0, sc) && sc.hasText) {
+				// In a one-line row of margin-spaced inline boxes (see visitElement), each box is
+				// its own element so the gaps between them survive.
+				const ownBox = spaced && Math.abs(parseFloat(ccs.marginLeft) || 0) + Math.abs(parseFloat(ccs.marginRight) || 0) >= 4;
+				if (!ownBox && inlineScan(c, 0, sc) && sc.hasText) {
 					group.push(c);
 					groupText = true;
 					continue;

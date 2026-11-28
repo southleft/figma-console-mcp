@@ -200,6 +200,24 @@ describe("PROBE_SCRIPT", () => {
 		});
 	});
 
+	it("a team library that never answers times out instead of hanging the probe (live 2026-11-28)", async () => {
+		const { figma, host } = setup();
+		const never = () => new Promise(() => {});
+		(figma as unknown as { teamLibrary: Record<string, unknown> }).teamLibrary = {
+			getAvailableLibraryVariableCollectionsAsync: never,
+			getVariablesInLibraryCollectionAsync: never,
+		};
+		const t0 = Date.now();
+		const r = await exec(
+			host,
+			PROBE_SCRIPT({ fonts: false, ds: { textStyles: true, effectStyles: true, importLibrary: true, maxLibraryVariables: 10, libraryTimeoutMs: 40 } }),
+		);
+		expect(Date.now() - t0).toBeLessThan(2_000);
+		expect(r.ds.notes).toContain("library-listing-failed");
+		expect(r.ds.libraries).toEqual([]);
+		expect(Array.isArray(r.ds.variables)).toBe(true);
+	});
+
 	it("rejects a non-design editor", async () => {
 		const { host } = setup({ editorType: "figjam" });
 		const r = await exec(host, PROBE_SCRIPT({ fonts: true }));
