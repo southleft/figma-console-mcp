@@ -218,6 +218,50 @@ describe("PROBE_SCRIPT", () => {
 		expect(Array.isArray(r.ds.variables)).toBe(true);
 	});
 
+	it("many libraries that each time out stop at the probe's library budget, not one deadline each", async () => {
+		const { figma, host } = setup();
+		const never = () => new Promise(() => {});
+		const libs = Array.from({ length: 50 }, (_, i) => ({ key: `L${i}`, name: `C${i}`, libraryName: "Big DS" }));
+		const read = jest.fn(never);
+		(figma as unknown as { teamLibrary: Record<string, unknown> }).teamLibrary = {
+			getAvailableLibraryVariableCollectionsAsync: async () => libs,
+			getVariablesInLibraryCollectionAsync: read,
+		};
+		const t0 = Date.now();
+		const r = await exec(
+			host,
+			PROBE_SCRIPT({ fonts: false, ds: { textStyles: false, effectStyles: false, importLibrary: true, maxLibraryVariables: 10, libraryTimeoutMs: 60, libraryBudgetMs: 150 } }),
+		);
+		// 50 × 60 ms would be 3 s; the budget stops it after about 150 ms.
+		expect(Date.now() - t0).toBeLessThan(1_000);
+		expect(read.mock.calls.length).toBeLessThan(10);
+		expect(r.ds.libraries).toHaveLength(50);
+		expect(r.ds.notes).toContain("library-read-failed");
+		expect(r.ds.libraryImported).toBe(0);
+	});
+
+	it("library imports that never answer stop at the budget and count as failed", async () => {
+		const { figma, host } = setup();
+		const never = () => new Promise(() => {});
+		const vars = Array.from({ length: 60 }, (_, i) => ({ key: `V${i}`, resolvedType: "COLOR" }));
+		(figma as unknown as { teamLibrary: Record<string, unknown> }).teamLibrary = {
+			getAvailableLibraryVariableCollectionsAsync: async () => [{ key: "L0", name: "Colors", libraryName: "DS" }],
+			getVariablesInLibraryCollectionAsync: async () => vars,
+		};
+		const imp = jest.fn(never);
+		(figma as unknown as { variables: Record<string, unknown> }).variables.importVariableByKeyAsync = imp;
+		const t0 = Date.now();
+		const r = await exec(
+			host,
+			PROBE_SCRIPT({ fonts: false, ds: { textStyles: false, effectStyles: false, importLibrary: true, maxLibraryVariables: 60, libraryTimeoutMs: 40, libraryBudgetMs: 120 } }),
+		);
+		expect(Date.now() - t0).toBeLessThan(1_000);
+		expect(r.ds.libraryImported).toBe(0);
+		expect(r.ds.libraryFailed).toBe(60);
+		expect(imp.mock.calls.length).toBeLessThan(60);
+		expect(r.ds.notes).toContain("library-read-failed");
+	});
+
 	it("rejects a non-design editor", async () => {
 		const { host } = setup({ editorType: "figjam" });
 		const r = await exec(host, PROBE_SCRIPT({ fonts: true }));

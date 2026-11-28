@@ -60,6 +60,8 @@ import {
 	MAX_READ_BYTES_PER_CALL,
 	MAX_SVG_BYTES,
 	MAX_VARIANTS_PER_SET,
+	LIBRARY_IMPORT_TIMEOUT_MS,
+	LIBRARY_LOOKUP_TIMEOUT_MS,
 	PREFLIGHT_LIBRARY_EXTRA_MS,
 	PREFLIGHT_TIMEOUT_FILE_MS,
 	PREFLIGHT_TIMEOUT_PAGE_MS,
@@ -67,7 +69,7 @@ import {
 	formatMB,
 	scaledTimeout,
 } from "./assets/limits.js";
-import { SVG_CHECKPOINT_BODY, SVG_CONTAINER_BODY, SVG_IMPORT_BODY, SVG_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
+import { LIBRARY_IMPORT_STALL_TEXT, SVG_CHECKPOINT_BODY, SVG_CONTAINER_BODY, SVG_IMPORT_BODY, SVG_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
 import {
 	Budget,
 	type BridgeOutcome,
@@ -525,6 +527,7 @@ export async function handleImportSvg(deps: HandlerDeps, rawArgs: ImportSvgArgs,
 			resumeRunId: n.resumeRunId ?? null,
 			editorSupport: EDITOR_SUPPORT,
 			busyStaleMs: BUSY_MARKER_STALE_MS,
+			libraryTimeoutMs: scaledTimeout(LIBRARY_LOOKUP_TIMEOUT_MS),
 			maxCounted: MAX_COUNTED_TARGETS,
 			matches: buildMatchQueries(groups, n),
 		},
@@ -703,6 +706,9 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 	let chunkIndex = 0;
 	const sentKeys = new Set<string>();
 	let inFlight: string[] = [];
+	// Set when a batch failed because Figma never finished importing the color variable: the
+	// batches after it would each wait as long, so they aren't sent.
+	let libraryStalled = false;
 
 	const editorMode = (EDITOR_SUPPORT as Record<string, { importMode: "frame" | "group" }>)[pre.editorType]?.importMode ?? "frame";
 	const colorOpts = n.color
@@ -757,6 +763,20 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 			};
 		}
 		if (!chunks) chunks = buildChunks(groups, n);
+		if (libraryStalled) {
+			for (; chunkIndex < chunks.length; chunkIndex++) {
+				for (const k of chunks[chunkIndex].keys) {
+					const it = byKey.get(k);
+					if (it && !it.status)
+						Object.assign(it, {
+							status: "failed",
+							stage: "import",
+							reason: "Not sent: Figma's team library didn't finish importing the color variable for an earlier batch, so nothing in this one was changed either. Try again in a moment, or use a local variable or color.value.",
+						});
+				}
+			}
+			return null;
+		}
 		if (chunkIndex >= chunks.length) return null;
 		const chunk = chunks[chunkIndex];
 		const final = chunkIndex === chunks.length - 1;
@@ -774,6 +794,7 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 						runId,
 						fileKey: pre.fileKey,
 						busyStaleMs: BUSY_MARKER_STALE_MS,
+						libraryTimeoutMs: scaledTimeout(LIBRARY_IMPORT_TIMEOUT_MS),
 						targetId: container?.id ?? pre.parent.id,
 						final,
 						focus: n.focus,
@@ -874,6 +895,7 @@ async function writePhase(c: WriteContext, signal: AbortSignal, budgetMs: number
 			if (outcome.kind === "scriptError") Object.assign(it, { status: "failed", stage: "import", reason: `Figma reported an error for this batch: ${outcome.error}` });
 			else Object.assign(it, { status: "unknown", stage: "import", reason: "Figma didn't answer in time; this SVG may still be importing." });
 		}
+		if (outcome.kind === "scriptError" && outcome.error.includes(LIBRARY_IMPORT_STALL_TEXT)) libraryStalled = true;
 	};
 
 	const phase = await runWritePhase({ budget, signal, next, onOutcome });

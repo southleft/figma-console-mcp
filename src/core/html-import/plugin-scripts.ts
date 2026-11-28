@@ -276,6 +276,12 @@ export interface ProbeOptions {
 		maxLibraryVariables: number;
 		/** Deadline for each team-library listing call (default 8 s; imports get 10 s). Tests shorten it. */
 		libraryTimeoutMs?: number;
+		/**
+		 * All of one probe's team-library work (listing, reads, imports) stops after this, so many
+		 * libraries that each time out can't outlast the bridge timeout (default 30 s). The pipeline
+		 * passes probeLibraryExtraMs, the time the probe's bridge timeout adds for it.
+		 */
+		libraryBudgetMs?: number;
 	};
 	/**
 	 * A repeat probe (attach mode's library import, after the confirmation) must run in the file
@@ -343,8 +349,11 @@ if (P.ds) {
   // Figma's library service can leave these promises pending forever (seen live 2026-11-28 in a
   // file with no libraries), so every team-library call gets a deadline.
   function within(p, ms) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); })]); }
+  // All of it shares one budget, so 50 libraries that each time out can't outlast the bridge.
+  var libEnd = Date.now() + (P.ds.libraryBudgetMs || 30000);
+  function libLeft(ms) { return Math.min(ms, libEnd - Date.now()); }
   try {
-    var libs = await within(figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), P.ds.libraryTimeoutMs || 8000);
+    var libs = await within(figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), Math.max(0, libLeft(P.ds.libraryTimeoutMs || 8000)));
     for (var li = 0; li < libs.length && li < 50; li++) ds.libraries.push({ libraryName: String(libs[li].libraryName).slice(0, 120), collectionName: String(libs[li].name).slice(0, 120), key: String(libs[li].key) });
   } catch (e) { ds.notes.push("library-listing-failed"); }
   var seenVar = {}; var seenCol = {}; var pending = [];
@@ -380,8 +389,10 @@ if (P.ds) {
   if (P.ds.importLibrary) {
     var keys = [];
     for (var lk = 0; lk < ds.libraries.length && keys.length < P.ds.maxLibraryVariables; lk++) {
+      var readMs = libLeft(P.ds.libraryTimeoutMs || 8000);
+      if (readMs <= 0) { ds.notes.push("library-read-failed"); break; }
       try {
-        var lvs = await within(figma.teamLibrary.getVariablesInLibraryCollectionAsync(ds.libraries[lk].key), P.ds.libraryTimeoutMs || 8000);
+        var lvs = await within(figma.teamLibrary.getVariablesInLibraryCollectionAsync(ds.libraries[lk].key), readMs);
         for (var q = 0; q < lvs.length && keys.length < P.ds.maxLibraryVariables; q++) {
           var rt = lvs[q].resolvedType;
           if (rt === "COLOR" || rt === "FLOAT" || rt === "STRING") keys.push(lvs[q].key);
@@ -389,8 +400,10 @@ if (P.ds) {
       } catch (e) { ds.notes.push("library-read-failed"); }
     }
     for (var b = 0; b < keys.length; b += 25) {
+      var importMs = libLeft((P.ds.libraryTimeoutMs || 8000) + 2000);
+      if (importMs <= 0) { ds.libraryFailed += keys.length - b; ds.notes.push("library-read-failed"); break; }
       var batch = keys.slice(b, b + 25).map(function (k) {
-        return within(figma.variables.importVariableByKeyAsync(k), (P.ds.libraryTimeoutMs || 8000) + 2000).then(function (v) { return { ok: true, v: v }; }, function () { return { ok: false }; });
+        return within(figma.variables.importVariableByKeyAsync(k), importMs).then(function (v) { return { ok: true, v: v }; }, function () { return { ok: false }; });
       });
       var settled = await Promise.all(batch);
       for (var s = 0; s < settled.length; s++) {
