@@ -14,6 +14,7 @@ import { registerDiagramTools } from "../src/core/diagram-tools";
 import { registerCodeConnectTools } from "../src/core/codeconnect-tools";
 import { registerCodeConnectCliTools } from "../src/core/codeconnect-cli-tools";
 import { createNodeExecPort } from "../src/core/codeconnect/exec-port";
+import { registerHtmlImportTools } from "../src/core/html-import-tools";
 
 describe("tools/list through withToolIdentity", () => {
 	it("serves record schemas without propertyNames", async () => {
@@ -112,6 +113,22 @@ describe("tools/list through withToolIdentity", () => {
 			await client.connect(clientTransport);
 			const { tools } = await client.listTools();
 			expect(tools.map((t) => t.name).sort()).toEqual(remote ? CLOUD : LOCAL);
+			expect(JSON.stringify(tools)).not.toContain("propertyNames");
+			await client.close();
+			await server.close();
+		}
+	});
+
+	it("leaves no propertyNames in figma_import_html, in Local and Cloud form", async () => {
+		for (const options of [{}, { isRemoteMode: true }]) {
+			const server = new (withToolIdentity(McpServer))({ name: "t", version: "0" });
+			registerHtmlImportTools(server, async () => ({}) as any, options);
+			const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+			await server.connect(serverTransport);
+			const client = new Client({ name: "c", version: "0" });
+			await client.connect(clientTransport);
+			const { tools } = await client.listTools();
+			expect(tools.map((t) => t.name)).toEqual(["figma_import_html"]);
 			expect(JSON.stringify(tools)).not.toContain("propertyNames");
 			await client.close();
 			await server.close();

@@ -54,6 +54,8 @@ import { registerAssetTools } from "./core/asset-tools.js";
 // Code Connect generate/map/audit only. Preview, publish and unpublish spawn the repo's
 // CLI and are Local Mode only: their module is never imported into the Worker.
 import { registerCodeConnectTools } from "./core/codeconnect-tools.js";
+import { registerHtmlImportTools } from "./core/html-import-tools.js";
+import { createCloudCaptureBackend, acquireCloudImportSlot } from "./cloud-html-capture.js";
 import { escapeHtml, isAllowedRedirectUri, isLoopbackOrTrustedRedirect, mintSseSessionId, readCookie, sseSessionBelongsTo, verifyPkceS256 } from "./core/oauth-security.js";
 
 // Re-export PluginRelayDO so Cloudflare Workers can bind it as a Durable Object
@@ -891,6 +893,19 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 
 		registerMotionTools(this.toolServer, getCloudDesktopConnector);
 		registerCodeLayerTools(this.toolServer, getCloudDesktopConnector);
+		// Web page / HTML import through Cloudflare Browser Rendering: public URLs
+		// only (private and loopback addresses are refused), per-user daily quota.
+		// The deprecated server-wide FIGMA_ACCESS_TOKEN fallback has no per-user
+		// token, so the slot answers CLOUD_AUTH_REQUIRED there.
+		registerHtmlImportTools(this.toolServer as any, getCloudDesktopConnector, {
+			isRemoteMode: true,
+			getCaptureBackend: () => createCloudCaptureBackend(this.env as unknown as Env),
+			acquireSlot: () =>
+				acquireCloudImportSlot(
+					this.env as unknown as Env,
+					(this.props as { figmaAccessToken?: string } | undefined)?.figmaAccessToken,
+				),
+		});
 		registerShaderTools(this.toolServer, getCloudDesktopConnector);
 		registerLayoutTools(this.toolServer, getCloudDesktopConnector);
 		// SVG/icon and image import, asset export: inline data only (no filesystem);
@@ -1384,6 +1399,12 @@ export default {
 
 			registerMotionTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);
 			registerCodeLayerTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);
+			// Web page / HTML import through Browser Rendering (public URLs only, per-user quota).
+			registerHtmlImportTools(statelessServer as any, getCloudDesktopConnector, {
+				isRemoteMode: true,
+				getCaptureBackend: () => createCloudCaptureBackend(env),
+				acquireSlot: () => acquireCloudImportSlot(env, bearerToken),
+			});
 			registerShaderTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);
 			registerLayoutTools(statelessServer as unknown as ToolServer, getCloudDesktopConnector);
 			// SVG/icon and image import, asset export: inline data only (no filesystem).

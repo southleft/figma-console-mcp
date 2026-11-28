@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Transform + fixed fixture</title>
+<style>
+	body { margin: 0; height: 2000px; }
+	.parent { position: absolute; left: 100px; top: 100px; width: 300px; height: 200px; background: rgb(219, 234, 254); transform: translateX(50px) rotate(5deg); }
+	.child { position: fixed; left: 5px; top: 6px; width: 40px; height: 30px; background: rgb(37, 99, 235); }
+	.slide { position: absolute; left: 20px; top: 400px; width: 120px; height: 60px; background: rgb(22, 163, 74); translate: 30px 10px; }
+	.flip { position: absolute; left: 200px; top: 400px; width: 120px; height: 60px; background: rgb(234, 88, 12); transform: perspective(400px) rotateY(30deg); }
+</style>
+</head>
+<body>
+<div class="parent" id="parent"><div class="child" id="child"></div></div>
+<div class="slide" id="slide">slide</div>
+<div class="flip" id="flip">flip</div>
+</body>
+</html>

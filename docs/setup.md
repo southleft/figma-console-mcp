@@ -439,6 +439,7 @@ How to add this depends on your platform:
 - ✅ Set image fills on nodes
 - ✅ Import SVG icons and images from inline data (SVG markup, base64 images), and export assets inline or as Figma-hosted links
 - ✅ Generate Code Connect files, map instances to code snippets and audit Code Connect, from file contents you pass (nothing is written)
+- ✅ Import public web pages and HTML strings as editable frames bound to your tokens (`figma_import_html`, with a daily per-user limit)
 - ✅ Read design data, take screenshots, extract design systems
 
 ### What's Local-Only (Not Available in Cloud Mode)
@@ -448,6 +449,7 @@ How to add this depends on your platform:
 - ❌ Console log streaming
 - ❌ Importing SVG and image files and folders from disk, and writing export files ([Import & Export](/import-export))
 - ❌ Reading and writing Code Connect files in your repo, and running your repo's Code Connect CLI to preview, publish or unpublish ([Code Connect](/code-connect))
+- ❌ Importing localhost, LAN and other private-address pages, `file://` pages, and signed-in pages through your own Chrome ([Web pages and HTML](/import-export#web-pages-and-html))
 - ❌ MCP Apps (Token Browser, Design System Dashboard)
 
 ### Tips
@@ -867,6 +869,22 @@ MCP Apps provide interactive UI experiences like the Token Browser and Design Sy
 If you set up before v1.10.0, add `"ENABLE_MCP_APPS": "true"` to the `env` section of your MCP config.
 
 > **Note:** MCP Apps require a client with [ext-apps protocol](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps) support.
+
+---
+
+## Optional: Web Page Import Settings
+
+`figma_import_html` works in Local Mode with no settings: it uses the Chrome, Chromium, Edge or Brave already on your computer. These optional variables go in the same `env` section of your MCP config:
+
+| Variable | What it does |
+|---|---|
+| `FIGMA_HTML_IMPORT_BROWSER` | The browser executable to use, when the one found automatically isn't the one you want (`CHROME_PATH` and `PUPPETEER_EXECUTABLE_PATH` are read too) |
+| `FIGMA_HTML_IMPORT_BROWSER_ARGS` | Extra Chrome switches, space-separated (for example `--lang=de-DE`). Switches that would change how the capture browser is controlled or isolated are ignored, with a warning |
+| `FIGMA_HTML_IMPORT_FILE_ROOTS` | Absolute folders (separated by `:`, or `;` on Windows) whose files may be imported as `file://` URLs. Off when unset |
+| `FIGMA_HTML_IMPORT_CDP_URL` | Attach mode: capture signed-in pages in your own Chrome, started with `--remote-debugging-port=9222` and a separate profile (for example `http://127.0.0.1:9222`). Loopback addresses only |
+| `FIGMA_HTML_IMPORT_CDP_ALLOW_ACTIONS` | With attach mode, `1` allows `click`, `type` and `press` actions in that signed-in session (off by default) |
+
+Restart the MCP server after changing them. Cloud Mode needs none of these; a self-hosted Worker has its own two settings (`HTML_IMPORT_CLOUD`, `HTML_IMPORT_DAILY_LIMIT`), described in [Self-Hosting](/self-hosting). See [Web pages and HTML](/import-export#web-pages-and-html) for the full guide.
 
 ---
 

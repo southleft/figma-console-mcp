@@ -107,6 +107,10 @@ import { registerShaderTools } from "./core/shader-tools.js";
 import { registerLayoutTools } from "./core/layout-tools.js";
 import { registerAssetTools } from "./core/asset-tools.js";
 import { createNodeAssetFs } from "./core/assets/node-fs.js";
+import { registerHtmlImportTools } from "./core/html-import-tools.js";
+import { createLocalCaptureBackend, closeAllLocalCaptures } from "./core/html-import/local/local-backend.js";
+import { createAttachCaptureBackend } from "./core/html-import/local/attach-backend.js";
+import { protectedBridgePorts } from "./core/html-import/local/protected-ports.js";
 import { registerCodeConnectTools } from "./core/codeconnect-tools.js";
 import { registerCodeConnectCliTools } from "./core/codeconnect-cli-tools.js";
 import { createNodeExecPort, killAllCliChildren } from "./core/codeconnect/exec-port.js";
@@ -250,7 +254,7 @@ ${
 		? ""
 		: `
 ### TOOLSETS (load what the task needs)
-Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, Code Connect, docs/history, FigJam (including diagrams from Mermaid), Slides, motion, SVG icons and illustrations, image import and asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
+Only the core tools are listed at first, to save tokens. For variables/tokens, component authoring, design↔code parity, Code Connect, docs/history, FigJam (including diagrams from Mermaid), Slides, motion, SVG icons and illustrations, image import, web-page and HTML import, asset export, deep inspection or debugging, call figma_enable_toolsets({ toolsets: [...] }) first. If the new tools don't appear, run them through figma_call({ tool, arguments }); tools that overwrite or delete can't run that way, so call them by name.
 `
 }
 This MCP server enables AI-assisted design creation in Figma. Follow these mandatory workflows:
@@ -3530,6 +3534,29 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			allowFileWrite: true,
 		});
 		registerCodeLayerTools(server, () => this.getDesktopConnector());
+		// Web page / HTML import (figma_import_html): headless Chrome over the
+		// DevTools pipe with a throwaway profile, or the person's own Chrome
+		// (attach mode) for url targets when FIGMA_HTML_IMPORT_CDP_URL is set.
+		registerHtmlImportTools(server, () => this.getDesktopConnector(), {
+			getCaptureBackend: (t) =>
+				process.env.FIGMA_HTML_IMPORT_CDP_URL && t.kind === "url"
+					? createAttachCaptureBackend()
+					: createLocalCaptureBackend(),
+			// Ports a captured page may never open a socket to: this server's
+			// bridge range (follows FIGMA_WS_PORT), the port it actually bound and
+			// the MCP HTTP port, plus the default range, where other server
+			// instances may sit. Read on every import, so a later fallback counts.
+			protectedLocalPorts: () => [
+				...new Set([
+					...protectedBridgePorts({
+						preferredPort: this.wsPreferredPort,
+						boundPort: this.wsActualPort,
+						httpPort: this.httpEndpoint?.port ?? null,
+					}),
+					...getPortRange(DEFAULT_WS_PORT),
+				]),
+			],
+		});
 		registerShaderTools(server, () => this.getDesktopConnector());
 		registerLayoutTools(server, () => this.getDesktopConnector());
 		// SVG/icon import, raster image import and asset export (figma_import_svg,
@@ -4519,6 +4546,24 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 		// Signal any running MCP tasks to stop (their results can't outlive the process).
 		defaultTaskStore.abortAll();
+
+		// Close web-page captures: the headless Chrome each one launched (and its
+		// throwaway profile) and any attach-mode tab opened in the person's Chrome.
+		// Never throws; capped so it can't use up the shutdown backstop (the
+		// process "exit" hook still SIGKILLs a Chrome that is left).
+		try {
+			let capTimer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([
+				closeAllLocalCaptures(),
+				new Promise<void>((resolve) => {
+					capTimer = setTimeout(resolve, 3000);
+					capTimer.unref?.();
+				}),
+			]);
+			if (capTimer) clearTimeout(capTimer);
+		} catch (error) {
+			logger.warn({ error }, "Closing web-page captures failed during shutdown");
+		}
 
 		// SIGKILL any Code Connect CLI still running (with its process group): a
 		// preview or publish started by a client that quit must not outlive the

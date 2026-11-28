@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Pseudo-element fixture</title>
+<style>
+	body { margin: 0; padding: 20px; font: 16px/1.5 Arial, sans-serif; counter-reset: step; }
+	.step { counter-increment: step; }
+	.step::before { content: "Step " counter(step) ": "; font-weight: bold; color: rgb(79, 70, 229); }
+	.chip::after { content: "NEW"; margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: rgb(220, 38, 38); color: white; font-size: 11px; }
+	.icon::before { content: "\e900"; font-family: "NotInstalledIconFont"; }
+	blockquote q::before { content: open-quote; } blockquote q::after { content: close-quote; }
+</style>
+</head>
+<body>
+<p class="step">Install</p>
+<p class="step">Configure</p>
+<span class="chip">Feature</span>
+<p><i class="icon"></i> icon glyph</p>
+<blockquote><q>Quoted</q></blockquote>
+</body>
+</html>

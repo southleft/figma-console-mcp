@@ -8,6 +8,9 @@ module.exports = {
     'src/**/*.ts',
     '!src/**/*.d.ts',
     '!src/**/*.test.ts',
+    // In-page sources shipped to Chrome as Function#toString(): coverage counters
+    // would end up in the page scripts (it also carries `istanbul ignore file`).
+    '!src/core/html-import/collector.ts',
   ],
   coverageThreshold: {
     global: {

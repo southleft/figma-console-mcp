@@ -207,6 +207,21 @@ Set these via `npx wrangler secret put SECRET_NAME`:
 | `BROWSER_TIMEOUT` | No | `120000` | Browser operation timeout (ms) |
 | `MAX_CONSOLE_LOGS` | No | `1000` | Max console logs to buffer |
 
+### Web page import (`figma_import_html`)
+
+Cloud Mode renders imported pages in Cloudflare Browser Rendering through the same `BROWSER` binding, so each import uses browser time from your account's Browser Rendering allowance.
+
+- **CPU limit.** `wrangler.jsonc` sets `"limits": { "cpu_ms": 120000 }`, because building a large page plans thousands of layers and the default 30 seconds of CPU per request isn't enough. That setting needs the Workers Standard usage model (Workers Paid). On a plan that can't raise the limit, remove it; small pages still import, and large ones may stop with a CPU error.
+- **Per-user sign-in.** Page import charges a daily quota to each sign-in token, so it needs OAuth or a personal access token sent by the client. The count is keyed by a hash of the token, so a new personal access token or a refreshed OAuth token starts a fresh count, and KV is eventually consistent: treat it as best-effort cost control, not a hard per-person limit. Concurrency is limited to one import per user within a Worker instance. Sessions that rely on the server-wide `FIGMA_ACCESS_TOKEN` fallback get `CLOUD_AUTH_REQUIRED`.
+- **Settings** (plain variables: add them under `"vars"` in `wrangler.jsonc` or in the Cloudflare dashboard):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HTML_IMPORT_CLOUD` | on | Set to `off` to turn `figma_import_html` off on this server |
+| `HTML_IMPORT_DAILY_LIMIT` | `25` | Imports per sign-in token per UTC day, counted in the `OAUTH_TOKENS` KV namespace under a hash of the token |
+
+Cloud page import refuses localhost, private network and metadata addresses before loading anything, and checks every host the page loads over DNS-over-HTTPS. See [Security](/security#web-page-capture).
+
 ### Setting Secrets
 
 ```bash

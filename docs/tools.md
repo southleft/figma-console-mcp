@@ -127,6 +127,7 @@ This guide provides detailed documentation for each tool, including when to use 
 | **🖼️ Image** | `figma_set_image_fill` | Set image fill on nodes | Local / Cloud |
 | **📥 Import & Export** | `figma_import_svg` | **Import SVG as editable vectors, icon components and variant sets**, bound to a color token; re-imports update icons in place. Cloud Mode imports inline markup only | Local / Cloud |
 | | `figma_import_image` | Import PNG, JPEG or GIF as new image layers, or as the fill of existing layers. Cloud Mode takes base64 data only | Local / Cloud |
+| | `figma_import_html` | **Capture a web page, localhost app or HTML string as editable frames**: verified auto layout, real text, 1–4 viewport widths, colors/spacing/type bound to the file's tokens, unmatched values reported. Cloud Mode loads public URLs only | Local / Cloud |
 | | `figma_export_assets` | **Export renders, icon SVGs and original images for code**: files, inline, or Figma-hosted links. Cloud Mode returns inline content or links | Local / Cloud |
 | **🔍 Accessibility** | `figma_lint_design` | 14 WCAG checks with AA/best-practice level tagging | Local / Cloud |
 | | `figma_audit_component_accessibility` | Deep component scorecard: states, focus, color-blind simulation | Local / Cloud |
@@ -191,7 +192,7 @@ figma_enable_toolsets({ toolsets: ["variables", "parity"] })
 | `docs` | Component docs, version history, changelogs, blame, comments, annotations |
 | `debug` | Plugin console, plugin reload and pairing, running code across files |
 | `motion` | Animations, shaders, code layers |
-| `assets` | Draw icons and illustrations as editable vectors (write SVG), import SVG icon sets as components and variant sets, import PNG/JPEG/GIF images as layers or fills, export PNG/JPG/SVG/PDF, icon SVGs and original images to files |
+| `assets` | Draw icons and illustrations as editable vectors (write SVG), import SVG icon sets as components and variant sets, import PNG/JPEG/GIF images as layers or fills, capture web pages, localhost apps or HTML as editable layers bound to your tokens, export PNG/JPG/SVG/PDF, icon SVGs and original images to files |
 | `figjam` | FigJam boards: stickies, shapes, connectors, tables, and diagrams from Mermaid or JSON (flowchart, sequence, state, ER, gantt, architecture) |
 | `slides` | Figma Slides |
 | `extraction` | `figma_ds_*`: extract a design system from app code |
@@ -783,6 +784,7 @@ The server ships skills (Claude Code shows them as `/figma-console:<name>`; rest
 | `design-tokens-sync` | Export and import tokens between Figma and code |
 | `accessibility-review` | Review designs and code against WCAG |
 | `troubleshoot-connection` | Fix connection, routing, token and timeout problems |
+| `import-web-page` | Bring a web page or localhost app into Figma: dry run, narrow with selectors, import, check with a screenshot, report token gaps |
 
 Skills over MCP needs a client that supports the extension (Claude Code v2.1.331 or later).
 
@@ -3018,6 +3020,7 @@ Use it after `figma_get_design_system_summary` to get the values behind specific
 | Add text | `figma_execute` | Labels, headings, paragraphs |
 | Create shapes | `figma_execute` | Decorations, dividers |
 | Draw or import icons and illustrations | `figma_import_svg` (not `figma_execute`) | Write the SVG, import it as a token-bound icon component |
+| Recreate a page that already exists as a site or localhost app | `figma_import_html` (not `figma_execute`) | Capture it as editable frames bound to the file's tokens |
 | Modify existing elements | `figma_execute` | Change colors, resize |
 | Create pages | `figma_execute` | Organize file structure |
 
@@ -3032,6 +3035,19 @@ Use it after `figma_get_design_system_summary` to get the values behind specific
 | Export icons as SVG files for code | `figma_export_assets` with `vectors: "only"` on a set or frame (or `format: "SVG"` on the icon ids), and `svg.currentColor` |
 | Pull the icons and photos out of a screen | `figma_export_assets` with `vectors` or `images` |
 | Just look at a design | `figma_capture_screenshot` |
+
+### For Bringing Web Pages In
+
+| Task | Tool |
+|------|------|
+| Import a live page or your localhost app as editable frames | `figma_import_html` with `url` |
+| Import an HTML string or a mockup file | `figma_import_html` with `html` (and `baseUrl`), or a `file://` URL inside `FIGMA_HTML_IMPORT_FILE_ROOTS` (Local Mode) |
+| Preview what an import would produce, before writing | `figma_import_html` with `dryRun: true` |
+| Capture desktop and phone widths side by side | `figma_import_html` with several `viewports` |
+| Capture an open menu, hover or filled-in state | `figma_import_html` with `actions` |
+| Capture a page behind a login | `figma_import_html` in attach mode (`FIGMA_HTML_IMPORT_CDP_URL`, Local Mode) |
+| Measure how much of a built page uses the design system's tokens | `figma_import_html` with `designSystem: { mode: "report" }`, then `figma_audit_adherence` on the frames |
+| Build a screen from the design system's components instead | `figma_resolve_components` and `figma_instantiate_component` (the import makes plain frames) |
 
 ### For Diagrams
 
@@ -3780,7 +3796,7 @@ figma_set_image_fill({
 
 ## 📥 Import & Export Tools
 
-Bring SVG icons, illustrations and images into Figma, and export what code needs. All three run through the Desktop Bridge plugin (no plugin re-import, no token except for export links). In Local Mode they are in the `assets` toolset. The [Import & Export guide](/import-export) walks through the workflows.
+Bring SVG icons, illustrations, images and web pages into Figma, and export what code needs. They all run through the Desktop Bridge plugin (no plugin re-import, no token except for export links). In Local Mode they are in the `assets` toolset. The [Import & Export guide](/import-export) walks through the workflows.
 
 ### `figma_import_svg`
 
@@ -3870,6 +3886,63 @@ figma_import_image({ images: [{ data: "iVBORw0KGgo…", nodeIds: ["12:40", "12:4
 **Returns:** `summary`, `items` (failed and filled first), compact `created` rows with each `imageHash`, `container`, `remaining`, `incomplete` and a `hint`.
 
 **Notes:** up to 8 MB and 4096 px per side per image. The type is read from the bytes: WebP, HEIC, AVIF, BMP, TIFF and SVG are refused with a message (use `figma_import_svg` for SVG). Layers that are filled aren't moved or selected.
+
+---
+
+### `figma_import_html`
+
+Capture a web page, a localhost dev server or an HTML string as editable layers in the open Design file. The page renders in headless Chrome at 1–4 viewport widths; each width becomes a frame, side by side in a new Section. Containers get auto layout only where a simulation of Figma's layout reproduces the rendered positions (flexbox, grid, stacked blocks, inline rows); the rest keep absolute positions. Text, images, inline SVG, gradients, borders, radii and shadows come across editable, and values that match the file's variables, text styles and effect styles are bound to them.
+
+**Mode:** Local / Cloud (Cloud: public http(s) URLs and HTML strings only, private and loopback addresses refused, up to 6 frames per call, daily quota per sign-in token)
+
+It only adds a new import and never changes existing layers, so `figma_call` can run it in Local Mode.
+
+**When to Use:**
+- Recreating a live page or your localhost app in Figma as a starting point for design work
+- Capturing a state (open menu, hover, filled form, dark mode, phone width) as a frame
+- Measuring how much of a built page uses the design system's tokens, and listing the values that don't
+
+**Usage:**
+```javascript
+// Preview without writing: layer counts, outline, fonts, token coverage
+figma_import_html({ url: "https://example.com/pricing", viewports: [{ width: 1440 }, { width: 390 }], dryRun: true })
+
+// Import two parts of a page as separate frames, without the chat widget
+figma_import_html({ url: "http://localhost:3000/", selectors: [".hero", "#pricing"], exclude: ["#intercom-container"] })
+
+// A state: open the menu first, capture in dark mode
+figma_import_html({
+  url: "http://localhost:5173/",
+  actions: [{ type: "click", selector: "[aria-label=Menu]" }],
+  colorScheme: "dark"
+})
+
+// An HTML string with relative assets, matched against library variables too
+figma_import_html({ html: "<!doctype html>…", baseUrl: "https://example.com/", designSystem: { sources: ["local", "library"] } })
+```
+
+**Parameters:**
+- `url` or `html` (one of them): http(s) URL (Local Mode also allows localhost/LAN and `file://` inside `FIGMA_HTML_IMPORT_FILE_ROOTS`), or an HTML document up to 5 MB. `baseUrl` (with `html`): base for relative URLs
+- `viewports` (optional): 1–4 of `{ width, height?, name?, deviceScaleFactor?, mobile? }`. Default `[{ width: 1440 }]`; widths under 768 emulate a phone
+- `colorScheme` (optional): `light` (default) or `dark`
+- `fullPage`, `maxHeight`, `expandScrollContainers` (optional): how much height to capture (default the full page, up to 16,000 px)
+- `selectors`, `selectorAll`, `exclude`, `hideOverlays` (optional): capture elements as separate frames, leave elements out, hide cookie banners and modals (default on)
+- `actions` (optional): up to 20 `hover`, `click`, `focus`, `type`, `press`, `wait`, `waitFor`, `scrollTo` steps before capture. Typing into password and payment fields is refused
+- `waitForSelector`, `settleMs`, `javascript`, `freezeAnimations` (optional): loading and timing
+- `autoLayout` (optional): `exact` (default: within 1 px), `relaxed` (4 px), `off`
+- `simplify`, `images`, `rasterizeUnsupported`, `maxLayers` (optional): structure, image handling, screenshots of what Figma can't represent, layer budget per frame (4,000 default; Cloud caps at 3,000)
+- `designSystem` (optional): `mode` (`bind` default, `report`, `off`), `sources` (`["local"]` default; add `"library"` to import and match library variables), `allowLibraryImport`, `colorTolerance`, `lengthTolerance`, `bindSizes`, `bindOnNameMatch`, `textStyles`, `effectStyles`, `modes`, `maxLibraryVariables`
+- `fontFallback`, `fontMap` (optional): font substitutes
+- `placement` (optional): `parentId` (page, section or frame), `x`, `y`, `section`, `name`
+- `verifyFidelity`, `includeReferenceScreenshot` (optional): compare with the browser screenshot
+- `timeoutMs`, `totalTimeoutMs` (optional): per viewport (default 45 s) and per call (default 5 minutes Local, 4 minutes Cloud)
+- `onError` (optional): `cleanup` (default: remove a partial import) or `keep`
+- `dryRun` (optional): analyze without writing to Figma
+- `fileKey` (optional, Local Mode only): build in another open file
+
+**Returns:** JSON with `container` (its `createdByImport` says whether deleting it removes exactly the import), `frames` (node ids, sizes, layer counts, `autoLayoutFrames`/`absoluteFrames`, `layoutFallbacks`, optional `fidelity`), `fonts.used` and `fonts.substitutions`, `tokens` (`coverage` per bucket, `unmatched`, `drift`, `ambiguous`, `libraries`, `note`), `warnings`, `timing`, and `outline` in dry runs.
+
+**Notes:** each call adds another import, so after a timeout or error check the canvas before retrying. Report `tokens.unmatched` as gaps instead of creating tokens. The import is plain frames, not component instances. Local Mode needs Chrome, Chromium, Edge or Brave installed (`FIGMA_HTML_IMPORT_BROWSER` picks one); signed-in pages can be captured in your own Chrome with `FIGMA_HTML_IMPORT_CDP_URL` (attach mode). Layer names and text come from the page and are treated as data. See the [Import & Export guide](/import-export#web-pages-and-html) and [Security](/security#web-page-capture).
 
 ---
 

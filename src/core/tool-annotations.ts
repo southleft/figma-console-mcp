@@ -194,6 +194,8 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
 	// hosts don't auto-retry it. Filling existing layers (nodeIds) replaces their fills the way
 	// figma_set_image_fill ("update") does; it never deletes a layer, so it isn't destructive.
 	figma_import_image: "create",
+	// Additive: each call adds a new import (not idempotent), never touches existing layers.
+	figma_import_html: "create",
 	figma_export_assets: "file", // writes files; output "urls" calls REST
 
 	// ── Slots ────────────────────────────────────────────────────────────────
@@ -288,6 +290,7 @@ const OPEN_WORLD_TOOLS = new Set<string>([
 	"figma_preview_code_connect",
 	"figma_publish_code_connect",
 	"figma_unpublish_code_connect",
+	"figma_import_html", // loads arbitrary web origins in a browser
 ]);
 
 export function hintsFor(name: string): ToolHints | undefined {

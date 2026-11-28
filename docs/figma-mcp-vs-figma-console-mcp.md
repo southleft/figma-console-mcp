@@ -7,7 +7,7 @@ description: "How Figma's official MCP server and Figma Console MCP differ, wher
 Figma's official MCP server and Figma Console MCP both connect AI assistants to Figma, and both can read from and write to Figma files. They were built for different jobs, and many teams run both in the same MCP client.
 
 - **The official Figma MCP server** is Figma's hosted server. It focuses on design-to-code context and creating content in Figma: design files, FigJam diagrams, motion, and shaders.
-- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, Code Connect files generated from your code and checked in CI, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
+- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, Code Connect files generated from your code and checked in CI, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, importing web pages as token-bound layers, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
 
 This page reflects both servers as of November 2026. Figma's server changes often, so check [Figma's documentation](https://developers.figma.com/docs/figma-mcp-server/) for its current capabilities.
 
@@ -47,6 +47,7 @@ Both servers can do the following. How they do it differs: the official server u
 | Import raster images | `upload_assets` (PNG, JPG, GIF, WebP, as fills of existing nodes or new frames) | `figma_import_image` (PNG, JPEG, GIF as new layers or fills of existing layers; files and folders in Local Mode; WebP isn't accepted by Figma's plugin API), or `figma_set_image_fill` for one image onto existing layers |
 | Export assets | `download_assets` (one node per call: a render, up to 20 original images, up to 20 icon SVGs; temporary links) | `figma_export_assets` (up to 50 nodes per call; renders that honor Export panel settings, icon SVGs found inside the nodes, original images; written to files in Local Mode, returned inline, or as links) |
 | Vector icons and illustrations from a description | `generate_vector_illustration` (AI-generated; uses Figma AI credits) | The agent writes the SVG and imports it with `figma_import_svg`, optionally as a token-bound icon component in your set. No AI credits |
+| Bring a web page or HTML into Figma as layers | `generate_figma_design` (captures your running app as design layers, local by default and live sites once a capture script is added; binds matching color, number and string variables when the file has a library with variables; remote server and select clients only) and `html_to_figma` (a self-contained HTML document up to 50 MB with CSS and images inlined, up to 20 elements per call, plain layers that don't use your components, libraries or variables) | `figma_import_html`: one tool for URLs (public sites, and localhost dev servers in Local Mode), HTML strings with relative assets, and `file://` pages. 1–4 viewport widths per call, states reached with actions, auto layout checked against the rendered positions, and values bound to the file's local variables, text styles and effect styles (library variables opt-in), with unmatched values and code↔Figma drift reported. Any MCP client, Local or Cloud Mode (Cloud: public URLs only) |
 | Read Code Connect for the instances in a selection | `get_code_connect_map` (mappings published or made in Figma's UI) | `figma_get_code_connect_map`: from your repo's Code Connect files, with snippets rendered from each instance's own property values; reads over REST when the file isn't open |
 | Context for writing a Code Connect mapping | `get_context_for_code_connect` | `figma_generate_code_connect` returns the same component context, then maps it to your code component's real props and writes the `.figma.ts` file |
 | Create Code Connect mappings | `add_code_connect_map`, `send_code_connect_mappings` (stored in Figma) | `figma_generate_code_connect` writes reviewed files into your repo; `figma_publish_code_connect` publishes them with your repo's CLI after a dry run (Local Mode) |
@@ -120,6 +121,7 @@ See the [Code Connect guide](/code-connect).
 
 - `figma_import_svg` turns an icon folder into components and variant sets (from file names such as `24/outline/arrow-left.svg`), with the icon color bound to a token. Re-running it after icons change in code updates them in place, so instances follow; it asks first when icons have instances or are published, and saves a restore version.
 - `figma_export_assets` writes icons as code-ready SVGs (`currentColor`, no fixed size) and screens' icons, logos and photos into a folder in your repo, using each layer's Export panel settings unless you pass a format.
+- `figma_import_html` captures a site or your localhost app in headless Chrome and rebuilds it as editable frames. Auto layout is kept only where a simulation of Figma's layout reproduces the page; colors, spacing, radii, type and shadows are bound to your file's tokens, using the page's CSS variables as hints; and the values with no matching token come back as a list of design-system gaps instead of being invented.
 
 See the [Import & Export guide](/import-export).
 
@@ -183,6 +185,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
     **The official Figma MCP** fits when:
     - You want an agent to create designs or new files, including a new FigJam file for a diagram
     - You want to create or edit shader code, or want code layers generated from your code
+    - You want your running app captured into Figma from a supported client (`generate_figma_design`)
 
     **Figma Console MCP** fits when:
     - You maintain token collections with many modes and want batch, schema-validated variable operations
@@ -192,6 +195,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
     - You want to audit design-code drift
     - You want version-history diffs, changelogs, or blame for components
     - You want to read or write annotations, or post review comments on components
+    - You want a page imported at several viewport widths in one call, with auto layout checked against the render, values bound to local variables, text styles and effect styles, and a report of the values your system doesn't cover, from any MCP client or Cloud Mode
     - You want diagrams from Mermaid on a board the team already uses, redrawn in place as they change and read back as Mermaid
   </Tab>
   <Tab title="Using Both">
@@ -218,6 +222,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 | *Does it compare a Figma component with its code?* | Not as a dedicated tool | Yes (`figma_check_design_parity`) |
 | *Can it draw FigJam diagrams from Mermaid?* | Yes (`generate_diagram`, into a new or existing file) | Yes (`figjam_generate_diagram` on the open board; `figjam_replace_diagram` redraws in place and `figjam_read_diagram` reads back as Mermaid) |
 | *Can it import icons and export assets?* | Yes (`upload_assets`, `download_assets`) | Yes (`figma_import_svg`, `figma_import_image`, `figma_export_assets`), including icon components, variant sets and files written to your repo |
+| *Can it import a web page as layers?* | Yes (`generate_figma_design` for your running app, local by default and live sites with an added script; `html_to_figma` for HTML documents) | Yes (`figma_import_html`), with 1–4 viewport widths per call, auto layout checked against the render, binding to local variables, text styles and effect styles (library opt-in), a report of unmatched values and drift, any MCP client, and Cloud Mode |
 | *Where does it run?* | Hosted by Figma | Your machine, Cloud Mode, or your own deployment |
 | *Is the source available?* | See Figma's documentation | Yes (MIT) |
 | *Who makes it?* | Figma | Southleft |
@@ -226,7 +231,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 
 ## How This Page Has Changed
 
-When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too, and Code Connect from your repo (generate, map, audit and publish), so only mappings stored in Figma (reading them, or writing them without repo files) remain official-only.
+When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too, and Code Connect from your repo (generate, map, audit and publish), so only mappings stored in Figma (reading them, or writing them without repo files) remain official-only. Web page and HTML import (`figma_import_html`) followed, the counterpart of `generate_figma_design` and `html_to_figma`.
 
 <Note>
 **Figma Console MCP** is an open-source project built by [Southleft](https://southleft.com). It is not a Figma product and is not supported by Figma. The official **Figma MCP server** is built and maintained by Figma.

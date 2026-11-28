@@ -55,8 +55,8 @@ describe("toolsets", () => {
 		expect(TOOLSETS.codeconnect.description).toMatch(/^Code Connect: /);
 		expect(TOOLSETS.codeconnect.description).toMatch(/publish/);
 	});
-	it("groups SVG/image import and asset export in the assets toolset", () => {
-		expect(TOOLSETS.assets.tools).toEqual(["figma_import_svg", "figma_import_image", "figma_export_assets"]);
+	it("groups SVG/image import, web page import and asset export in the assets toolset", () => {
+		expect(TOOLSETS.assets.tools).toEqual(["figma_import_svg", "figma_import_image", "figma_import_html", "figma_export_assets"]);
 		for (const t of TOOLSETS.assets.tools) expect(toolsetOf(t)).toBe("assets");
 		// The import tools stay out of core: they are reached through figma_enable_toolsets.
 		for (const t of TOOLSETS.assets.tools) expect(CORE_TOOLS).not.toContain(t);
@@ -64,6 +64,8 @@ describe("toolsets", () => {
 		expect(TOOLSETS.assets.description).toMatch(/icons/);
 		expect(TOOLSETS.assets.description).toMatch(/SVG/);
 		expect(TOOLSETS.assets.description).toMatch(/export/);
+		expect(TOOLSETS.assets.description).toMatch(/web pages/);
+		expect(TOOLSETS.assets.description).toMatch(/HTML/);
 	});
 });
 

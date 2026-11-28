@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hostile globals fixture</title>
+<script>
+	// A page that tampers with globals our scripts would use in the main world.
+	Array.prototype.toJSON = function () { return "tampered"; };
+	const realRect = Element.prototype.getBoundingClientRect;
+	Element.prototype.getBoundingClientRect = function () {
+		const r = realRect.call(this);
+		return { x: r.x + 1000, y: r.y + 1000, left: r.left + 1000, top: r.top + 1000, right: r.right + 1000, bottom: r.bottom + 1000, width: r.width, height: r.height };
+	};
+	JSON.stringify = function () { return "{}"; };
+</script>
+<style>body { margin: 0; } .box { margin: 20px; width: 200px; height: 100px; background: rgb(236, 72, 153); }</style>
+</head>
+<body>
+<div class="box" id="box">Box</div>
+<ul><li>One</li><li>Two</li></ul>
+</body>
+</html>

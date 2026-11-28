@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Shadow DOM and iframes fixture</title>
+<style>body { margin: 0; padding: 10px; font: 14px Arial, sans-serif; } iframe { border: 4px solid rgb(0, 0, 0); padding: 6px; width: 260px; height: 80px; display: block; margin: 10px 0; }</style>
+</head>
+<body>
+<my-card id="open"><span slot="title">Slotted title</span><span>Light child</span></my-card>
+<x-closed id="closed" style="display:block;width:120px;height:40px;background:rgb(200,200,255)"></x-closed>
+<iframe id="same" srcdoc="<p style='margin:0;color:rgb(1,2,3)'>Same-origin iframe text</p>"></iframe>
+<iframe id="cross" src="data:text/html,<p>cross</p>"></iframe>
+<script>
+	class MyCard extends HTMLElement {
+		constructor() {
+			super();
+			const r = this.attachShadow({ mode: "open" });
+			r.innerHTML = '<style>.t{font-weight:bold;color:rgb(5,150,105)} .wrap{display:flex;gap:8px;padding:8px;background:rgb(236,253,245)}</style><div class="wrap"><div class="t"><slot name="title"></slot></div><slot></slot></div>';
+		}
+	}
+	customElements.define("my-card", MyCard);
+	customElements.define("x-closed", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }).innerHTML = "<b>closed content</b>"; } });
+</script>
+</body>
+</html>

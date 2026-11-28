@@ -113,6 +113,7 @@ The MCP server has **three execution modes** and **four setup methods**:
 | **Asset export** (`figma_export_assets`) | ❌ | ⚠️ | ✅ | Renders through the Desktop Bridge. Cloud Mode returns inline content or Figma-hosted links (`output: "urls"`); only Local Mode writes files |
 | **Code Connect: generate, map, audit** (`figma_generate_code_connect`, `figma_get_code_connect_map`, `figma_audit_code_connect`) | ⚠️ | ✅ | ✅ | Remote reads Figma over REST only. Remote and Cloud work on Code Connect file contents you pass (`files`, `codeSource`) and write nothing; Local Mode reads and writes your repo (`repoRoot`) |
 | **Code Connect: preview, publish, unpublish** (`figma_preview_code_connect`, `figma_publish_code_connect`, `figma_unpublish_code_connect`) | ❌ | ❌ | ✅ | Local-only — runs the Code Connect CLI installed in your repo |
+| **Web page and HTML import** (`figma_import_html`) | ❌ | ⚠️ | ✅ | Builds through the Desktop Bridge. Local Mode renders in your installed Chrome, Chromium, Edge or Brave and loads public sites, localhost and LAN dev servers, HTML strings, `file://` pages inside `FIGMA_HTML_IMPORT_FILE_ROOTS`, and signed-in pages in your own Chrome (attach mode). Cloud Mode renders in Cloudflare Browser Rendering: public URLs and HTML strings only (private and loopback addresses refused), up to 6 frames per call, a daily quota per sign-in token, and the cloud browser's fonts |
 | **Design System Reads** | ✅ | ✅ | ✅ | Variables, components, styles via Figma API |
 | **Codebase → Design System Extraction** (`figma_ds_*`) | ❌ | ❌ | ✅ | Local-only — reads and writes your local filesystem |
 | **Design-System Health Report** (`figma_audit_design_system_report`) | ❌ | ❌ | ✅ | Local-only |
@@ -241,6 +242,12 @@ Variables & Components Data
 - Writing export files (`output: "files"`, `outputDir`, `overwrite`)
 - Targeting another open file with `fileKey`
 - Asking before updating icons that have instances or are published, when the client can show the question (Cloud Mode skips those updates unless `onExisting: "update"` is passed)
+
+**Web page import (Local Mode only):**
+- Loading `localhost`, LAN and other private addresses (Cloud Mode refuses them before loading anything)
+- `file://` pages inside `FIGMA_HTML_IMPORT_FILE_ROOTS`
+- Signed-in pages captured in your own Chrome (attach mode, `FIGMA_HTML_IMPORT_CDP_URL`)
+- Your own installed fonts while rendering, up to 40 frames per call, and imports longer than 4 minutes
 
 See the [Import & Export guide](/import-export).
 

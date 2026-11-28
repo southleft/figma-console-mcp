@@ -65,6 +65,11 @@
 	"observability": {
 		"enabled": true
 	},
+	// figma_import_html normalizes and plans thousands of layers per call; the 30 s
+	// default CPU limit is too low for large pages. Needs the Workers Standard usage model.
+	"limits": {
+		"cpu_ms": 120000
+	},
 	// OAuth Configuration (Required for user authentication)
 	// Set these secrets using: wrangler secret put FIGMA_OAUTH_CLIENT_ID
 	// Get your OAuth credentials at: https://www.figma.com/developers

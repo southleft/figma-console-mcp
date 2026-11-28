@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Bridge port probe</title></head>
+<body>
+<p id="out">pending</p>
+<script>
+	// Served from a loopback dev server: tries a protected port (the server replaces __PORT__) three
+	// ways. Never point it at a real Desktop Bridge port.
+	const out = document.getElementById("out");
+	try { new WebSocket("ws://127.0.0.1:__PORT__"); out.textContent = "main-frame socket created"; }
+	catch (e) { out.textContent = "main-frame blocked: " + e.name; }
+	const src = "new WebSocket('ws://127.0.0.1:__PORT__')";
+	new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+</script>
+<iframe sandbox="allow-scripts" srcdoc="<script>try{new WebSocket('ws://127.0.0.1:__PORT__')}catch(e){}</script>"></iframe>
+</body>
+</html>

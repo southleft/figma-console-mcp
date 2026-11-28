@@ -21,6 +21,7 @@ import type {
   ComposedColor,
 } from "./types.js";
 import { slugifySetName } from "./alias-resolver.js";
+import { composedAlpha, isComposedColor, isVariableAlias } from "./composed-value.js";
 import { stripRawColorFromValues } from "./dialect.js";
 
 /**
@@ -610,11 +611,6 @@ function isRgb(value: unknown): value is Rgba {
   return typeof value === "object" && value !== null && "r" in value && "g" in value && "b" in value;
 }
 
-/** Figma's VariableComposedColor: { color: RGB|RGBA|alias, opacity: number|alias }. */
-function isComposedColor(value: unknown): value is { color: unknown; opacity: unknown } {
-  return typeof value === "object" && value !== null && "color" in value && "opacity" in value && !("r" in value);
-}
-
 /**
  * Resolve a raw Figma value to what Figma renders, following aliases.
  * An alias into the SAME collection keeps the mode; into another collection
@@ -655,19 +651,9 @@ function resolveFigmaValue(
     const color = resolveFigmaValue(raw.color, owner, modeId, variableById, depth + 1);
     const opacity = resolveFigmaValue(raw.opacity, owner, modeId, variableById, depth + 1);
     if (!isRgb(color) || typeof opacity !== "number") return undefined;
-    const baseAlpha = color.a ?? 1;
-    return { r: color.r, g: color.g, b: color.b, a: baseAlpha < 1 ? baseAlpha : Math.max(0, Math.min(1, opacity / 100)) };
+    return { r: color.r, g: color.g, b: color.b, a: composedAlpha(color.a, opacity) };
   }
   return raw;
-}
-
-function isVariableAlias(value: unknown): value is VariableAlias {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    (value as { type: string }).type === "VARIABLE_ALIAS"
-  );
 }
 
 /**

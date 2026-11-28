@@ -15,6 +15,7 @@ const logger = createChildLogger({ component: "token-binding-tools" });
 /** Node fields Figma lets you bind to FLOAT variables (setBoundVariable). */
 export const BINDABLE_FIELDS = [
 	"paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "itemSpacing", "counterAxisSpacing",
+	"gridRowGap", "gridColumnGap",
 	"topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius",
 	"strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight",
 	"width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "opacity",

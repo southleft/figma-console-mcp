@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Stacking fixture</title>
+<style>
+	body { margin: 0; }
+	.row { display: flex; gap: 0; padding: 20px; }
+	.a, .b { width: 120px; height: 80px; }
+	.a { background: rgb(59, 130, 246); z-index: 2; margin-right: -40px; }
+	.b { background: rgb(234, 179, 8); }
+	.ctx { opacity: 0.9; position: relative; width: 200px; height: 100px; background: rgb(209, 213, 219); margin: 20px; }
+	.neg { position: absolute; z-index: -1; left: 10px; top: 10px; width: 60px; height: 60px; background: rgb(239, 68, 68); }
+	.menu { position: relative; margin: 20px; }
+	.dropdown { position: absolute; top: 30px; left: 0; width: 180px; height: 120px; background: white; border: 1px solid rgb(209, 213, 219); }
+	.later { margin: 20px; height: 80px; background: rgb(16, 185, 129); }
+</style>
+</head>
+<body>
+<div class="row"><div class="a" id="a">A (z 2)</div><div class="b" id="b">B</div></div>
+<div class="ctx" id="ctx">ctx<div class="neg" id="neg"></div></div>
+<div class="menu"><button>Menu</button><div class="dropdown" id="dropdown">Dropdown</div></div>
+<div class="later" id="later">Later content</div>
+</body>
+</html>
