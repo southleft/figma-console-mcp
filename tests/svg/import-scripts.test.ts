@@ -11,6 +11,7 @@ import {
 	SVG_IMPORT_BODY,
 	SVG_PREFLIGHT_BODY,
 	assetScript,
+	sandboxSafeJson,
 } from "../../src/core/assets/plugin-scripts";
 import { IMAGE_CONTAINER_BODY } from "../../src/core/assets/image-scripts";
 import { sanitizeSvg } from "../../src/core/assets/svg-sanitize";
@@ -979,6 +980,20 @@ describe("script safety", () => {
 		const script = assetScript("Import SVG (1 items)", { markup: "evil\n// injected" }, SVG_IMPORT_BODY);
 		expect(script.split("\n")[0]).toBe("// Import SVG (1 items)");
 		expect(() => assetScript("Import \"x\"; alert(1)", {}, SVG_IMPORT_BODY)).toThrow();
+	});
+
+	it("escapes every form Figma's sandbox rejects (import followed by '(', '//' or '/*', any case) and decodes unchanged", () => {
+		const hostile = ["import (x)", "IMPORT(y)", "import //cdn.example.com", "Import /* c */", "reimport\t(z)", "x import\n(y)"];
+		const payload = { names: hostile, nested: { title: "Before SVG import (Figma Console MCP)" } };
+		const json = sandboxSafeJson(JSON.stringify(payload));
+		expect(json).not.toMatch(/\bimport\s*(?:\(|\/[/*])/i);
+		expect(json).not.toMatch(/import/i);
+		expect(JSON.parse(json)).toEqual(payload);
+		const script = assetScript("Import SVG (1 items)", payload, SVG_IMPORT_BODY);
+		expect(script).not.toMatch(/\bimport\s*(?:\(|\/[/*])/i);
+		// The script evaluates to the same payload.
+		const P = new Function(`${script.split("\n").slice(0, 2).join("\n")}; return P;`)();
+		expect(P).toEqual(payload);
 	});
 
 	it("every body parses as an async function", () => {

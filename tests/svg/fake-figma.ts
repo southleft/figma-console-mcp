@@ -615,8 +615,12 @@ export class FakeFigma {
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
-/** Run a generated script the way code.js does (top-level await/return). */
+/** Figma's Design-file sandbox (realms-shim rejectImportExpressions) refuses any script whose text matches this. */
+export const SANDBOX_IMPORT = /\bimport\s*(?:\(|\/[/*])/i;
+
+/** Run a generated script the way code.js does (top-level await/return), refusing what Figma's sandbox refuses. */
 export function runScript(script: string, figma: unknown): Promise<any> {
+	if (SANDBOX_IMPORT.test(script)) return Promise.reject(new Error("Syntax error: possible import expression rejected"));
 	return new AsyncFunction("figma", script)(figma);
 }
 
