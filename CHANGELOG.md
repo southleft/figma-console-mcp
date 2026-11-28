@@ -5,11 +5,13 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.1] - 2026-11-28
+
+A fix release for the team-library hang found while testing 2.3.0. Tested live in Figma Desktop: in two library files where Figma's team library had stopped answering (Altitude and CollegeTown), the variable listing and the SVG color-variable lookup gave up after 10 s and 15 s with the new messages; in files where it answered, they returned in milliseconds as before. Not run live: reading several libraries at once (none of the test files had libraries enabled), `figma_import_library_variable`'s deadline and the HTML import's overall limit, which the test suite covers. **No plugin re-import needed.**
 
 ### Fixed
 
-- **Team library calls no longer hang when Figma stops answering.** Figma's team library can leave a plugin's request pending forever (seen live in 2.3.0 testing, in a blank file and in a library file). `figma_get_library_variables` now gives up on the listing after 10 s with an error saying the file's own variables still work. It lists every collection that answered and names the ones that didn't. Name filters are applied before anything is read, so a filtered call reads less. `figma_import_library_variable` gives up after 15 s and says a retry is safe. `figma_import_svg` with `color.variable` or `color.variableKey` stops its library lookup after 15 s. It reports that the libraries weren't checked instead of saying the variable doesn't exist, and one stuck library no longer hides the others. Its write step's variable import also gives up after 10 s without changing anything, and the batches after it aren't sent, since each would wait just as long. `figma_import_html` keeps all of its library work within one overall time limit, so many slow libraries can't outlast the bridge timeout. No plugin re-import needed.
+- **Team library calls no longer hang when Figma stops answering.** Figma's team library can leave a plugin's request pending forever (seen live in 2.3.0 testing, in a blank file and in a library file). `figma_get_library_variables` now gives up on the listing after 10 s with an error saying the file's own variables still work. It lists every collection that answered and names the ones that didn't. Name filters are applied before anything is read, so a filtered call reads less. `figma_import_library_variable` gives up after 15 s and says a retry is safe. `figma_import_svg` with `color.variable` or `color.variableKey` stops its library lookup after 15 s. It reports that the libraries weren't checked instead of saying the variable doesn't exist, and one stuck library no longer hides the others. Its write step's variable import also gives up after 10 s without changing anything, and the batches after it aren't sent, since each would wait just as long. `figma_import_html` keeps all of its library work within one overall time limit, so many slow libraries can't outlast the bridge timeout.
 
 ## [2.3.0] - 2026-11-28
 
@@ -1934,6 +1936,7 @@ Connection health protocol — agents no longer need custom health-check logic t
 - Real-time Figma Desktop Bridge plugin
 - Support for both local (stdio) and Cloudflare Workers deployment
 
+[2.3.1]: https://github.com/southleft/figma-console-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/southleft/figma-console-mcp/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/southleft/figma-console-mcp/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/southleft/figma-console-mcp/compare/v2.1.1...v2.1.2
