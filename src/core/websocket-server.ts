@@ -252,10 +252,18 @@ export class FigmaWebSocketServer extends EventEmitter {
    * When true, the active file is pinned: new connections, reconnects, and
    * user interaction (selection/page changes) will NOT move the active target.
    * Lets the agent work in one file while the user works in another without
-   * commands silently routing to the wrong file. Cleared if the locked file
-   * disconnects.
+   * commands silently routing to the wrong file. If the locked file
+   * disconnects, the pin is held (see _heldPin) rather than moved.
    */
   private _targetLocked = false;
+  /**
+   * A pin whose file isn't connected: the pinned file disconnected, or the agent
+   * pinned a file that wasn't open yet. While set, commands without an explicit
+   * file are refused instead of going to whichever file is connected, and no other
+   * file becomes active on its own. Cleared when that file connects (it is pinned
+   * again), on an explicit switch, or on unlock.
+   */
+  private _heldPin: { fileKey: string; fileName: string | null } | null = null;
   private pendingRequests: Map<string, PendingRequest> = new Map();
   private abandonedRequests: Map<string, AbandonedRequest> = new Map();
   private stalledFiles: Map<string, StalledFile> = new Map();
@@ -602,7 +610,7 @@ export class FigmaWebSocketServer extends EventEmitter {
         if (found) {
           found.client.selection = message.data as SelectionInfo;
           found.client.lastActivity = Date.now();
-          if (!this._targetLocked) this._activeFileKey = found.fileKey;
+          if (!this._targetLocked && !this._heldPin) this._activeFileKey = found.fileKey;
         }
         this.emit('selectionChange', { fileKey: found?.fileKey ?? null, ...message.data });
       }
@@ -614,7 +622,7 @@ export class FigmaWebSocketServer extends EventEmitter {
           found.client.fileInfo.currentPage = message.data.pageName;
           found.client.fileInfo.currentPageId = message.data.pageId || null;
           found.client.lastActivity = Date.now();
-          if (!this._targetLocked) this._activeFileKey = found.fileKey;
+          if (!this._targetLocked && !this._heldPin) this._activeFileKey = found.fileKey;
         }
         this.emit('pageChange', { fileKey: found?.fileKey ?? null, ...message.data });
       }
@@ -673,9 +681,10 @@ export class FigmaWebSocketServer extends EventEmitter {
     if (previousEntry && previousEntry.fileKey !== fileKey) {
       this.clients.delete(previousEntry.fileKey);
       if (this._activeFileKey === previousEntry.fileKey) {
+        // The plugin moved to a different file. A pin on the old file is held,
+        // not moved to the new one: commands meant for it must not land elsewhere.
+        if (this._targetLocked) this.holdPin(previousEntry.fileKey, previousEntry.client.fileInfo.fileName);
         this._activeFileKey = null;
-        // The pinned plugin navigated to a different file — the old pin is
-        // meaningless, so release it rather than silently re-pinning the new file.
         this._targetLocked = false;
       }
       // In-flight commands to the old file can never receive a response now —
@@ -774,7 +783,18 @@ export class FigmaWebSocketServer extends EventEmitter {
     // _activeFileKey also releases the lock — so there is no "locked but nothing
     // active" case to re-adopt here, and a crash-reconnect within the grace window
     // keeps its active key (the grace timer is cleared before it can fire).
-    if (!this._targetLocked) {
+    // A pin whose file is gone is held in _heldPin (with nothing active), not
+    // dropped, so a different file can't quietly take its place.
+    // A held pin (its file disconnected or wasn't open yet) is re-applied when that
+    // file connects; until then no other file is adopted.
+    if (this._heldPin) {
+      if (this._heldPin.fileKey === fileKey) {
+        this._activeFileKey = fileKey;
+        this._targetLocked = true;
+        this._heldPin = null;
+        logger.info({ fileKey }, 'Pinned file connected — pin restored');
+      }
+    } else if (!this._targetLocked) {
       this._activeFileKey = fileKey;
     }
 
@@ -837,13 +857,16 @@ export class FigmaWebSocketServer extends EventEmitter {
         if (this._activeFileKey === fileKey) {
           this._activeFileKey = null;
           if (this._targetLocked) {
+            // Hold the pin rather than moving commands to another file: the agent
+            // pinned this file so its edits couldn't land anywhere else.
             this._targetLocked = false;
-            logger.info({ fileKey }, 'Target lock released — locked file disconnected');
-          }
-          for (const [fk, c] of this.clients) {
-            if (c.ws.readyState === WebSocket.OPEN) {
-              this._activeFileKey = fk;
-              break;
+            this.holdPin(fileKey, client.fileInfo.fileName);
+          } else {
+            for (const [fk, c] of this.clients) {
+              if (c.ws.readyState === WebSocket.OPEN) {
+                this._activeFileKey = fk;
+                break;
+              }
             }
           }
         }
@@ -861,6 +884,10 @@ export class FigmaWebSocketServer extends EventEmitter {
    */
   sendCommand(method: string, params: Record<string, any> = {}, timeoutMs = 15000, targetFileKey?: string): Promise<any> {
     return new Promise((resolve, reject) => {
+      if (!targetFileKey && this._heldPin) {
+        reject(new Error(heldPinMessage(this._heldPin)));
+        return;
+      }
       const fileKey = targetFileKey || this._activeFileKey;
 
       if (!fileKey) {
@@ -1227,6 +1254,7 @@ export class FigmaWebSocketServer extends EventEmitter {
     if (client && client.ws.readyState === WebSocket.OPEN) {
       this._activeFileKey = fileKey;
       this._targetLocked = lock;
+      this._heldPin = null;
       logger.info({ fileKey, fileName: client.fileInfo.fileName, locked: lock }, 'Active file switched');
       this.emit('activeFileChanged', { fileKey, fileName: client.fileInfo.fileName, locked: lock });
       return true;
@@ -1252,8 +1280,31 @@ export class FigmaWebSocketServer extends EventEmitter {
     return true;
   }
 
+  /**
+   * Pin a file that isn't connected: commands are refused until it connects (then it
+   * is pinned) or the agent switches files. Used when the agent asks to pin a file
+   * whose plugin isn't open, so its commands can't fall through to another file.
+   */
+  holdPin(fileKey: string, fileName: string | null = null): void {
+    this._heldPin = { fileKey, fileName };
+    this._activeFileKey = null;
+    this._targetLocked = false;
+    logger.info({ fileKey, fileName }, 'Pinned file not connected — commands held until it connects or the target changes');
+  }
+
+  /** The pinned file that isn't connected, if commands are being held for it. */
+  getHeldPin(): { fileKey: string; fileName: string | null } | null {
+    return this._heldPin ? { ...this._heldPin } : null;
+  }
+
   /** Release the target lock; the active file resumes following user activity. */
   unlockTarget(): void {
+    if (this._heldPin) {
+      this._heldPin = null;
+      for (const [fk, c] of this.clients) {
+        if (c.ws.readyState === WebSocket.OPEN) { this._activeFileKey = fk; break; }
+      }
+    }
     this._targetLocked = false;
     logger.info({ fileKey: this._activeFileKey }, 'Target unlocked');
   }
@@ -1374,6 +1425,7 @@ export class FigmaWebSocketServer extends EventEmitter {
     this.clients.clear();
     this._activeFileKey = null;
     this._targetLocked = false;
+    this._heldPin = null;
 
     // Close WS server first (handles WebSocket connections)
     if (this.wss) {
@@ -1393,4 +1445,14 @@ export class FigmaWebSocketServer extends EventEmitter {
     this._isStarted = false;
     logger.info('WebSocket bridge server stopped');
   }
+}
+
+/** Why a command without an explicit file was refused while a pin is held. */
+export function heldPinMessage(pin: { fileKey: string; fileName: string | null }): string {
+  const name = pin.fileName ? `"${pin.fileName}" (${pin.fileKey})` : pin.fileKey;
+  return (
+    `The pinned file ${name} isn't connected, so this wasn't sent to another file. ` +
+    `Open the Desktop Bridge plugin in that file (it is pinned again when it connects), ` +
+    `or call figma_navigate to choose a connected file (figma_list_open_files lists them).`
+  );
 }
