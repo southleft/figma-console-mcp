@@ -1,0 +1,570 @@
+/**
+ * Data fetchers behind the MCP Apps (and the plain design system audit),
+ * shared by Local Mode and Cloud Mode so both read Figma the same way:
+ * cache → Desktop Bridge (routed to the requested file) → REST.
+ */
+import type { FigmaAPI } from "../../core/figma-api.js";
+import { extractFigmaUrlInfo, formatVariables } from "../../core/figma-api.js";
+import type { IFigmaConnector } from "../../core/figma-connector.js";
+import { createChildLogger } from "../../core/logger.js";
+import type { DesignSystemRawData } from "../design-system-dashboard/scoring/types.js";
+import type { TokenBrowserData } from "../token-browser/export.js";
+
+const logger = createChildLogger({ component: "mcp-apps-data" });
+
+export const AUDIT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+type Cache = Map<string, { data: any; timestamp: number }>;
+
+export interface AppDataDeps {
+	/** The active file's URL (from the Desktop Bridge), or null. */
+	getCurrentFileUrl(): string | null;
+	getFigmaAPI(): Promise<FigmaAPI>;
+	getDesktopConnector(): Promise<IFigmaConnector>;
+	/** fileKey → variables, shared with the variable tools. */
+	variablesCache: Cache;
+	/** fileKey → assembled audit data. */
+	auditDataCache: Cache;
+	/** Error when no file is known (Cloud Mode points to pairing instead). */
+	noFileMessage?: string;
+}
+
+/** Variables for the Token Browser. */
+export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: string) => Promise<TokenBrowserData> {
+	return async (fileUrl?: string) => {
+		const url = fileUrl || deps.getCurrentFileUrl();
+		if (!url) {
+			throw new Error(
+				deps.noFileMessage ??
+					"No Figma file URL available. Either pass a fileUrl, call figma_navigate, or ensure the Desktop Bridge plugin is connected.",
+			);
+		}
+
+		const urlInfo = extractFigmaUrlInfo(url);
+		if (!urlInfo) {
+			throw new Error(`Invalid Figma URL: ${url}`);
+		}
+
+		const fileKey = urlInfo.branchId || urlInfo.fileKey;
+
+		// Fetch file info for display (non-blocking, best-effort)
+		let fileInfo: { name: string } | undefined;
+		try {
+			const api = await deps.getFigmaAPI();
+			const fileData = await api.getFile(fileKey, { depth: 0 });
+			if (fileData?.name) {
+				fileInfo = { name: fileData.name };
+			}
+		} catch {
+			// Fall back to extracting name from URL
+			try {
+				const urlObj = new URL(url);
+				const segments = urlObj.pathname.split("/").filter(Boolean);
+				const branchIdx = segments.indexOf("branch");
+				const nameSegment =
+					branchIdx >= 0
+						? segments[branchIdx + 2]
+						: segments.length >= 3
+							? segments[2]
+							: undefined;
+				if (nameSegment) {
+					fileInfo = {
+						name: decodeURIComponent(nameSegment).replace(/-/g, " "),
+					};
+				}
+			} catch {
+				// Leave fileInfo undefined
+			}
+		}
+
+		// Check cache first (works for both Desktop Bridge and REST API data)
+		const cacheEntry = deps.variablesCache.get(fileKey);
+		if (cacheEntry && Date.now() - cacheEntry.timestamp < 5 * 60 * 1000) {
+			const cached = cacheEntry.data;
+			// Desktop Bridge caches arrays directly; REST API data needs formatVariables
+			if (Array.isArray(cached.variables)) {
+				return {
+					variables: cached.variables,
+					collections: cached.variableCollections || [],
+					fileInfo,
+				};
+			}
+			const formatted = formatVariables(cached);
+			return {
+				variables: formatted.variables,
+				collections: formatted.collections,
+				fileInfo,
+			};
+		}
+
+		// Priority 1: Try Desktop Bridge via transport-agnostic connector
+		try {
+			const connector = await deps.getDesktopConnector();
+			const desktopResult =
+				await connector.getVariablesFromPluginUI(fileKey);
+
+			if (desktopResult.success && desktopResult.variables) {
+				// Cache the desktop result
+				deps.variablesCache.set(fileKey, {
+					data: {
+						variables: desktopResult.variables,
+						variableCollections: desktopResult.variableCollections,
+					},
+					timestamp: Date.now(),
+				});
+
+				return {
+					variables: desktopResult.variables,
+					collections: desktopResult.variableCollections || [],
+					fileInfo,
+				};
+			}
+		} catch (desktopErr) {
+			logger.warn(
+				{
+					error:
+						desktopErr instanceof Error
+							? desktopErr.message
+							: String(desktopErr),
+				},
+				"Desktop Bridge failed for token browser, trying REST API",
+			);
+		}
+
+		// Priority 2: Fall back to REST API (requires Enterprise plan)
+		const api = await deps.getFigmaAPI();
+		const { local, localError } = await api.getAllVariables(fileKey);
+
+		if (localError) {
+			throw new Error(
+				`Could not fetch variables. Desktop Bridge unavailable and REST API returned: ${localError}`,
+			);
+		}
+
+		// Cache raw REST API data
+		deps.variablesCache.set(fileKey, {
+			data: local,
+			timestamp: Date.now(),
+		});
+
+		const formatted = formatVariables(local);
+		return {
+			variables: formatted.variables,
+			collections: formatted.collections,
+			fileInfo,
+		};
+	};
+}
+
+/** Raw design system data for the audit tools and the dashboard. */
+export function createDesignSystemAuditDataFetcher(
+	deps: AppDataDeps,
+): (fileUrl?: string, forceRefresh?: boolean) => Promise<DesignSystemRawData> {
+	return async (
+		fileUrl?: string,
+		forceRefresh?: boolean,
+	) => {
+		const url = fileUrl || deps.getCurrentFileUrl();
+		if (!url) {
+			throw new Error(
+				deps.noFileMessage ??
+					"No Figma file URL available. Either pass a fileUrl, call figma_navigate, or ensure the Desktop Bridge plugin is connected.",
+			);
+		}
+
+		const urlInfo = extractFigmaUrlInfo(url);
+		if (!urlInfo) {
+			throw new Error(`Invalid Figma URL: ${url}`);
+		}
+
+		const fileKey = urlInfo.branchId || urlInfo.fileKey;
+
+		// Audit fetches are heavy (full-file crawl); serve repeat calls
+		// within the TTL from cache unless the caller forces a refresh.
+		if (!forceRefresh) {
+			const cached = deps.auditDataCache.get(fileKey);
+			if (
+				cached &&
+				Date.now() - cached.timestamp <
+					AUDIT_CACHE_TTL_MS
+			) {
+				return cached.data;
+			}
+		}
+
+		// Track data availability for transparent scoring
+		let variablesAvailable = false;
+		let variableError: string | undefined;
+		let desktopBridgeAttempted = false;
+		let desktopBridgeFailed = false;
+		let restApiAttempted = false;
+		let restApiFailed = false;
+
+		// Fetch variables + collections
+		// Fallback chain: Cache → Desktop Bridge → REST API → Actionable error
+		let variables: any[] = [];
+		let collections: any[] = [];
+
+		// 1. Check cache first — unless the caller forced a refresh.
+		// forceRefresh must bypass BOTH the audit cache and this
+		// variables cache: during v1.37.0 verification, a stale
+		// variablesCache entry survived an audit forceRefresh and
+		// under-reported alias counts.
+		const cacheEntry = forceRefresh
+			? undefined
+			: deps.variablesCache.get(fileKey);
+		if (cacheEntry && Date.now() - cacheEntry.timestamp < 5 * 60 * 1000) {
+			const cached = cacheEntry.data;
+			if (Array.isArray(cached.variables)) {
+				variables = cached.variables;
+				collections = cached.variableCollections || [];
+			} else {
+				const formatted = formatVariables(cached);
+				variables = formatted.variables;
+				collections = formatted.collections;
+			}
+			variablesAvailable = variables.length > 0;
+		}
+
+		// 2. Try Desktop Bridge via transport-agnostic connector
+		if (variables.length === 0) {
+			desktopBridgeAttempted = true;
+			try {
+				const connector = await deps.getDesktopConnector();
+				const desktopResult =
+					await connector.getVariablesFromPluginUI(fileKey);
+
+				if (desktopResult.success && desktopResult.variables) {
+					deps.variablesCache.set(fileKey, {
+						data: {
+							variables: desktopResult.variables,
+							variableCollections: desktopResult.variableCollections,
+						},
+						timestamp: Date.now(),
+					});
+					variables = desktopResult.variables;
+					collections = desktopResult.variableCollections || [];
+					variablesAvailable = true;
+				} else {
+					desktopBridgeFailed = true;
+				}
+			} catch (desktopErr) {
+				desktopBridgeFailed = true;
+				logger.warn(
+					{
+						error:
+							desktopErr instanceof Error
+								? desktopErr.message
+								: String(desktopErr),
+					},
+					"Desktop Bridge failed for dashboard, trying REST API for variables",
+				);
+			}
+		}
+
+		// 3. Try REST API (works only with Enterprise plan)
+		if (variables.length === 0) {
+			restApiAttempted = true;
+			try {
+				const api = await deps.getFigmaAPI();
+				const { local, localError } = await api.getAllVariables(fileKey);
+				if (!localError && local) {
+					deps.variablesCache.set(fileKey, {
+						data: local,
+						timestamp: Date.now(),
+					});
+					const formatted = formatVariables(local);
+					variables = formatted.variables;
+					collections = formatted.collections;
+					variablesAvailable = true;
+				} else {
+					restApiFailed = true;
+				}
+			} catch (varErr) {
+				restApiFailed = true;
+				logger.warn(
+					{
+						error: varErr instanceof Error ? varErr.message : String(varErr),
+					},
+					"REST API variable fetch failed for dashboard",
+				);
+			}
+		}
+
+		// 4. Build actionable error message based on what was tried
+		if (!variablesAvailable) {
+			if (desktopBridgeFailed && restApiFailed) {
+				variableError =
+					"Desktop Bridge plugin not connected and REST API requires Enterprise plan. Please open the Desktop Bridge plugin in Figma to enable variable/token analysis.";
+			} else if (desktopBridgeFailed) {
+				variableError =
+					"Desktop Bridge plugin not connected. Please open the Desktop Bridge plugin in Figma to enable variable/token analysis.";
+			} else if (restApiFailed) {
+				variableError =
+					"REST API requires Figma Enterprise plan. Connect the Desktop Bridge plugin in Figma for variable/token access.";
+			} else if (!desktopBridgeAttempted && !restApiAttempted) {
+				variableError =
+					"No variable fetch methods available. Connect the Desktop Bridge plugin in Figma.";
+			}
+		}
+
+		// Fetch components + component sets.
+		// Priority 1: Desktop Bridge live crawl, one page per EXECUTE_CODE
+		// command. Per-page chunking (instead of one whole-file command)
+		// keeps every plugin roundtrip small, isolates failures to a
+		// single page, and never blocks the plugin thread for minutes on
+		// large files. This scores the file as it IS. The REST
+		// published-library endpoints only reflect the last publish, so
+		// they are the fallback, and the chosen source is reported in
+		// dataAvailability.componentsSource for transparency.
+		let fileInfo:
+			| {
+					name: string;
+					lastModified: string;
+					version?: string;
+					thumbnailUrl?: string;
+			  }
+			| undefined;
+		let components: any[] = [];
+		let componentSets: any[] = [];
+		let styles: any[] = [];
+		let componentsSource: "bridge-live" | "rest-published" | "none" = "none";
+
+		try {
+			const connector = await deps.getDesktopConnector();
+			// Route the crawl to the requested file when it's connected, so an
+			// audit of a file that isn't the active one still counts its
+			// components. If it reports a different fileKey than the one
+			// requested, we must NOT score it — fall through to REST rather
+			// than silently auditing the wrong file.
+			const fileCheck = await connector.executeCodeViaUI(
+				"return { fileKey: figma.fileKey || null, fileName: figma.root.name }",
+				10000,
+				fileKey,
+			);
+			const activeKey = fileCheck?.result?.fileKey;
+			const activeName = fileCheck?.result?.fileName;
+			if (activeKey && activeKey !== fileKey) {
+				logger.warn(
+					{ requested: fileKey, active: activeKey },
+					"Bridge is connected to a different file than requested — falling back to REST for component data",
+				);
+			} else if (fileCheck?.success) {
+				const pageListRes = await connector.executeCodeViaUI(
+					"await figma.loadAllPagesAsync(); return figma.root.children.map(function(p){ return p.id; })",
+					60000,
+					fileKey,
+				);
+				const pageIds: string[] = pageListRes?.result || [];
+				let failedPages = 0;
+				for (const pageId of pageIds) {
+					try {
+						const crawl = await connector.executeCodeViaUI(
+							`
+									const page = await figma.getNodeByIdAsync(${JSON.stringify(pageId)});
+									if (!page || page.type !== 'PAGE') return { sets: [], comps: [] };
+									await page.loadAsync();
+									const sets = []; const comps = [];
+									const walk = (n) => {
+										if (n.type === 'COMPONENT_SET') {
+											const propDefs = {};
+											try {
+												for (const k of Object.keys(n.variantGroupProperties || {})) {
+													propDefs[k] = { type: 'VARIANT', variantOptions: n.variantGroupProperties[k].values };
+												}
+											} catch (e) {}
+											try {
+												for (const k of Object.keys(n.componentPropertyDefinitions || {})) {
+													if (!propDefs[k]) propDefs[k] = { type: n.componentPropertyDefinitions[k].type };
+												}
+											} catch (e) {}
+											sets.push({ id: n.id, key: n.key, name: n.name, description: n.description || '', propDefs,
+												variants: n.children.filter((c) => c.type === 'COMPONENT').map((c) => ({ id: c.id, key: c.key, name: c.name, description: c.description || '' })) });
+											return;
+										}
+										if (n.type === 'COMPONENT') {
+											const propDefs = {};
+											try {
+												for (const k of Object.keys(n.componentPropertyDefinitions || {})) {
+													propDefs[k] = { type: n.componentPropertyDefinitions[k].type };
+												}
+											} catch (e) {}
+											comps.push({ id: n.id, key: n.key, name: n.name, description: n.description || '', propDefs });
+											return;
+										}
+										if ('children' in n) { for (const c of n.children) walk(c); }
+									};
+									for (const c of page.children) walk(c);
+									return { sets, comps };
+									`,
+							30000,
+							fileKey,
+						);
+						const pageData = crawl?.result;
+						if (!crawl?.success || !pageData) {
+							failedPages++;
+							continue;
+						}
+						for (const set of pageData.sets || []) {
+							componentSets.push({
+								node_id: set.id,
+								id: set.id,
+								key: set.key,
+								name: set.name,
+								description: set.description || "",
+								componentPropertyDefinitions: set.propDefs,
+							});
+							for (const variant of set.variants || []) {
+								components.push({
+									node_id: variant.id,
+									id: variant.id,
+									key: variant.key,
+									name: variant.name,
+									description: variant.description || "",
+									componentSetId: set.id,
+								});
+							}
+						}
+						for (const comp of pageData.comps || []) {
+							components.push({
+								node_id: comp.id,
+								id: comp.id,
+								key: comp.key,
+								name: comp.name,
+								description: comp.description || "",
+								componentPropertyDefinitions:
+									comp.propDefs && Object.keys(comp.propDefs).length > 0
+										? comp.propDefs
+										: undefined,
+							});
+						}
+					} catch (pageErr) {
+						failedPages++;
+						logger.warn(
+							{
+								pageId,
+								error:
+									pageErr instanceof Error
+										? pageErr.message
+										: String(pageErr),
+							},
+							"Audit crawl failed for one page — continuing with remaining pages",
+						);
+					}
+				}
+				if (failedPages > 0) {
+					logger.warn(
+						{ failedPages, totalPages: pageIds.length },
+						"Audit crawl completed with partial page coverage",
+					);
+				}
+				if (components.length > 0 || componentSets.length > 0) {
+					componentsSource = "bridge-live";
+					if (activeName) {
+						fileInfo = { name: activeName, lastModified: "" };
+					}
+				}
+			}
+		} catch (bridgeErr) {
+			logger.warn(
+				{
+					error:
+						bridgeErr instanceof Error
+							? bridgeErr.message
+							: String(bridgeErr),
+				},
+				"Desktop Bridge component crawl failed for audit, trying REST API",
+			);
+		}
+
+		// REST: file metadata + styles always; components only as fallback.
+		try {
+			const api = await deps.getFigmaAPI();
+			const needComponents = componentsSource !== "bridge-live";
+			const [fileData, compResult, compSetResult, styleResult] =
+				await Promise.all([
+					api.getFile(fileKey, { depth: 0 }).catch(() => null),
+					needComponents
+						? api
+								.getComponents(fileKey)
+								.catch(() => ({ meta: { components: [] } }))
+						: Promise.resolve(null),
+					needComponents
+						? api
+								.getComponentSets(fileKey)
+								.catch(() => ({ meta: { component_sets: [] } }))
+						: Promise.resolve(null),
+					api.getStyles(fileKey).catch(() => ({ meta: { styles: [] } })),
+				]);
+			if (fileData) {
+				fileInfo = {
+					name: fileData.name || fileInfo?.name || "Unknown",
+					lastModified: fileData.lastModified || "",
+					version: fileData.version,
+					thumbnailUrl: fileData.thumbnailUrl,
+				};
+			}
+			if (needComponents) {
+				components = compResult?.meta?.components || [];
+				componentSets = compSetResult?.meta?.component_sets || [];
+				if (components.length > 0 || componentSets.length > 0) {
+					componentsSource = "rest-published";
+				}
+			}
+			styles = styleResult?.meta?.styles || [];
+		} catch (apiErr) {
+			logger.warn(
+				{
+					error: apiErr instanceof Error ? apiErr.message : String(apiErr),
+				},
+				"REST API fetch failed for dashboard",
+			);
+		}
+
+		// Fallback: extract file name from URL if getFile failed
+		if (!fileInfo) {
+			try {
+				const urlObj = new URL(url);
+				const segments = urlObj.pathname.split("/").filter(Boolean);
+				// /design/KEY/File-Name or /design/KEY/branch/BRANCHKEY/File-Name
+				const branchIdx = segments.indexOf("branch");
+				const nameSegment =
+					branchIdx >= 0
+						? segments[branchIdx + 2]
+						: segments.length >= 3
+							? segments[2]
+							: undefined;
+				if (nameSegment) {
+					fileInfo = {
+						name: decodeURIComponent(nameSegment).replace(/-/g, " "),
+						lastModified: "",
+					};
+				}
+			} catch {
+				// URL parsing failed — leave fileInfo undefined
+			}
+		}
+
+		const auditData = {
+			variables,
+			collections,
+			components,
+			styles,
+			componentSets,
+			fileInfo,
+			dataAvailability: {
+				variables: variablesAvailable,
+				collections: variablesAvailable,
+				components: components.length > 0,
+				styles: styles.length > 0,
+				variableError,
+				componentsSource,
+			},
+		};
+		deps.auditDataCache.set(fileKey, {
+			data: auditData,
+			timestamp: Date.now(),
+		});
+		return auditData;
+	};
+}

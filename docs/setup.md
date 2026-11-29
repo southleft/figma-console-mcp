@@ -450,7 +450,6 @@ How to add this depends on your platform:
 - ❌ Importing SVG and image files and folders from disk, and writing export files ([Import & Export](/import-export))
 - ❌ Reading and writing Code Connect files in your repo, and running your repo's Code Connect CLI to preview, publish or unpublish ([Code Connect](/code-connect))
 - ❌ Importing localhost, LAN and other private-address pages, `file://` pages, and signed-in pages through your own Chrome ([Web pages and HTML](/import-export#web-pages-and-html))
-- ❌ MCP Apps (Token Browser, Design System Dashboard)
 
 ### Tips
 
@@ -864,11 +863,9 @@ If Claude Desktop doesn't see your MCP server:
 
 ## Optional: Enable MCP Apps
 
-MCP Apps provide interactive UI experiences like the Token Browser and Design System Dashboard. As of v1.10.0, `ENABLE_MCP_APPS=true` is included in the default configuration examples above.
+MCP Apps provide interactive UI experiences like the Token Browser and Design System Dashboard. They're on by default, and their tools are listed only to clients that can render apps. The `ENABLE_MCP_APPS=true` in the examples above is optional; set it to `false` to turn the apps off. See [MCP Apps](/mcp-apps).
 
-If you set up before v1.10.0, add `"ENABLE_MCP_APPS": "true"` to the `env` section of your MCP config.
-
-> **Note:** MCP Apps require a client with [ext-apps protocol](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps) support.
+> **Note:** MCP Apps render only in clients that support the [MCP Apps extension](https://modelcontextprotocol.io/extensions/apps/overview).
 
 ---
 

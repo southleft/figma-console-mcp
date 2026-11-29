@@ -7,17 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+MCP Apps catch up with the MCP Apps extension: the apps open again, follow the chat's theme, act on what they show, and work in Cloud Mode. **No plugin re-import needed.**
+
+### Added
+
+- **Design System Dashboard: Ask to fix and Open in Figma.** Every warning and failure says how it gets fixed (in Figma by this MCP, after a design decision, in code, or by design work). **Ask to fix** sends the finding, its examples and the suggested approach to the chat as your message; findings that need a decision ask the AI to lay out options first. **Open in Figma** selects the components and other nodes a finding names.
+- **Share with the chat.** Check tokens in the Token Browser or findings in the dashboard, and the AI sees them on your next message (`ui/update-model-context`).
+- **Token Browser downloads.** DTCG JSON, CSS custom properties, Tailwind v4, SCSS, a TypeScript module or flat JSON, from the same exporter as `figma_export_tokens` (new app-only tool `token_browser_export`).
+- **Light and dark themes.** Both apps take on the chat's theme and style variables (colors, fonts, radii) instead of a fixed dark palette.
+- **Full screen** in clients that support it.
+- **MCP Apps in Cloud Mode**, with the same tools and pages, reading the paired plugin's file. `figma_audit_design_system_report` is now in Cloud Mode too.
+
+### Changed
+
+- **MCP Apps are on by default and listed only to clients that can render them.** The app tools appear for clients that declare the MCP Apps extension (or whose capabilities aren't known), so other clients don't carry their definitions. `ENABLE_MCP_APPS=false` turns them off; `always` lists them to every client. `true`, in many existing configs, means the default.
+- Collection and category headers are buttons with `aria-expanded`; searching the Token Browser opens every collection with a match.
+
 ### Fixed
 
-- **The MCP Apps open again.** Since 2.0.0's toolsets, `figma_browse_tokens` and `figma_audit_design_system` sat in the `inspect` and `parity` toolsets, so even with `ENABLE_MCP_APPS=true` they weren't in the tool list and the Token Browser and Design System Dashboard couldn't open. Enabling the toolset later didn't help in clients that don't refresh their tool list, and running them through `figma_call` returns no app. With `ENABLE_MCP_APPS=true` they're now core tools.
+- **The MCP Apps open again.** Since 2.0.0's toolsets, `figma_browse_tokens` and `figma_audit_design_system` sat in the `inspect` and `parity` toolsets, so even with `ENABLE_MCP_APPS=true` they weren't in the tool list and the apps couldn't open. Enabling the toolset later didn't help in clients that don't refresh their tool list, and running them through `figma_call` returns no app. They're now core tools.
 - **A design system audit of a file that isn't the active one counts its components.** `figma_audit_design_system`, `figma_audit_design_system_report` and the dashboard crawled only the active file, so passing another file's URL skipped components (`componentsSource: "none"`) and scored a different number. The crawl now runs in the requested file when it's connected.
-- **The Token Browser's refresh stays on the file it opened.** Opened without a URL, it refreshed from whichever file was active, so switching files changed what it showed. It now remembers the file, as the dashboard already did.
+- **The Token Browser's refresh stays on the file it opened.** Opened without a URL, it refreshed from whichever file was active, so switching files changed what it showed.
 - **The MCP Apps pass the host's theme, style variables and fonts to the SDK correctly.** They passed the whole host context to helpers that take one part of it. These were the `tsc` errors previously listed as expected; `npx tsc --noEmit` is now clean.
 
 ### Docs
 
 - **Figma MCP vs. Console MCP** now leads with how the two servers complement each other, adds a "How They Work Together" section, and positions Console MCP for managing design system ecosystems at scale.
-- **MCP Apps** links the official extension spec and SDK (the old links pointed to an unrelated repository) and no longer calls the extension experimental.
+- **MCP Apps** is rewritten for the features above, links the official extension spec and SDK (the old links pointed to an unrelated repository), no longer calls the extension experimental, and has a new roadmap: Code Connect Coverage, Parity Diff and Import Drift Report.
 
 ## [2.3.3] - 2026-11-29
 

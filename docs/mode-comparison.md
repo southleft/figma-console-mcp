@@ -116,7 +116,8 @@ The MCP server has **three execution modes** and **four setup methods**:
 | **Web page and HTML import** (`figma_import_html`) | ❌ | ⚠️ | ✅ | Builds through the Desktop Bridge. Local Mode renders in your installed Chrome, Chromium, Edge or Brave and loads public sites, localhost and LAN dev servers, HTML strings, `file://` pages inside `FIGMA_HTML_IMPORT_FILE_ROOTS`, and signed-in pages in your own Chrome (attach mode). Cloud Mode renders in Cloudflare Browser Rendering: public URLs and HTML strings only (private and loopback addresses refused), up to 6 frames per call, a daily quota per sign-in token, and the cloud browser's fonts |
 | **Design System Reads** | ✅ | ✅ | ✅ | Variables, components, styles via Figma API |
 | **Codebase → Design System Extraction** (`figma_ds_*`) | ❌ | ❌ | ✅ | Local-only — reads and writes your local filesystem |
-| **Design-System Health Report** (`figma_audit_design_system_report`) | ❌ | ❌ | ✅ | Local-only |
+| **Design-System Health Report** (`figma_audit_design_system_report`) | ⚠️ | ✅ | ✅ | Remote reads over REST only (published components; variables need Enterprise). Cloud and Local crawl the open file through the Desktop Bridge |
+| **MCP Apps** (Token Browser, Design System Dashboard) | ⚠️ | ✅ | ✅ | Render only in clients that support the MCP Apps extension. Remote reads over REST only |
 | **Component Search & Summaries** (`figma_search_components`, `figma_get_component_details`, `figma_get_design_system_summary`, `figma_get_token_values`) | ❌ | ❌ | ✅ | Local-only; Cloud Mode can use `figma_get_design_system_kit` and the library tools |
 | **Multi-File Execution** (`figma_execute_across_files`, `fileKey` targeting) | ❌ | ❌ | ✅ | Cloud Mode pairs with one plugin instance |
 | **Desktop Bridge Plugin** | ❌ | ✅ (required) | ✅ | Plugin required for Cloud relay and Local write access |
@@ -456,9 +457,8 @@ Remote read-only mode runs in Cloudflare Workers which cannot connect to `localh
 ### Switch from Cloud Mode → NPX/Local Git if:
 - ❌ You need real-time selection tracking or document changes
 - ❌ You need console log streaming
-- ❌ You need MCP Apps (Token Browser, Design System Dashboard)
 - ❌ You want to extract a design system from a codebase (`figma_ds_*` tools)
-- ❌ You need the design-system health report, component search, or multi-file execution
+- ❌ You need component search or multi-file execution
 - ❌ Connection drops between AI turns are disruptive to your workflow
 
 ### Switch from NPX/Local Git → Cloud Mode if:

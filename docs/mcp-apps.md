@@ -1,19 +1,19 @@
 ---
 title: "MCP Apps"
-description: "Interactive UI experiences powered by the MCP Apps protocol extension. Browse design tokens, inspect components, and more — rendered inline in your AI assistant."
+description: "Interactive pages that render inside the chat: browse and download design tokens, and audit design system health with one-click fixes."
 ---
 
-MCP Apps are rich, interactive UI panels that render directly inside your AI assistant. Instead of receiving plain text responses, you get fully interactive applications — with search, filtering, click-to-copy, and real-time data refresh.
+MCP Apps are interactive pages that render inside your AI assistant's chat. Instead of a text response, you get a page you can search, filter and act on, and it doesn't use AI context to show you the data.
 
 <Note>
-MCP Apps is an [official MCP extension](https://modelcontextprotocol.io/extensions/apps/overview) (launched January 2026). The apps render only in MCP clients that support it, such as Claude, ChatGPT, VS Code and Goose; see the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) for current support. In other clients, the same tools still return a text summary.
+MCP Apps is an [official MCP extension](https://modelcontextprotocol.io/extensions/apps/overview) (launched January 2026). The apps render only in MCP clients that support it, such as Claude, ChatGPT, VS Code and Goose; see the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) for current support. Clients that can't render apps don't see their tools, and the same audit is available to every client as [`figma_audit_design_system_report`](/tools#figma_audit_design_system_report).
 </Note>
 
 ---
 
 ## How MCP Apps Work
 
-MCP Apps extend the Model Context Protocol with a UI layer. When an AI tool returns a result, it can also include an interactive HTML application that renders inline in the conversation.
+When the AI calls an app's tool, the tool returns a short summary for the AI, and the client renders the app's page next to it. The page then fetches the full data itself, through tools only the app can call, so a file with hundreds of tokens never lands in the AI's context.
 
 ```mermaid
 sequenceDiagram
@@ -25,19 +25,20 @@ sequenceDiagram
     U->>A: Browse my design tokens
     A->>M: figma_browse_tokens()
     M-->>A: Summary text
-    M-->>App: Token data (via app tool)
-    App->>App: Render interactive UI
-    Note over App: Search, filter, click-to-copy
-    App->>M: token_browser_refresh()
-    M-->>App: Fresh data
+    A-->>App: Render the Token Browser
+    App->>M: token_browser_refresh() (app-only)
+    M-->>App: Full token data
+    U->>App: Check two tokens
+    App-->>A: Shared as context for the next message
 ```
 
 **Key concepts:**
 
-- **Server-side tools** register with the MCP server and handle data fetching
-- **App-only tools** are hidden from the AI model and callable only from the UI
-- **Resource URIs** point the host to the HTML application to render
-- **App SDK** (`@modelcontextprotocol/ext-apps`) handles the lifecycle, theming, and communication
+- **Launcher tools** (`figma_browse_tokens`, `figma_audit_design_system`) are what the AI calls. They name the page to render (`_meta.ui.resourceUri`).
+- **App-only tools** (`token_browser_refresh`, `token_browser_export`, `ds_dashboard_refresh`) are hidden from the AI and called by the page.
+- **`ui://` resources** serve each app's page as a single self-contained HTML file.
+- **Host features** are used only when the client offers them: sending a message, sharing context, opening links, downloading files, full screen. A client without them still shows a working viewer.
+- **Theming**: the apps take on the client's light or dark theme and its style variables (colors, fonts, radii), with built-in light and dark fallbacks.
 
 ---
 
@@ -45,14 +46,16 @@ sequenceDiagram
 
 ### Token Browser
 
-Browse all design tokens from your Figma file in an interactive table.
+Browse all design tokens from your Figma file.
 
 **Features:**
-- Organized by variable collection with expandable sections
-- Filter by type (Colors, Numbers, Strings) and search by name
-- Per-collection mode columns (Light, Dark, Custom) matching Figma's layout
+- Organized by variable collection, with a column per mode (Light, Dark, Custom) as in Figma's Variables panel
+- Filter by type (Colors, Numbers, Strings) and search by name or description
 - Color swatches with hex/rgba values and alias reference resolution
-- Click any token name or value to copy it to your clipboard
+- Click any token name or value to copy it
+- **Download** the tokens as DTCG JSON, CSS custom properties, Tailwind v4, SCSS, a TypeScript module or flat JSON. The files come from the same exporter as `figma_export_tokens`; aliases into other libraries are kept as references.
+- **Share with the chat**: check tokens, and the AI sees their names, collections and per-mode values on your next message. Clear removes them.
+- **Full screen** in clients that support it
 
 **Usage:**
 
@@ -60,18 +63,20 @@ Browse all design tokens from your Figma file in an interactive table.
 Browse the design tokens in the current file
 ```
 
-The AI calls `figma_browse_tokens` which returns a brief summary to the conversation and renders the full interactive Token Browser inline. The tool uses the file currently connected through the Desktop Bridge plugin — no URL required.
+The AI calls `figma_browse_tokens`, which returns a brief summary to the conversation and renders the Token Browser. It reads the file open in the Desktop Bridge plugin (in Cloud Mode, the paired plugin's file) unless you give it a file URL, and keeps showing that file even if another becomes active.
 
 ### Design System Dashboard
 
-Audit your design system with a Lighthouse-style health scorecard rendered inline.
+Audit your design system with a Lighthouse-style health scorecard.
 
 **Features:**
 - Overall weighted score (0–100) with six category gauges: Naming, Tokens, Components, Accessibility, Consistency, Coverage
-- Expandable category sections with individual findings, severity indicators, and actionable details
-- Diagnostic locations linking findings to specific variables, components, or collections
-- Tooltips explaining each check's purpose and scoring criteria
-- Refresh button to re-run the audit without consuming AI context
+- Expandable categories with each finding's severity, details and examples
+- **How to fix** for every warning and failure: whether this MCP can fix it in Figma, after a design decision, in code, or whether it needs design work
+- **Ask to fix**: sends the finding, its examples and the suggested approach to the chat as your message. For findings that need a decision, the message asks the AI to lay out options before changing anything.
+- **Open in Figma** for the components and other nodes a finding names
+- **Share with the chat**: check findings, and the AI sees them on your next message
+- Refresh re-runs the audit without using AI context; full screen in clients that support it
 
 **Usage:**
 
@@ -79,7 +84,7 @@ Audit your design system with a Lighthouse-style health scorecard rendered inlin
 Audit the design system in the current file
 ```
 
-The AI calls `figma_audit_design_system` which returns a brief text summary and renders the full interactive dashboard inline. The tool uses the file currently connected through the Desktop Bridge plugin — no URL required. The same scoring engine is available without MCP Apps as `figma_audit_design_system_report`, which returns the report as data to any MCP client. The dashboard scores six categories:
+The AI calls `figma_audit_design_system`, which returns a brief text summary and renders the dashboard. The same scoring engine is available without MCP Apps as `figma_audit_design_system_report`, which returns the report as data to any MCP client. The dashboard scores six categories:
 
 | Category | Weight | What it checks |
 |----------|--------|---------------|
@@ -94,24 +99,34 @@ The AI calls `figma_audit_design_system` which returns a brief text summary and 
 
 ## Enabling MCP Apps
 
-MCP Apps are gated behind an environment variable and only available in Local Mode.
+MCP Apps are **on by default** in Local Mode and Cloud Mode. Their tools are listed only to clients that declare the MCP Apps extension, so clients that can't render apps (and the AI using them) don't pay for tool definitions they can't use. When a client's capabilities aren't known, as on a stateless HTTP request, the tools are listed.
+
+| `ENABLE_MCP_APPS` | Behavior |
+|---|---|
+| unset or `true` | On; listed to clients that can render apps |
+| `always` | On; listed to every client (for a host that renders apps without declaring the extension) |
+| `false` | Off; the app tools aren't registered |
 
 ```json
 {
   "mcpServers": {
-    "figma-console-local": {
-      "command": "node",
-      "args": ["/path/to/figma-console-mcp/dist/local.js"],
+    "figma-console": {
+      "command": "npx",
+      "args": ["-y", "figma-console-mcp@latest"],
       "env": {
         "FIGMA_ACCESS_TOKEN": "figd_YOUR_TOKEN_HERE",
-        "ENABLE_MCP_APPS": "true"
+        "ENABLE_MCP_APPS": "false"
       }
     }
   }
 }
 ```
 
-When `ENABLE_MCP_APPS` is `"true"`, `figma_browse_tokens` and `figma_audit_design_system` are always in the tool list, alongside the core tools, so your client can render the apps without enabling a toolset first. When `ENABLE_MCP_APPS` is not set or set to `"false"`, no app tools are registered and existing functionality is completely unaffected.
+The launchers are core tools, so they're available without `figma_enable_toolsets`.
+
+### Cloud Mode
+
+The apps work in Cloud Mode with the same tools and pages. Pair the Desktop Bridge plugin (`figma_pair_plugin`) so the apps can read the open file; without pairing, pass a file URL and they read it over the REST API (published components only, and variables need an Enterprise plan). Self-hosted deployments read `ENABLE_MCP_APPS` from the Worker's environment.
 
 ---
 
@@ -121,20 +136,25 @@ Each MCP App follows a modular structure:
 
 ```
 src/apps/<app-name>/
-  server.ts              # Tool + resource registration (compiled by tsc)
+  server.ts              # Tool + resource registration (Local and Cloud Mode)
   ui/
-    mcp-app.html         # HTML shell with styles (bundled by Vite)
-    mcp-app.ts           # App logic using ext-apps SDK (inlined into HTML)
+    mcp-app.html         # HTML shell with app-specific styles (bundled by Vite)
+    mcp-app.ts           # App logic using the ext-apps SDK (inlined into HTML)
+src/apps/shared/
+  data.ts                # Data fetchers shared by Local and Cloud Mode
+  register-cloud.ts      # Cloud Mode registration
+  ui/host.ts             # Theming, host capabilities, full screen, toast
+  ui/theme.css           # Theme tokens mapped to the host's style variables
 ```
 
 **Build pipeline:**
 
 1. **TypeScript** compiles `server.ts` to `dist/apps/<app-name>/server.js`
 2. **Vite** bundles the UI into a single self-contained `dist/apps/<app-name>/mcp-app.html`
-3. The server registers a resource URI that serves the built HTML file
-4. The host renders the HTML inline when the tool is called
+3. Local Mode reads that file from disk; Cloud Mode bundles it into the Worker as text (`npm run deploy` builds the apps first)
+4. The client renders the HTML when the launcher tool is called
 
-Apps use the official [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) SDK for lifecycle management, host theming, and server communication.
+Apps use the official [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) SDK for lifecycle, host theming and communication with the server and the client.
 
 ---
 
@@ -152,20 +172,21 @@ npm run build:apps
 
 Adding a new app requires:
 
-1. Create `src/apps/<name>/server.ts` with tool and resource registration
-2. Create `src/apps/<name>/ui/mcp-app.html` and `mcp-app.ts`
+1. Create `src/apps/<name>/server.ts` with tool and resource registration (take an HTML loader parameter so Cloud Mode can pass its bundled copy)
+2. Create `src/apps/<name>/ui/mcp-app.html` and `mcp-app.ts`, using `createApp`, `applyHostContext` and `hostSupport` from `src/apps/shared/ui/host.ts`
 3. Add a `cross-env APP_NAME=<name> vite build` entry to the `build:apps` script
-4. Register the app in `src/local.ts` inside the `ENABLE_MCP_APPS` gate
+4. Register the app in `src/local.ts` (inside the `appsMode() !== "off"` block) and in `src/apps/shared/register-cloud.ts`
+5. Add its tools to `APP_LAUNCHER_TOOLS` or `APP_TOOLS` in `src/core/toolsets.ts`, and to `src/core/tool-annotations.ts`
 
 ---
 
 ## Roadmap
 
-Planned MCP Apps:
+Planned MCP Apps, each a visual layer on a tool that already exists:
 
-- **Component Gallery** — Visual browser for searching and previewing components with variant exploration
-- **Style Inspector** — Interactive panel for exploring color, text, and effect styles with live previews
-- **Variable Diff Viewer** — Side-by-side comparison of token values across modes and branches
+- **Code Connect Coverage** — the `figma_audit_code_connect` report as a browsable table: which components are mapped, which have drifted, and the likely code counterpart for each gap, with Ask to fix
+- **Parity Diff** — `figma_check_design_parity` results side by side, Figma and code, with each discrepancy linked to its node
+- **Import Drift Report** — after `figma_import_html`, the values that didn't match a token, grouped so they can be added to the system or fixed in code
 
 ---
 
@@ -173,5 +194,4 @@ Planned MCP Apps:
 
 - [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and [specification (SEP-1865)](https://modelcontextprotocol.io/seps/1865-mcp-apps-interactive-user-interfaces-for-mcp)
 - [`modelcontextprotocol/ext-apps`](https://github.com/modelcontextprotocol/ext-apps) — SDK source and examples
-- [`@modelcontextprotocol/ext-apps` on npm](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) — Client and server SDK
 - [Architecture](/architecture) — How Figma Console MCP works under the hood

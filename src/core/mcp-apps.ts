@@ -2,11 +2,15 @@
  * MCP Apps availability, shared by Local Mode (v2 SDK) and Cloud Mode (v1 SDK).
  *
  * ENABLE_MCP_APPS:
- *   "true"  — the app tools are listed for every client.
- *   "false" — the app tools aren't registered.
- *   unset   — the app tools are listed only to clients that declare the MCP
- *             Apps extension (io.modelcontextprotocol/ui) with the app MIME
- *             type. Other clients don't see them, so they cost no tokens there.
+ *   unset or "true" — the apps are on, and their tools are listed only to
+ *             clients that declare the MCP Apps extension
+ *             (io.modelcontextprotocol/ui) with the app MIME type, or whose
+ *             capabilities are unknown. Clients known not to render apps
+ *             don't see them, so they cost no tokens there. ("true" was the
+ *             old opt-in and is in many existing configs.)
+ *   "always" — listed to every client, for a host that renders apps without
+ *             declaring the extension.
+ *   "false"  — the app tools aren't registered.
  *
  * Deliberately no runtime import of @modelcontextprotocol/ext-apps: it's
  * ESM-only and this module is loaded by jest and by the Worker build.
@@ -26,7 +30,7 @@ export function appsMode(value?: string): AppsMode {
 	const raw =
 		value ?? (typeof process !== "undefined" ? process.env?.ENABLE_MCP_APPS : undefined);
 	const v = (raw ?? "").trim().toLowerCase();
-	if (v === "true" || v === "1" || v === "on" || v === "yes") return "on";
+	if (v === "always" || v === "force") return "on";
 	if (v === "false" || v === "0" || v === "off" || v === "no") return "off";
 	return "auto";
 }
@@ -49,10 +53,17 @@ interface ProtocolInternals {
 	getClientCapabilities?: () => unknown;
 }
 
-/** Client capabilities for this request: the request envelope (2026-07-28), else initialize. */
-function capabilitiesFor(server: ProtocolInternals, ctx: unknown): unknown {
+/**
+ * Client capabilities for this request: the request envelope (2026-07-28;
+ * v2 SDK ctx, or the raw `_meta` on the v1 SDK), else what initialize declared.
+ * Undefined when nothing is known, e.g. a stateless HTTP request on a server
+ * built for that request alone.
+ */
+function capabilitiesFor(server: ProtocolInternals, request: unknown, ctx: unknown): unknown {
 	const envelope = (ctx as { mcpReq?: { envelope?: Record<string, unknown> } } | undefined)?.mcpReq?.envelope;
-	const fromEnvelope = envelope?.[CLIENT_CAPABILITIES_META_KEY];
+	const fromEnvelope =
+		envelope?.[CLIENT_CAPABILITIES_META_KEY] ??
+		(request as { params?: { _meta?: Record<string, unknown> } } | undefined)?.params?._meta?.[CLIENT_CAPABILITIES_META_KEY];
 	if (fromEnvelope) return fromEnvelope;
 	try {
 		return server.getClientCapabilities?.();
@@ -62,8 +73,8 @@ function capabilitiesFor(server: ProtocolInternals, ctx: unknown): unknown {
 }
 
 /**
- * In "auto" mode, leave the app tools out of tools/list for clients that
- * can't render apps. Wraps the SDK's own tools/list handler (both SDK
+ * In "auto" mode, leave the app tools out of tools/list for clients known
+ * not to render apps. Wraps the SDK's own tools/list handler (both SDK
  * majors keep it in `_requestHandlers`), so it must run after the first tool
  * is registered. Returns false if the handler wasn't found, so the caller can
  * fall back to listing the apps for everyone.
@@ -75,7 +86,10 @@ export function listAppToolsOnlyForAppClients(mcpServer: { server: unknown }): b
 	if (!handlers || !original) return false;
 	handlers.set("tools/list", async (request, ctx) => {
 		const result = await original(request, ctx);
-		if (clientSupportsApps(capabilitiesFor(server, ctx))) return result;
+		const caps = capabilitiesFor(server, request, ctx);
+		// Unknown client: list them (hiding would make the apps unreachable on
+		// stateless HTTP). Known client without app support: leave them out.
+		if (caps === undefined || clientSupportsApps(caps)) return result;
 		return { ...result, tools: result.tools.filter((t) => !ALL_APP_TOOLS.includes(t.name)) };
 	});
 	return true;

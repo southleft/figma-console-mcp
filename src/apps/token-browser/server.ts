@@ -24,40 +24,12 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { convertFigmaVariablesToDocument, format as formatTokenDocument } from "../../core/tokens/index.js";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
+import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
+
+export type { TokenBrowserData } from "./export.js";
 
 const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
-
-/** Formats the Download menu offers (a subset of figma_export_tokens'). */
-export const TOKEN_BROWSER_EXPORT_FORMATS = ["dtcg", "css-vars", "tailwind-v4", "scss", "ts-module", "json-flat"] as const;
-type ExportFormat = (typeof TOKEN_BROWSER_EXPORT_FORMATS)[number];
-
-export interface TokenBrowserData {
-	variables: any[];
-	collections: any[];
-	fileInfo?: { name: string };
-	[key: string]: any;
-}
-
-/** Format the browser's tokens for download. Pure, so it's testable without a server. */
-export function exportTokenBrowserData(
-	data: TokenBrowserData,
-	format: ExportFormat,
-	fileKey?: string,
-): { files: Array<{ path: string; content: string }>; warnings: string[] } {
-	const { document, warnings } = convertFigmaVariablesToDocument(
-		{ collections: data.collections ?? [], variables: data.variables ?? [] },
-		{ figmaFileKey: fileKey },
-	);
-	const result = formatTokenDocument(document, { target: { format } });
-	return { files: result.files, warnings: [...warnings, ...result.warnings] };
-}
-
-function fileKeyOf(url: string | undefined): string | undefined {
-	const m = url?.match(/figma\.com\/(?:design|file|board|slides|proto)\/([A-Za-z0-9]+)(?:\/branch\/([A-Za-z0-9]+))?/);
-	return m ? m[2] || m[1] : undefined;
-}
 
 /**
  * Register the Token Browser MCP App with the server.
