@@ -127,6 +127,7 @@ function extractSet(
   const setExt = setNode.$extensions;
   let figmaCollectionId: string | undefined;
   let originalName: string | undefined;
+  let library: { collectionKey?: string } | undefined;
   if (setExt && typeof setExt === "object") {
     const mcp = (setExt as Record<string, unknown>)[FIGMA_MCP_EXTENSION_KEY];
     if (mcp && typeof mcp === "object") {
@@ -136,6 +137,10 @@ function extractSet(
       }
       if (typeof m.originalName === "string") {
         originalName = m.originalName;
+      }
+      if (m.library && typeof m.library === "object") {
+        const key = (m.library as Record<string, unknown>).collectionKey;
+        library = typeof key === "string" ? { collectionKey: key } : {};
       }
     }
   }
@@ -149,7 +154,10 @@ function extractSet(
       typeof setNode.$description === "string" ? setNode.$description : undefined,
     modes: modes.size > 0 ? [...modes] : ["Default"],
     tokens,
-    meta: figmaCollectionId ? { figmaCollectionId } : undefined,
+    meta:
+      figmaCollectionId || library
+        ? { ...(figmaCollectionId ? { figmaCollectionId } : {}), ...(library ? { library } : {}) }
+        : undefined,
   };
 }
 

@@ -5,6 +5,12 @@
  */
 import { extractFigmaUrlInfo } from "../../core/figma-api.js";
 import { convertFigmaVariablesToDocument, format as formatTokenDocument } from "../../core/tokens/index.js";
+import {
+	type LibraryVariables,
+	describeLibraryFetch,
+	inlineLibraryReferences,
+	withLibraryVariables,
+} from "../../core/tokens/library-variables.js";
 
 /** Formats the Download menu offers (a subset of figma_export_tokens'). */
 export const TOKEN_BROWSER_EXPORT_FORMATS = ["dtcg", "css-vars", "tailwind-v4", "scss", "ts-module", "json-flat"] as const;
@@ -22,13 +28,17 @@ export function exportTokenBrowserData(
 	data: TokenBrowserData,
 	format: TokenBrowserExportFormat,
 	fileKey?: string,
+	library?: LibraryVariables,
 ): { files: Array<{ path: string; content: string }>; warnings: string[] } {
+	const payload = { collections: data.collections ?? [], variables: data.variables ?? [] };
 	const { document, warnings } = convertFigmaVariablesToDocument(
-		{ collections: data.collections ?? [], variables: data.variables ?? [] },
+		library ? withLibraryVariables(payload, library) : payload,
 		{ figmaFileKey: fileKey },
 	);
-	const result = formatTokenDocument(document, { target: { format } });
-	return { files: result.files, warnings: [...warnings, ...result.warnings] };
+	// Same rule as figma_export_tokens: DTCG keeps library sets, other formats get the values.
+	const doc = format === "dtcg" ? document : inlineLibraryReferences(document).doc;
+	const result = formatTokenDocument(doc, { target: { format } });
+	return { files: result.files, warnings: [...(library ? describeLibraryFetch(library) : []), ...warnings, ...result.warnings] };
 }
 
 /** The key of the file (or branch) a Figma URL points to. */

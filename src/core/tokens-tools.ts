@@ -52,6 +52,15 @@ import {
 	countOverrides,
 } from "./extended-collections.js";
 import {
+	adoptLibraryAliases,
+	describeLibraryFetch,
+	fetchLibraryVariables,
+	inlineLibraryReferences,
+	unknownAliasIds,
+	withLibraryVariables,
+	withoutLibrarySets,
+} from "./tokens/library-variables.js";
+import {
 	buildTokenLookup,
 	canonicalizeTokenValueForComparison,
 	clamp01,
@@ -332,7 +341,24 @@ async function handleExport(
 	}
 
 	// 3. Normalize to the converter's expected shape.
-	const payload = normalizeFigmaPayload(variableData);
+	// 3a'. Variables from other libraries that local variables alias into:
+	//      read them so references resolve (library-variables.ts).
+	const libraryWarnings: string[] = [];
+	let payload = normalizeFigmaPayload(variableData);
+	if (args.libraryTokens !== "skip") {
+		const ids = unknownAliasIds(payload, args.collectionIds);
+		if (ids.length > 0) {
+			try {
+				const lib = await fetchLibraryVariables(connector, ids, fileKey);
+				payload = withLibraryVariables(payload, lib);
+				libraryWarnings.push(...describeLibraryFetch(lib));
+			} catch (err) {
+				libraryWarnings.push(
+					`${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`,
+				);
+			}
+		}
+	}
 	const sourceFileKey: string | null =
 		(typeof variableData.fileKey === "string" && variableData.fileKey) ||
 		fileKey ||
@@ -380,8 +406,17 @@ async function handleExport(
 	const allWarnings: string[] = [
 		...staleWarnings,
 		...extensionWarnings,
+		...libraryWarnings,
 		...warnings,
 	];
+	// DTCG carries library collections as flagged sets; every other format
+	// gets the referenced values written in place, without the library tokens.
+	let inlinedDoc: typeof document | null = null;
+	const documentFor = (format: string): typeof document => {
+		if (format === "dtcg") return document;
+		if (!inlinedDoc) inlinedDoc = inlineLibraryReferences(document).doc;
+		return inlinedDoc;
+	};
 	if (
 		args.scope === "collection" &&
 		!(Array.isArray(args.collectionIds) && args.collectionIds.length > 0)
@@ -393,7 +428,7 @@ async function handleExport(
 
 	for (const target of targets) {
 		try {
-			const result = formatTokenDocument(document, {
+			const result = formatTokenDocument(documentFor(target.format), {
 				target: {
 					...target,
 					splitByMode: args.splitByMode ?? target.splitByMode,
@@ -696,18 +731,45 @@ async function handleImport(
 	const figmaPayload = normalizeFigmaPayload(
 		variableData ?? { variables: [], variableCollections: [] },
 	);
-	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaPayload, {
+	// Read the library variables the file's aliases point into, exactly as
+	// export does, so references in the token file match Figma's (an export
+	// written as {library-set.path} must diff as unchanged). The local-only
+	// payload stays the basis for planning: library collections are never
+	// created or written.
+	let figmaPayloadWithLibrary = figmaPayload;
+	const libraryIds = unknownAliasIds(figmaPayload);
+	if (libraryIds.length > 0) {
+		try {
+			figmaPayloadWithLibrary = withLibraryVariables(
+				figmaPayload,
+				await fetchLibraryVariables(connector, libraryIds, fileKey),
+			);
+		} catch (err) {
+			parseWarnings.push(
+				`Variables in other libraries couldn't be read (${err instanceof Error ? err.message : String(err)}), so references to them can't be compared; values that point into a library may show as changed.`,
+			);
+		}
+	}
+	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaPayloadWithLibrary, {
 		figmaFileKey: fileKey,
 		mcpVersion: MCP_VERSION,
 	});
+	// A file that holds a library value where Figma holds the alias (CSS and
+	// other formats write values) keeps Figma's alias when the value matches.
+	const { doc: codeDoc, adopted: adoptedLibraryAliases } = adoptLibraryAliases(merged, figmaDoc);
+	if (adoptedLibraryAliases > 0) {
+		parseWarnings.push(
+			`${adoptedLibraryAliases} value${adoptedLibraryAliases === 1 ? "" : "s"} in the token file match${adoptedLibraryAliases === 1 ? "es" : ""} what ${adoptedLibraryAliases === 1 ? "its" : "their"} Figma variable${adoptedLibraryAliases === 1 ? "" : "s"} alias${adoptedLibraryAliases === 1 ? "es" : ""} from another library, so ${adoptedLibraryAliases === 1 ? "that alias is" : "those aliases are"} kept.`,
+		);
+	}
 
-	// 6. Compute the diff plan.
-	const diff = computeDiffPlan(figmaDoc, merged);
+	// 6. Compute the diff plan. Library sets are references, never import targets.
+	const diff = computeDiffPlan(withoutLibrarySets(figmaDoc), withoutLibrarySets(codeDoc));
 
 	// Scope deletes to collections the token files actually contain (#122).
 	// A token file that only covers "Colors" says nothing about "Spacing", so
 	// replace must not read it as "delete every Spacing variable".
-	const inputSetNames = new Set(merged.sets.map((set) => set.name));
+	const inputSetNames = new Set(withoutLibrarySets(codeDoc).sets.map((set) => set.name));
 	const outOfScopeDeletes = diff.toDelete.filter(
 		(e) => !inputSetNames.has(e.path.split("::")[0]),
 	);
@@ -803,7 +865,7 @@ async function handleImport(
 		const createdIdByKey = new Map<string, string>();
 		const resolveAliasId = makeAliasIdResolver(
 			figmaDoc,
-			merged,
+			codeDoc,
 			toCreateKeys,
 			createdIdByKey,
 		);
@@ -815,7 +877,7 @@ async function handleImport(
 		if (diff.toCreate.length > 0) {
 			const createPlan = buildCreatePlan(
 				diff.toCreate,
-				merged,
+				codeDoc,
 				figmaPayload,
 				resolveAliasId,
 				parseWarnings,
@@ -852,7 +914,7 @@ async function handleImport(
 			const updates = buildUpdatePayloads(
 				[...renameEntries, ...diff.toUpdate],
 				figmaDoc,
-				merged,
+				codeDoc,
 				collectionModeMap,
 				parseWarnings,
 				resolveAliasId,
@@ -978,7 +1040,7 @@ async function handleImport(
 										: `${diff.toDelete.length} Figma-only token(s) preserved (merge strategy). Use strategy: "replace" to delete them, or figma_delete_variable manually.`
 								: undefined,
 						inputFileCount: inputFiles.length,
-						parsedSetCount: merged.sets.length,
+						parsedSetCount: withoutLibrarySets(codeDoc).sets.length,
 						parsedTokenCount,
 						diff: slimDiff,
 						applyResult: applyResult

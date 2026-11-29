@@ -5,6 +5,20 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Token exports resolve variables from other libraries.** When a file's variables alias another library (a theme on top of a shared primitives library), `figma_export_tokens` and the Token Browser's downloads now read those library variables through the Desktop Bridge, following chains, without importing anything into the file. Each library collection keeps its own modes, so a theme's Light value comes from the light library and Dark from the dark one.
+  - **DTCG** includes the library collections as their own sets, flagged in `$extensions["figma-console-mcp"].library`, and its references point into them. Same-named collections from different libraries get a short tag from their key.
+  - **CSS, SCSS, Tailwind, TypeScript, JSON, Style Dictionary and Tokens Studio** write the referenced value per mode instead of skipping the token. Primer's CSS export went from 2,007 skipped tokens to none.
+  - **`figma_import_tokens`** never creates or changes library sets, maps references into them back to the library variables, and keeps a library alias when the file holds the value it resolves to. Re-importing an unchanged export plans no changes.
+  - `libraryTokens: "skip"` keeps the previous behavior.
+
+### Fixed
+
+- **The Token Browser's download message** said references to other libraries were "kept as-is"; CSS and the other formats actually skipped those tokens. It now says how many library variables were resolved.
+
 ## [2.4.1] - 2026-11-29
 
 ### Fixed

@@ -26,6 +26,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
+import { type LibraryVariables, unknownAliasIds } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -39,12 +40,15 @@ const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
  * @param getCurrentUrl - The active file's URL, remembered at launch so the
  *   app's refresh shows the same file even if another file becomes active
  * @param loadHtml - Returns the app's HTML (defaults to the built file on disk)
+ * @param getLibraryVariables - Reads variables from other libraries that the
+ *   tokens alias into, so downloads resolve them (as figma_export_tokens does)
  */
 export function registerTokenBrowserApp(
 	server: McpServer,
 	getVariablesHandler: (fileUrl?: string) => Promise<TokenBrowserData>,
 	getCurrentUrl?: () => string | null,
 	loadHtml: AppHtmlLoader = builtAppHtml("token-browser"),
+	getLibraryVariables?: (ids: string[], fileKey?: string) => Promise<LibraryVariables>,
 ): void {
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
@@ -187,7 +191,19 @@ export function registerTokenBrowserApp(
 			try {
 				const data = await getVariablesHandler(lastFileUrl);
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
-				const out = exportTokenBrowserData(data, format, fileKeyOf(url));
+				const key = fileKeyOf(url);
+				const ids = getLibraryVariables ? unknownAliasIds({ variables: data.variables ?? [], collections: data.collections ?? [] }) : [];
+				let library: LibraryVariables | undefined;
+				let libraryError: string | undefined;
+				if (ids.length > 0) {
+					try {
+						library = await getLibraryVariables!(ids, key);
+					} catch (err) {
+						libraryError = `References to ${ids.length} variable${ids.length === 1 ? "" : "s"} in other libraries stayed unresolved: ${err instanceof Error ? err.message : String(err)}`;
+					}
+				}
+				const out = exportTokenBrowserData(data, format, key, library);
+				if (libraryError) out.warnings.unshift(libraryError);
 				return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error);

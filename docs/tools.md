@@ -607,7 +607,12 @@ Two limits worth knowing: protection starts once a file has been exported by v1.
 
 **Cloud Mode:** Omit `configPath` and `outputPath`. The tool returns token content inline in the response; have your AI client write the files via its own Edit/Write tools. File I/O (autodiscovery, automatic writes) is Local Mode only.
 
-**Cross-library aliases:** Variables that reference targets in a published library (not in this file's local variable set) get stamped with `{__library:VariableID:...}` references — the original Figma ID is preserved for round-trip. CSS formatters emit a comment for skipped tokens with the original library variable ID, so you can see exactly what's missing and decide how to handle it.
+**Variables from other libraries:** when your variables alias variables from another library (a theme on top of a primitives library), the export reads those library variables through the Desktop Bridge so the references resolve. It reads only variables your file already references, and nothing is imported or added to the file. Chains inside the library are followed, and each library collection keeps its own modes, so a theme's Light value comes from the light library and Dark from the dark one, as Figma renders them.
+
+- **DTCG** includes the library collections as their own sets, flagged in the set's `$extensions["figma-console-mcp"].library` (with the library collection's key), and references point into them (`{base-color-light.base.display.color.coral.8}`). Two libraries with a same-named collection get a short tag from their key (`base/color/light (6df772)`), the same on every export.
+- **Every other format** writes the referenced value per mode instead of skipping the token, and doesn't emit the library tokens themselves.
+- **`figma_import_tokens`** never creates or changes library sets. References into them map back to the original library variables, and a value in the file that equals what a Figma variable's library alias resolves to keeps the alias.
+- Pass `libraryTokens: "skip"` for the previous behavior: DTCG keeps an opaque `{__library:VariableID:...}` reference and other formats skip those tokens with a comment. A library variable Figma can't return (deleted, or a library the file can't read) stays unresolved that way too, and the response says how many.
 
 ---
 

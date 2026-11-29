@@ -96,3 +96,16 @@ export {
   stripRawColorFromValues,
   clamp01,
 } from "./dialect.js";
+
+export {
+  type LibraryVariables,
+  LIBRARY_VARIABLE_LIMIT,
+  unknownAliasIds,
+  fetchLibraryVariables,
+  withLibraryVariables,
+  describeLibraryFetch,
+  isLibrarySet,
+  withoutLibrarySets,
+  inlineLibraryReferences,
+  adoptLibraryAliases,
+} from "./library-variables.js";

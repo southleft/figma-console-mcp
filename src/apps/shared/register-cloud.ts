@@ -8,6 +8,7 @@ import { registerDesignSystemAuditTool, registerDesignSystemDashboardApp } from 
 import { registerTokenBrowserApp } from "../token-browser/server.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./data.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "../../core/mcp-apps.js";
+import { fetchLibraryVariables } from "../../core/tokens/library-variables.js";
 import type { AppHtmlLoader } from "./server.js";
 
 /** A cache that never holds anything. */
@@ -63,7 +64,10 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 
 	const mode = appsMode(opts.enableMcpApps ?? "");
 	if (mode === "off") return false;
-	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser);
+	// Cloud's connector can't route by file key; it reads the paired file.
+	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser, async (ids) =>
+		fetchLibraryVariables(await opts.getDesktopConnector(), ids),
+	);
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);
 	return true;

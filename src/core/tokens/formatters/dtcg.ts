@@ -218,6 +218,9 @@ function serializeAsDtcg(
       if (set.meta?.figmaCollectionId) {
         mcpMeta.figmaCollectionId = set.meta.figmaCollectionId;
       }
+      if (set.meta?.library) {
+        mcpMeta.library = set.meta.library;
+      }
       // Always stash the original name when it differs from the slug — this
       // is what makes diff matching work after round-trip.
       if (set.name !== setKey) {

@@ -53,7 +53,7 @@ Browse all design tokens from your Figma file.
 - Filter by type (Colors, Numbers, Strings) and search by name or description
 - Color swatches with hex/rgba values and alias reference resolution
 - Click any token name or value to copy it
-- **Download** the tokens as DTCG JSON, CSS custom properties, Tailwind v4, SCSS, a TypeScript module or flat JSON. The files come from the same exporter as `figma_export_tokens`; aliases into other libraries are kept as references.
+- **Download** the tokens as DTCG JSON, CSS custom properties, Tailwind v4, SCSS, a TypeScript module or flat JSON. The files come from the same exporter as `figma_export_tokens`, so references to variables in other libraries resolve: DTCG includes the library tokens as flagged sets, and other formats get the value for each mode.
 - **Share with the chat**: check tokens, and the AI sees their names, collections and per-mode values on your next message. Clear removes them.
 - **Full screen** in clients that support it
 

@@ -172,13 +172,14 @@ async function download(formatId: string): Promise<void> {
 			showToast("Download was cancelled or blocked");
 			return;
 		}
-		// Most warnings on real files are aliases into another library, which the
-		// export keeps as references; say that rather than show a bare count.
+		// Say what happened to values from other libraries rather than show a bare count.
 		const warnings: string[] = out.warnings ?? [];
-		const crossLibrary = warnings.filter((w) => /cross-library/.test(w)).length;
-		const other = warnings.length - crossLibrary;
+		const included = warnings.map((w) => w.match(/^Included (\d+) variables? from (\d+) library collections?/)).find(Boolean);
+		const unresolved = warnings.filter((w) => /cross-library|other libraries stayed unresolved|couldn't be read/.test(w)).length;
+		const other = warnings.length - unresolved - (included ? 1 : 0);
 		const notes = [
-			crossLibrary ? `${crossLibrary} references to other libraries kept as-is` : "",
+			included ? `resolved references to ${included[1]} library variables` : "",
+			unresolved ? `${unresolved} reference${unresolved === 1 ? "" : "s"} to other libraries unresolved` : "",
 			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
 		].filter(Boolean);
 		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);

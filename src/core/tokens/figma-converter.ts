@@ -33,6 +33,8 @@ interface FigmaCollection {
   id: string;
   name: string;
   key?: string;
+  /** Set on a collection from another library (see library-variables.ts). */
+  library?: { collectionKey?: string };
   modes: Array<{ modeId: string; name: string }>;
   variableIds: string[];
 }
@@ -163,8 +165,10 @@ export function convertFigmaVariablesToDocument(
   opacityVarRegistry.set(variableById, opacityVarIds);
 
   // Filter collections per scope.
+  // Library collections are dependencies of the requested ones, so they stay
+  // in whatever the scope is (references into them must resolve).
   const wantedCollections = opts.collectionIds?.length
-    ? payload.collections.filter((c) => opts.collectionIds!.includes(c.id))
+    ? payload.collections.filter((c) => opts.collectionIds!.includes(c.id) || c.library)
     : payload.collections;
 
   const sets: TokenSet[] = wantedCollections.map((collection) =>
@@ -230,6 +234,7 @@ function convertCollection(
     tokens,
     meta: {
       figmaCollectionId: collection.id,
+      ...(collection.library ? { library: { collectionKey: collection.library.collectionKey } } : {}),
     },
   };
 }
