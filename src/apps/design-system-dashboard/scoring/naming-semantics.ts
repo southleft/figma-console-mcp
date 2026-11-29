@@ -9,40 +9,12 @@
 import { classifyComponents } from "./component-metadata.js";
 import type { CategoryScore, DesignSystemRawData, Finding } from "./types.js";
 import { buildCollectionNameMap, clamp, getSeverity } from "./types.js";
-import { detectPrimitiveTiers } from "./tiers.js";
+import { detectPrimitiveTiers, isVisualColorName, nameSegments } from "./tiers.js";
 
 /** Maximum examples to include in a finding. */
 const MAX_EXAMPLES = 5;
 
-/** Color words that indicate visual (non-semantic) naming. */
-const VISUAL_COLOR_WORDS = [
-	"red",
-	"blue",
-	"green",
-	"yellow",
-	"orange",
-	"purple",
-	"pink",
-	"black",
-	"white",
-	"gray",
-	"grey",
-	"cyan",
-	"magenta",
-	"teal",
-	"indigo",
-	"violet",
-	"brown",
-	"lime",
-	"amber",
-	"emerald",
-	"rose",
-	"sky",
-	"slate",
-	"zinc",
-	"stone",
-	"neutral",
-];
+
 
 /** Visual variant values that should be replaced with semantic ones. */
 const VISUAL_VARIANT_VALUES = [
@@ -92,23 +64,8 @@ const BOOLEAN_PREFIX_RE =
  * e.g. "color/action/primary" -> "primary", "color.blue.500" -> "500"
  */
 function getLeafName(name: string): string {
-	const parts = name.split(/[/.]/);
-	return parts[parts.length - 1];
-}
-
-/**
- * Check if a name's leaf is a visual color word. Trailing scale steps are
- * skipped first, so color/blue/500 reads as "blue" (a scale step only says
- * which shade); a color word earlier in the path, as in label/coral/fgColor/
- * active, names a scheme and is left alone.
- */
-function containsVisualColorWord(name: string): boolean {
-	const parts = name.split(/[/.]/).filter(Boolean);
-	while (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) parts.pop();
-	const leaf = (parts[parts.length - 1] ?? "").toLowerCase();
-	return VISUAL_COLOR_WORDS.some(
-		(word) => leaf === word || leaf.startsWith(`${word}-`),
-	);
+	const parts = nameSegments(name);
+	return parts[parts.length - 1] ?? "";
 }
 
 /**
@@ -125,8 +82,8 @@ function scoreVariableNaming(data: DesignSystemRawData): Finding {
 	const allColorVars = data.variables.filter((v) => v.resolvedType === "COLOR");
 	const colorVars = allColorVars.filter((v) => !tiers.ids.has(v.variableCollectionId ?? "?"));
 
-	if (colorVars.length === 0 && allColorVars.length > 0) {
-		const collectionNames = buildCollectionNameMap(data.collections);
+	const collectionNames = buildCollectionNameMap(data.collections);
+	if (colorVars.length === 0) {
 		const tierNames = [...new Set(allColorVars.map((v) => collectionNames.get(v.variableCollectionId) ?? "?"))];
 		return {
 			id: "naming-variable-semantic",
@@ -135,24 +92,14 @@ function scoreVariableNaming(data: DesignSystemRawData): Finding {
 			severity: "info",
 			tooltip:
 				"Variables should describe intent (e.g. color/action/primary) rather than appearance (e.g. color/blue/500). Semantic names survive theme changes.",
-			details: `All ${allColorVars.length} color variables are in primitive collections (${tierNames.join(", ")}), where appearance names like blue/500 are expected. There are no semantic color tokens to check.`,
+			details:
+				allColorVars.length === 0
+					? "No color variables to evaluate."
+					: `All ${allColorVars.length} color variables are in primitive collections (${tierNames.join(", ")}), where appearance names like blue/500 are expected. There are no semantic color tokens to check.`,
 		};
 	}
 
-	if (colorVars.length === 0) {
-		return {
-			id: "naming-variable-semantic",
-			label: "Variable naming",
-			score: 100,
-			severity: "info",
-			tooltip:
-				"Variables should describe intent (e.g. color/action/primary) rather than appearance (e.g. color/blue/500). Semantic names survive theme changes.",
-			details: "No color variables to evaluate.",
-		};
-	}
-
-	const collectionNames = buildCollectionNameMap(data.collections);
-	const visualVars = colorVars.filter((v) => containsVisualColorWord(v.name));
+	const visualVars = colorVars.filter((v) => isVisualColorName(v.name));
 	const semanticRatio = 1 - visualVars.length / colorVars.length;
 	const score = clamp(semanticRatio * 100);
 

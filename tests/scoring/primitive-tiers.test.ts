@@ -85,7 +85,8 @@ describe("primitive tiers", () => {
 		};
 		const tiers = detectPrimitiveTiers(data);
 		expect(tiers.ids.has("tok")).toBe(false);
-		expect(tiers.sources.has("tok")).toBe(true);
+		// Colors with intent names and raw values: they count toward alias usage.
+		expect(tiers.sources.has("tok")).toBe(false);
 		const f = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
 		expect(f.details).toMatch(/All 2 color variables use semantic names/);
 	});
@@ -101,5 +102,83 @@ describe("primitive tiers", () => {
 		};
 		const f = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
 		expect(f.examples).toEqual(["color/blue/500"]);
+	});
+
+	// Regressions from review of the first version of this rule.
+	it("treats a palette-only library file as primitive (unnamed, nothing aliases into it)", () => {
+		const data = {
+			...base,
+			collections: [{ id: "c", name: "Colors" }],
+			variables: ["blue/500", "blue/600", "red/300", "grey/100"].map((name, i) => ({
+				id: `c${i}`, name, resolvedType: "COLOR", variableCollectionId: "c", valuesByMode: { m: raw },
+			})),
+		};
+		expect(detectPrimitiveTiers(data).ids.has("c")).toBe(true);
+		const f = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(f.score).toBe(100);
+		expect(f.details).toMatch(/primitive collections \(Colors\)/);
+	});
+
+	it("still checks a semantic 'Brand' collection that aliases into primitives", () => {
+		const data = {
+			...base,
+			collections: [{ id: "p", name: "Primitives" }, { id: "b", name: "Brand" }],
+			variables: [
+				{ id: "p1", name: "blue/500", resolvedType: "COLOR", variableCollectionId: "p", valuesByMode: { m: raw } },
+				{ id: "b1", name: "bg/accent", resolvedType: "COLOR", variableCollectionId: "b", valuesByMode: { x: alias("p1"), y: alias("p1") } },
+				{ id: "b2", name: "bg/blue", resolvedType: "COLOR", variableCollectionId: "b", valuesByMode: { x: alias("p1"), y: alias("p1") } },
+			],
+		};
+		const tiers = detectPrimitiveTiers(data);
+		expect(tiers.ids.has("b")).toBe(false);
+		const f = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(f.examples).toEqual(["bg/blue"]);
+	});
+
+	it("doesn't excuse hard-coded semantic tokens because component tokens alias into them", () => {
+		const sem = Array.from({ length: 9 }, (_, i) => ({
+			id: `s${i}`, name: `bg/role-${i}`, resolvedType: "COLOR", variableCollectionId: "sem", valuesByMode: { m: raw },
+		}));
+		const data = {
+			...base,
+			collections: [{ id: "sem", name: "Semantic" }, { id: "cmp", name: "Component" }],
+			variables: [
+				...sem,
+				{ id: "s9", name: "bg/role-9", resolvedType: "COLOR", variableCollectionId: "sem", valuesByMode: { m: alias("s0") } },
+				{ id: "k1", name: "button/bg", resolvedType: "COLOR", variableCollectionId: "cmp", valuesByMode: { m: alias("s1") } },
+			],
+		};
+		expect(detectPrimitiveTiers(data).ids.has("sem")).toBe(false);
+		// 2 aliases of 11 values: the hard-coded semantic values count against layering.
+		const f = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(f.score).toBe(18);
+	});
+
+	it("skips spaced and suffixed scale steps", () => {
+		const data = {
+			...base,
+			collections: [{ id: "sem", name: "Theme" }],
+			variables: ["Color / Blue / 500", "blue/500A", "blue/50-alpha", "text/primary"].map((name, i) => ({
+				id: `v${i}`, name, resolvedType: "COLOR", variableCollectionId: "sem", valuesByMode: { m: alias("x") },
+			})),
+		};
+		const f = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(f.examples).toEqual(["Color / Blue / 500", "blue/500A", "blue/50-alpha"]);
+	});
+
+	it("treats an all-raw size scale other collections alias into as primitive, and a timing set as a source", () => {
+		const data = {
+			...base,
+			collections: [{ id: "sz", name: "Size" }, { id: "sp", name: "Spacing" }, { id: "mo", name: "Motion" }],
+			variables: [
+				{ id: "z1", name: "size/4", resolvedType: "FLOAT", variableCollectionId: "sz", valuesByMode: { m: 4 } },
+				{ id: "p1", name: "space/sm", resolvedType: "FLOAT", variableCollectionId: "sp", valuesByMode: { m: alias("z1") } },
+				{ id: "m1", name: "duration/fast", resolvedType: "FLOAT", variableCollectionId: "mo", valuesByMode: { m: 0.1 } },
+			],
+		};
+		const tiers = detectPrimitiveTiers(data);
+		expect(tiers.ids.has("sz")).toBe(true);
+		expect(tiers.sources.has("mo")).toBe(true);
+		expect(tiers.ids.has("sp")).toBe(false);
 	});
 });
