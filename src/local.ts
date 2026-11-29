@@ -119,6 +119,7 @@ import { registerCodeConnectCliTools } from "./core/codeconnect-cli-tools.js";
 import { createNodeExecPort, killAllCliChildren } from "./core/codeconnect/exec-port.js";
 import { applyToolAnnotations } from "./core/tool-annotations.js";
 import { applyToolsets, parseToolsetsEnv, registerToolsetTools } from "./core/toolsets.js";
+import { appsMode, listAppToolsOnlyForAppClients } from "./core/mcp-apps.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
 import { registerAdherenceTools } from "./core/adherence-tools.js";
 import { pickDefaultVariant } from "./core/adherence/matching.js";
@@ -3633,8 +3634,9 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			},
 		});
 
-		// MCP Apps - gated behind ENABLE_MCP_APPS env var
-		if (process.env.ENABLE_MCP_APPS === "true") {
+		// MCP Apps: on unless ENABLE_MCP_APPS=false. Unset, they're listed only
+		// to clients that can render them (see core/mcp-apps.ts).
+		if (appsMode() !== "off") {
 			registerTokenBrowserApp(server, async (fileUrl?: string) => {
 				const url = fileUrl || this.getCurrentFileUrl();
 				if (!url) {
@@ -3758,11 +3760,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				};
 			}, () => this.getCurrentFileUrl());
 
-			logger.info("MCP Apps registered (ENABLE_MCP_APPS=true)");
+			logger.info({ mode: appsMode() }, "MCP Apps registered");
 		}
 
 		// Design-system audit data fetch — shared by the always-on plain
-		// report tool below and (when ENABLE_MCP_APPS=true) the visual
+		// report tool below and (unless ENABLE_MCP_APPS=false) the visual
 		// dashboard app.
 		const fetchDesignSystemAuditData = async (
 			fileUrl?: string,
@@ -4178,7 +4180,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		);
 
 		// Visual dashboard app (MCP-Apps-capable hosts only).
-		if (process.env.ENABLE_MCP_APPS === "true") {
+		if (appsMode() !== "off") {
 			registerDesignSystemDashboardApp(
 				server,
 				fetchDesignSystemAuditData,
@@ -4206,6 +4208,9 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		// definition costs tokens on every message, so fewer listed = cheaper.
 		const toolsetSelection = parseToolsetsEnv(process.env.FIGMA_TOOLSETS);
 		const ts = applyToolsets(server, toolsetSelection);
+		if (appsMode() === "auto" && !listAppToolsOnlyForAppClients(server)) {
+			logger.warn("Couldn't filter tools/list by client; MCP Apps tools are listed to every client");
+		}
 		logger.info({ toolsets: toolsetSelection === "all" ? "all" : [...toolsetSelection], listed: ts.enabled.length, deferred: ts.disabled.length, unknown: ts.unknown }, "Toolsets applied");
 
 		logger.info(

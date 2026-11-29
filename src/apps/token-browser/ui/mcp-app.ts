@@ -1,10 +1,12 @@
 import {
-	App,
-	applyDocumentTheme,
-	applyHostFonts,
-	applyHostStyleVariables,
-	type McpUiHostContext,
-} from "@modelcontextprotocol/ext-apps";
+	applyHostContext,
+	createApp,
+	esc,
+	type HostSupport,
+	hostSupport,
+	showToast,
+	toggleFullscreen,
+} from "../../shared/ui/host";
 
 // ---------------------------------------------------------------------------
 // State
@@ -14,36 +16,46 @@ let tokenData: {
 	variables: any[];
 	collections: any[];
 	fileInfo?: { name: string };
+	fileUrl?: string;
 } | null = null;
 let searchTerm = "";
 const expandedCollections = new Set<string>();
 let activeTab: "all" | "colors" | "numbers" | "strings" = "all";
+/** Variable ids the user chose to share with the chat. */
+const selected = new Set<string>();
+let support: HostSupport = { download: false, message: false, context: false, links: false, fullscreen: false };
+
+const EXPORT_FORMATS: Array<{ id: string; label: string; hint: string; mime: string }> = [
+	{ id: "dtcg", label: "DTCG JSON", hint: "design tokens spec", mime: "application/json" },
+	{ id: "css-vars", label: "CSS custom properties", hint: ".css", mime: "text/css" },
+	{ id: "tailwind-v4", label: "Tailwind v4 theme", hint: ".css", mime: "text/css" },
+	{ id: "scss", label: "SCSS variables", hint: ".scss", mime: "text/x-scss" },
+	{ id: "ts-module", label: "TypeScript module", hint: ".ts", mime: "text/plain" },
+	{ id: "json-flat", label: "Flat JSON", hint: "name → value", mime: "application/json" },
+];
 
 const appContainer = document.getElementById("app")!;
-const toast = document.getElementById("toast")!;
-const app = new App({ name: "TokenBrowserApp", version: "1.0.0" });
+const app = createApp("TokenBrowserApp");
 
 // ---------------------------------------------------------------------------
 // SDK handlers (registered before connect)
 // ---------------------------------------------------------------------------
 
-// When a new tool result arrives (e.g., user requested tokens for a different file),
-// refresh the data. This handles the case where Claude Desktop reuses the cached
-// UI iframe — the connect() already resolved, so we need ontoolresult to trigger refresh.
+// A new tool result means the browser was opened again (maybe for another
+// file) while the host kept this view, so reload.
 app.ontoolresult = () => {
-	// New tool call detected — fetch fresh data for the new file
+	selected.clear();
+	void syncContext();
 	fetchData();
 };
 
-// The SDK helpers each take one part of the host context. onhostcontextchanged
-// carries only the fields that changed, so apply whichever are present.
-function applyHostContext(ctx: McpUiHostContext): void {
-	if (ctx.theme) applyDocumentTheme(ctx.theme);
-	if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
-	if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
-}
-
-app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+app.onhostcontextchanged = (ctx) => {
+	applyHostContext(ctx);
+	if (ctx.availableDisplayModes) {
+		support = hostSupport(app);
+		render();
+	}
+};
 
 app.onteardown = async () => ({});
 
@@ -54,10 +66,8 @@ app.onteardown = async () => ({});
 app
 	.connect()
 	.then(async () => {
-		const ctx = await app.getHostContext();
-		if (ctx) {
-			applyHostContext(ctx);
-		}
+		applyHostContext(app.getHostContext());
+		support = hostSupport(app);
 		// Fetch full token data (hits server cache from the browse call)
 		await fetchData();
 	})
@@ -71,28 +81,109 @@ async function fetchData(): Promise<void> {
 			name: "token_browser_refresh",
 			arguments: {},
 		});
-		if (result.content) {
-			const textBlock = result.content.find(
-				(b: { type: string }) => b.type === "text",
-			);
-			if (textBlock && "text" in textBlock) {
-				const data = JSON.parse(textBlock.text as string);
-				if (data.error) {
-					appContainer.innerHTML = `<div class="error-msg">${esc(data.error)}</div>`;
-					return;
-				}
-				if (data.variables || data.collections) {
-					tokenData = data;
-					// Auto-expand first collection
-					if (data.collections?.length > 0 && expandedCollections.size === 0) {
-						expandedCollections.add(data.collections[0].id);
-					}
-					render();
-				}
+		const data = parseText(result);
+		if (!data) return;
+		if (data.error) {
+			appContainer.innerHTML = `<div class="error-msg">${esc(data.error)}</div>`;
+			return;
+		}
+		if (data.variables || data.collections) {
+			tokenData = data;
+			// Drop selections for tokens that no longer exist.
+			const ids = new Set((data.variables ?? []).map((v: any) => v.id));
+			for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
+			// Auto-expand first collection
+			if (data.collections?.length > 0 && expandedCollections.size === 0) {
+				expandedCollections.add(data.collections[0].id);
 			}
+			render();
 		}
 	} catch (err) {
 		appContainer.innerHTML = `<div class="error-msg">Failed to load tokens: ${esc(String(err))}</div>`;
+	}
+}
+
+function parseText(result: { content?: Array<{ type: string; text?: string }> }): any | null {
+	const block = result.content?.find((b) => b.type === "text");
+	if (!block?.text) return null;
+	return JSON.parse(block.text);
+}
+
+// ---------------------------------------------------------------------------
+// Share selected tokens with the chat (ui/update-model-context)
+// ---------------------------------------------------------------------------
+
+async function syncContext(): Promise<void> {
+	if (!support.context) return;
+	const vars = (tokenData?.variables ?? []).filter((v: any) => selected.has(v.id));
+	if (vars.length === 0) {
+		await app.updateModelContext({ content: [] }).catch(() => {});
+		return;
+	}
+	const collections = tokenData?.collections ?? [];
+	const all = tokenData?.variables ?? [];
+	const tokens = vars.map((v: any) => {
+		const col = collections.find((c: any) => c.id === v.variableCollectionId);
+		const modes: { modeId: string; name: string }[] = col?.modes ?? [];
+		const values: Record<string, string> = {};
+		for (const m of modes) {
+			const val = v.valuesByMode?.[m.modeId];
+			if (val !== undefined && val !== null) values[m.name] = plainValue(v.resolvedType, val, all);
+		}
+		return { name: v.name, collection: col?.name, type: v.resolvedType, values, description: v.description || undefined };
+	});
+	const lines = tokens.map(
+		(t) =>
+			`- ${t.name} (${t.collection ?? "?"}, ${t.type}): ${Object.entries(t.values)
+				.map(([m, val]) => `${m} ${val}`)
+				.join("; ")}${t.description ? ` — ${t.description}` : ""}`,
+	);
+	const file = tokenData?.fileInfo?.name ? ` in "${tokenData.fileInfo.name}"` : "";
+	await app
+		.updateModelContext({
+			content: [{ type: "text", text: `Design tokens the user selected in the Token Browser${file}:\n${lines.join("\n")}` }],
+			structuredContent: { file: tokenData?.fileInfo?.name, fileUrl: tokenData?.fileUrl, tokens },
+		})
+		.catch(() => showToast("Couldn't share the selection with the chat"));
+}
+
+// ---------------------------------------------------------------------------
+// Download (ui/download-file), formatted by the server's token exporter
+// ---------------------------------------------------------------------------
+
+async function download(formatId: string): Promise<void> {
+	const fmt = EXPORT_FORMATS.find((f) => f.id === formatId);
+	if (!fmt) return;
+	showToast(`Preparing ${fmt.label}...`);
+	try {
+		const result = await app.callServerTool({ name: "token_browser_export", arguments: { format: formatId } });
+		const out = parseText(result);
+		if (!out || out.error || !out.files?.length) {
+			showToast(`Export failed: ${out?.error ?? "no output"}`, 4000);
+			return;
+		}
+		const res = await app.downloadFile({
+			contents: out.files.map((f: { path: string; content: string }) => ({
+				type: "resource" as const,
+				resource: { uri: `file:///${f.path.split("/").pop()}`, mimeType: fmt.mime, text: f.content },
+			})),
+		});
+		if (res.isError) {
+			showToast("Download was cancelled or blocked");
+			return;
+		}
+		// Most warnings on real files are aliases into another library, which the
+		// export keeps as references; say that rather than show a bare count.
+		const warnings: string[] = out.warnings ?? [];
+		const crossLibrary = warnings.filter((w) => /cross-library/.test(w)).length;
+		const other = warnings.length - crossLibrary;
+		const notes = [
+			crossLibrary ? `${crossLibrary} references to other libraries kept as-is` : "",
+			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
+		].filter(Boolean);
+		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);
+	} catch (err) {
+		showToast(`Export failed: ${String(err)}`, 4000);
 	}
 }
 
@@ -105,6 +196,27 @@ appContainer.addEventListener("input", (e) => {
 	if (target.classList.contains("search-input")) {
 		searchTerm = (target as HTMLInputElement).value;
 		render();
+	}
+});
+
+appContainer.addEventListener("change", (e) => {
+	const target = e.target as HTMLInputElement;
+	if (target.matches("input[data-select]")) {
+		const id = target.dataset.select!;
+		if (target.checked) selected.add(id);
+		else selected.delete(id);
+		target.closest("tr")?.classList.toggle("selected", target.checked);
+		renderShareBar();
+		void syncContext();
+	}
+});
+
+document.addEventListener("click", (e) => {
+	// Close an open menu on any click outside it.
+	const menu = appContainer.querySelector(".menu.open");
+	if (menu && !menu.contains(e.target as Node)) {
+		menu.classList.remove("open");
+		menu.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false");
 	}
 });
 
@@ -125,11 +237,8 @@ appContainer.addEventListener("click", (e) => {
 		const collEl = collHeader.closest(".collection") as HTMLElement | null;
 		if (collEl?.dataset.id) {
 			const id = collEl.dataset.id;
-			if (expandedCollections.has(id)) {
-				expandedCollections.delete(id);
-			} else {
-				expandedCollections.add(id);
-			}
+			if (expandedCollections.has(id)) expandedCollections.delete(id);
+			else expandedCollections.add(id);
 			render();
 		}
 		return;
@@ -138,40 +247,79 @@ appContainer.addEventListener("click", (e) => {
 	// Clickable name cell → copy full variable name
 	const nameCell = target.closest(".cell-name") as HTMLElement | null;
 	if (nameCell?.dataset.fullname) {
-		showCopied(nameCell.dataset.fullname);
+		copy(nameCell.dataset.fullname);
 		return;
 	}
 
 	// Clickable value cell → copy formatted value
 	const valueCell = target.closest("[data-copy]") as HTMLElement | null;
 	if (valueCell) {
-		showCopied(valueCell.dataset.copy!);
+		copy(valueCell.dataset.copy!);
+		return;
+	}
+
+	if (target.closest("[data-action=clear-selection]")) {
+		selected.clear();
+		render();
+		void syncContext();
+		return;
+	}
+
+	const menuToggle = target.closest("[data-action=download-menu]") as HTMLElement | null;
+	if (menuToggle) {
+		const menu = menuToggle.closest(".menu")!;
+		const open = menu.classList.toggle("open");
+		menuToggle.setAttribute("aria-expanded", String(open));
+		return;
+	}
+
+	const fmtItem = target.closest("[data-format]") as HTMLElement | null;
+	if (fmtItem) {
+		fmtItem.closest(".menu")?.classList.remove("open");
+		void download(fmtItem.dataset.format!);
+		return;
+	}
+
+	if (target.closest("[data-action=fullscreen]")) {
+		toggleFullscreen(app)
+			.then(() => render())
+			.catch(() => showToast("Fullscreen isn't available here"));
 		return;
 	}
 
 	// Refresh button
-	if (target.closest(".refresh-btn")) {
-		appContainer.querySelector(".refresh-btn")!.textContent = "...";
-		fetchData().then(() => {
-			const btn = appContainer.querySelector(".refresh-btn");
-			if (btn) btn.textContent = "Refresh";
-		});
+	const refresh = target.closest("[data-action=refresh]") as HTMLButtonElement | null;
+	if (refresh) {
+		refresh.disabled = true;
+		refresh.textContent = "Refreshing…";
+		fetchData();
 		return;
 	}
 });
 
-function showCopied(text: string): void {
-	navigator.clipboard.writeText(text).then(() => {
-		const display = text.length > 40 ? `${text.slice(0, 37)}...` : text;
-		toast.textContent = `Copied: ${display}`;
-		toast.classList.add("show");
-		setTimeout(() => toast.classList.remove("show"), 1400);
-	});
+function copy(text: string): void {
+	navigator.clipboard
+		.writeText(text)
+		.then(() => showToast(`Copied: ${text.length > 40 ? `${text.slice(0, 37)}...` : text}`, 1400))
+		.catch(() => showToast("Copy isn't allowed here"));
 }
 
 // ---------------------------------------------------------------------------
 // Rendering — compact table layout
 // ---------------------------------------------------------------------------
+
+function shareBarHtml(): string {
+	if (!support.context || selected.size === 0) return "";
+	return `<div class="share-bar" role="status">
+		<span>${selected.size} token${selected.size === 1 ? "" : "s"} shared with the chat</span>
+		<button class="btn-link" data-action="clear-selection">Clear</button>
+	</div>`;
+}
+
+function renderShareBar(): void {
+	const slot = appContainer.querySelector("#share-slot");
+	if (slot) slot.innerHTML = shareBarHtml();
+}
 
 function render(): void {
 	if (!tokenData) {
@@ -230,23 +378,37 @@ function render(): void {
 		.map((col: any) => {
 			const colVars = byCollection[col.id] || [];
 			if (colVars.length === 0) return "";
-			const isExpanded = expandedCollections.has(col.id);
+			// While searching, open every collection with a match so results show.
+			const isExpanded = expandedCollections.has(col.id) || !!searchTerm;
 			const modes: { modeId: string; name: string }[] = col.modes || [];
 			return `
-			<div class="collection ${isExpanded ? "expanded" : ""}" data-id="${escAttr(col.id)}">
-				<div class="collection-header">
-					<div>
+			<div class="collection ${isExpanded ? "expanded" : ""}" data-id="${esc(col.id)}">
+				<button class="collection-header" aria-expanded="${isExpanded}">
+					<span>
 						<span class="collection-name">${esc(col.name)}</span>
 						<span class="collection-meta">${colVars.length} tokens${modes.length > 1 ? ` · ${modes.length} modes` : ""}</span>
-					</div>
-					<div class="collection-toggle">&#9654;</div>
-				</div>
+					</span>
+					<span class="collection-toggle" aria-hidden="true">&#9654;</span>
+				</button>
 				<div class="collection-content">
-					${buildTable(colVars, modes, variables)}
+					${isExpanded ? buildTable(colVars, modes, variables) : ""}
 				</div>
 			</div>`;
 		})
 		.join("");
+
+	const isFullscreen = document.documentElement.dataset.displayMode === "fullscreen";
+	const downloadHtml = support.download
+		? `<div class="menu">
+				<button class="btn" data-action="download-menu" aria-haspopup="menu" aria-expanded="false">Download ▾</button>
+				<div class="menu-list" role="menu">
+					${EXPORT_FORMATS.map((f) => `<button class="menu-item" role="menuitem" data-format="${f.id}">${esc(f.label)}<small>${esc(f.hint)}</small></button>`).join("")}
+				</div>
+			</div>`
+		: "";
+	const fullscreenHtml = support.fullscreen
+		? `<button class="btn" data-action="fullscreen">${isFullscreen ? "Exit full screen" : "Full screen"}</button>`
+		: "";
 
 	appContainer.innerHTML = `
 		<div class="header">
@@ -255,16 +417,19 @@ function render(): void {
 				${fileInfo ? `<div class="header-subtitle">${esc(fileInfo.name)}</div>` : ""}
 			</div>
 			<div class="controls">
-				<input type="text" class="search-input" placeholder="Search tokens..." value="${escAttr(searchTerm)}" />
-				<button class="refresh-btn">Refresh</button>
+				<label class="visually-hidden" for="token-search">Search tokens</label>
+				<input id="token-search" type="search" class="search-input" placeholder="Search tokens..." value="${esc(searchTerm)}" />
+				${downloadHtml}
+				${fullscreenHtml}
+				<button class="btn" data-action="refresh">Refresh</button>
 			</div>
 		</div>
-		<div class="stats">${counts.total} tokens: ${counts.colors} colors, ${counts.numbers} numbers, ${counts.strings} strings, ${counts.booleans} booleans</div>
-		<div class="tabs">
-			<button class="tab ${activeTab === "all" ? "active" : ""}" data-tab="all">All</button>
-			<button class="tab ${activeTab === "colors" ? "active" : ""}" data-tab="colors">Colors</button>
-			<button class="tab ${activeTab === "numbers" ? "active" : ""}" data-tab="numbers">Numbers</button>
-			<button class="tab ${activeTab === "strings" ? "active" : ""}" data-tab="strings">Strings</button>
+		<div class="stats">${counts.total} tokens: ${counts.colors} colors, ${counts.numbers} numbers, ${counts.strings} strings, ${counts.booleans} booleans${support.context ? " · Check tokens to share them with the chat" : ""}</div>
+		<div id="share-slot">${shareBarHtml()}</div>
+		<div class="tabs" role="tablist">
+			${(["all", "colors", "numbers", "strings"] as const)
+				.map((t) => `<button class="tab ${activeTab === t ? "active" : ""}" role="tab" aria-selected="${activeTab === t}" data-tab="${t}">${t[0].toUpperCase()}${t.slice(1)}</button>`)
+				.join("")}
 		</div>
 		<div class="collections-scroll">
 			${collectionsHtml}
@@ -291,23 +456,25 @@ function buildTable(
 	modes: { modeId: string; name: string }[],
 	allVars: any[],
 ): string {
-	// Header: Name | Type | Mode1 | Mode2 | ...
+	// Header: [select] | Name | Type | Mode1 | Mode2 | ...
 	const modeHeaders = modes
 		.map((m) => `<th class="col-value">${esc(m.name)}</th>`)
 		.join("");
+	const selectable = support.context;
 
 	// Group variables by path prefix
 	const grouped = groupVariables(vars);
 	let rowsHtml = "";
 
 	for (const [group, groupVars] of Object.entries(grouped)) {
-		const colspan = 2 + modes.length;
+		const colspan = (selectable ? 3 : 2) + Math.max(modes.length, 1);
 		if (group !== "_root") {
 			rowsHtml += `<tr class="group-row"><td colspan="${colspan}">${esc(group)}</td></tr>`;
 		}
 		for (const v of groupVars as any[]) {
 			const leaf = v.name.split("/").pop() || v.name;
 			const typeLower = (v.resolvedType || "").toLowerCase();
+			const isSelected = selected.has(v.id);
 
 			// Value cells — one per mode
 			let valueCells = "";
@@ -326,9 +493,13 @@ function buildTable(
 				}
 			}
 
-			rowsHtml += `<tr>
-				<td class="cell-name" data-fullname="${escAttr(v.name)}" title="Click to copy: ${escAttr(v.name)}${v.description ? `\n${escAttr(v.description)}` : ""}">${esc(leaf)}</td>
-				<td class="cell-type"><span class="type-badge ${escAttr(typeLower)}">${esc(v.resolvedType)}</span></td>
+			const selectCell = selectable
+				? `<td class="col-select"><input type="checkbox" data-select="${esc(v.id)}" ${isSelected ? "checked" : ""} aria-label="Share ${esc(v.name)} with the chat" /></td>`
+				: "";
+			rowsHtml += `<tr class="${isSelected ? "selected" : ""}">
+				${selectCell}
+				<td class="cell-name" data-fullname="${esc(v.name)}" title="Click to copy: ${esc(v.name)}${v.description ? `\n${esc(v.description)}` : ""}">${esc(leaf)}</td>
+				<td class="cell-type"><span class="type-badge ${esc(typeLower)}">${esc(v.resolvedType)}</span></td>
 				${valueCells}
 			</tr>`;
 		}
@@ -336,6 +507,7 @@ function buildTable(
 
 	return `<table class="token-table">
 		<thead><tr>
+			${selectable ? '<th class="col-select"><span class="visually-hidden">Share</span></th>' : ""}
 			<th class="col-name">Name</th>
 			<th class="col-type">Type</th>
 			${modeHeaders || '<th class="col-value">Value</th>'}
@@ -367,6 +539,22 @@ function firstValue(v: any): any {
 	return v.resolvedValue ?? "";
 }
 
+/** A value as plain text, for the chat context. */
+function plainValue(type: string, value: any, allVars: any[]): string {
+	if (isAlias(value)) {
+		const target = resolveAlias(value.id, allVars);
+		return target ? `→ ${target.name}` : "→ (unresolved reference)";
+	}
+	if (isComposedColor(value)) {
+		const c = isAlias(value.color) ? (resolveAlias(value.color.id, allVars)?.name ?? "ref") : colorToHex(value.color);
+		const o = isAlias(value.opacity) ? (resolveAlias(value.opacity.id, allVars)?.name ?? "ref") : `${value.opacity}%`;
+		return `${c} at ${o}`;
+	}
+	if (type === "COLOR" && typeof value === "object" && value !== null) return colorToHex(value);
+	if (typeof value === "object" && value !== null) return JSON.stringify(value);
+	return String(value);
+}
+
 /** Format a single table cell value (with optional color swatch). */
 function fmtCell(type: string, value: any, allVars: any[]): string {
 	// Handle alias references
@@ -374,9 +562,9 @@ function fmtCell(type: string, value: any, allVars: any[]): string {
 		const target = resolveAlias(value.id, allVars);
 		if (target) {
 			const name = target.name.split("/").pop() || target.name;
-			return `<span class="alias-ref" title="${escAttr(target.name)}">→ ${esc(name)}</span>`;
+			return `<span class="alias-ref" title="${esc(target.name)}">→ ${esc(name)}</span>`;
 		}
-		return `<span class="alias-ref alias-unresolved" title="Unresolved reference: ${escAttr(String(value.id))}">→ ref</span>`;
+		return `<span class="alias-ref alias-unresolved" title="Unresolved reference: ${esc(String(value.id))}">→ ref</span>`;
 	}
 
 	// Composed color ("grey/900 at 50%"): { color, opacity }, opacity a percent.
@@ -437,7 +625,7 @@ function copyAttr(type: string, value: any): string {
 	} else {
 		text = String(value ?? "");
 	}
-	return `data-copy="${escAttr(text)}" title="Click to copy: ${escAttr(text)}"`;
+	return `data-copy="${esc(text)}" title="Click to copy: ${esc(text)}"`;
 }
 
 /** Try multiple strategies to resolve an alias ID to a variable object. */
@@ -489,19 +677,4 @@ function colorToRgba(c: any): string {
 	const g = Math.round((c.g || 0) * 255);
 	const b = Math.round((c.b || 0) * 255);
 	return `rgba(${r},${g},${b},${c.a ?? 1})`;
-}
-
-function esc(s: string): string {
-	const d = document.createElement("div");
-	d.textContent = s;
-	return d.innerHTML;
-}
-
-function escAttr(s: string): string {
-	return s
-		.replace(/&/g, "&amp;")
-		.replace(/"/g, "&quot;")
-		.replace(/'/g, "&#39;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
 }

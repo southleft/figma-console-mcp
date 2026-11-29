@@ -1,0 +1,190 @@
+/*
+ * Shared theme for the MCP Apps. Every color, font and radius comes from the
+ * host's style variables (MCP Apps spec), so the apps match the chat they sit
+ * in; the light-dark() fallbacks cover hosts that don't send variables.
+ * applyDocumentTheme() sets data-theme, which pins color-scheme below.
+ */
+:root {
+	color-scheme: light dark;
+
+	--app-bg: var(--color-background-primary, light-dark(#ffffff, #1a1a1a));
+	--app-surface: var(--color-background-secondary, light-dark(#f5f5f5, #222222));
+	--app-surface-2: var(--color-background-tertiary, light-dark(#ebebeb, #2b2b2b));
+	--app-text: var(--color-text-primary, light-dark(#1a1a1a, #ececec));
+	--app-text-2: var(--color-text-secondary, light-dark(#555555, #a8a8a8));
+	--app-text-3: var(--color-text-tertiary, light-dark(#6b6b6b, #8c8c8c));
+	--app-border: var(--color-border-primary, light-dark(#d4d4d4, #3d3d3d));
+	--app-border-2: var(--color-border-secondary, light-dark(#e6e6e6, #2e2e2e));
+	--app-ring: var(--color-ring-primary, light-dark(#0f766e, #2dd4bf));
+
+	/* Filled buttons keep white text at 4.5:1 or better in both themes. */
+	--app-accent-bg: #0f766e;
+	--app-accent-bg-hover: #115e59;
+	--app-accent-text: #ffffff;
+
+	--app-good: var(--color-text-success, light-dark(#15803d, #4ade80));
+	--app-warn: var(--color-text-warning, light-dark(#a16207, #fbbf24));
+	--app-bad: var(--color-text-danger, light-dark(#b91c1c, #f87171));
+	--app-info: var(--color-text-info, light-dark(#1d4ed8, #60a5fa));
+	--app-purple: light-dark(#7e22ce, #d8b4fe);
+	--app-sky: light-dark(#0369a1, #7dd3fc);
+
+	--app-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif);
+	--app-mono: var(--font-mono, "SF Mono", Monaco, "Cascadia Code", monospace);
+	--app-radius: var(--border-radius-md, 6px);
+	--app-radius-sm: var(--border-radius-sm, 4px);
+	--app-shadow: var(--shadow-md, 0 4px 16px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5)));
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+	font-family: var(--app-font);
+	background: var(--app-bg);
+	color: var(--app-text);
+	line-height: 1.4;
+	padding: 12px;
+	font-size: 14px;
+	max-height: 600px;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+/* Fullscreen: use the whole viewport instead of the inline height cap. */
+:root[data-display-mode="fullscreen"] body { max-height: none; height: 100vh; }
+
+#app {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+	flex: 1;
+}
+
+:focus-visible { outline: 2px solid var(--app-ring); outline-offset: 1px; }
+
+/* Header */
+.header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 8px;
+	gap: 8px;
+	flex-wrap: wrap;
+	flex-shrink: 0;
+}
+.header h1 { font-size: 17px; font-weight: 600; color: var(--app-text); }
+.header-subtitle { font-size: 12px; color: var(--app-text-2); font-weight: 400; margin-top: 2px; }
+.controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+/* Buttons */
+.btn {
+	padding: 6px 10px;
+	border-radius: var(--app-radius-sm);
+	border: 1px solid var(--app-border);
+	background: var(--app-surface);
+	color: var(--app-text);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.btn:hover { background: var(--app-surface-2); }
+.btn:disabled { opacity: 0.6; cursor: default; }
+.btn-primary { background: var(--app-accent-bg); border-color: var(--app-accent-bg); color: var(--app-accent-text); }
+.btn-primary:hover { background: var(--app-accent-bg-hover); }
+.btn-small { padding: 3px 8px; font-size: 12px; }
+.btn-link {
+	background: none;
+	border: none;
+	padding: 0;
+	color: var(--app-ring);
+	font: inherit;
+	font-size: inherit;
+	cursor: pointer;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+/* Dropdown menu */
+.menu { position: relative; }
+.menu-list {
+	position: absolute;
+	right: 0;
+	top: calc(100% + 4px);
+	min-width: 200px;
+	background: var(--app-bg);
+	border: 1px solid var(--app-border);
+	border-radius: var(--app-radius);
+	box-shadow: var(--app-shadow);
+	padding: 4px;
+	z-index: 20;
+	display: none;
+}
+.menu.open .menu-list { display: block; }
+.menu-item {
+	display: block;
+	width: 100%;
+	text-align: left;
+	padding: 6px 10px;
+	border: none;
+	background: none;
+	color: var(--app-text);
+	font: inherit;
+	font-size: 13px;
+	border-radius: var(--app-radius-sm);
+	cursor: pointer;
+}
+.menu-item:hover { background: var(--app-surface); }
+.menu-item small { color: var(--app-text-3); margin-left: 6px; }
+
+/* Shared-with-chat bar */
+.share-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 10px;
+	margin-bottom: 8px;
+	border: 1px solid var(--app-border);
+	border-radius: var(--app-radius);
+	background: var(--app-surface);
+	font-size: 12px;
+	color: var(--app-text-2);
+	flex-shrink: 0;
+}
+input[type="checkbox"] { accent-color: var(--app-accent-bg); cursor: pointer; }
+
+/* Toast */
+.toast {
+	position: fixed;
+	top: 12px;
+	left: 50%;
+	transform: translateX(-50%);
+	background: var(--app-text);
+	color: var(--app-bg);
+	padding: 8px 16px;
+	border-radius: var(--app-radius);
+	font-size: 13px;
+	opacity: 0;
+	transition: opacity 0.2s;
+	pointer-events: none;
+	z-index: 100;
+	max-width: calc(100% - 24px);
+}
+.toast.show { opacity: 1; }
+
+/* States */
+.loading, .empty, .error-msg { text-align: center; padding: 32px; color: var(--app-text-3); }
+.error-msg { color: var(--app-bad); }
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}

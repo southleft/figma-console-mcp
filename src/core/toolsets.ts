@@ -51,14 +51,15 @@ export const CORE_TOOLS = [
 	"figma_lint_design",
 ];
 
-/** Called by MCP Apps UIs (only registered when ENABLE_MCP_APPS=true). */
-export const APP_TOOLS = ["ds_dashboard_refresh", "token_browser_refresh"];
+/** Called by MCP Apps UIs (registered unless ENABLE_MCP_APPS=false). */
+export const APP_TOOLS = ["ds_dashboard_refresh", "token_browser_refresh", "token_browser_export"];
 
 /**
- * Tools that open an MCP App. Setting ENABLE_MCP_APPS=true is the opt-in, so they're
- * core when it's on: a host renders an app only for a tool it saw in tools/list with
- * `_meta.ui`, so enabling the toolset later (or running the tool through figma_call)
- * wouldn't show the app in clients that don't refresh their tool list.
+ * Tools that open an MCP App. They're core whenever the apps are registered: a host
+ * renders an app only for a tool it saw in tools/list with `_meta.ui`, so enabling a
+ * toolset later (or running the tool through figma_call) wouldn't show the app in
+ * clients that don't refresh their tool list. Clients that can't render apps don't
+ * see them at all (see mcp-apps.ts).
  */
 export const APP_LAUNCHER_TOOLS = ["figma_browse_tokens", "figma_audit_design_system"];
 
@@ -76,7 +77,6 @@ export const TOOLSETS: Record<string, Toolset> = {
 			"figma_analyze_component_set",
 			"figma_get_styles",
 			"figma_get_token_values",
-			"figma_browse_tokens",
 			"figma_take_screenshot",
 			"figma_get_design_changes",
 			"figma_get_design_system_kit",
@@ -134,7 +134,6 @@ export const TOOLSETS: Record<string, Toolset> = {
 			"figma_audit_component_accessibility",
 			"figma_scan_code_accessibility",
 			"figma_audit_design_system_report",
-			"figma_audit_design_system",
 			"figma_get_library_analytics",
 		],
 	},
@@ -246,7 +245,9 @@ export const TOOLSETS: Record<string, Toolset> = {
 export function toolsetOf(name: string): string | undefined {
 	// MCP Apps refresh tools are called by the apps' own UI; they stay on when the apps are enabled.
 	if (CORE_TOOLS.includes(name) || name === "figma_enable_toolsets" || name === "figma_call" || APP_TOOLS.includes(name)) return "core";
-	if (APP_LAUNCHER_TOOLS.includes(name) && process.env.ENABLE_MCP_APPS === "true") return "core";
+	// Registered only when the apps aren't switched off (see mcp-apps.ts), and then
+	// listed to app-capable clients without enabling a toolset first.
+	if (APP_LAUNCHER_TOOLS.includes(name)) return "core";
 	for (const [set, t] of Object.entries(TOOLSETS)) if (t.tools.includes(name)) return set;
 	return undefined;
 }
