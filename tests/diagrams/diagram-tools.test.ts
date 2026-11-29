@@ -298,6 +298,24 @@ describe("generate", () => {
 		expect(fake.zoomCalls).toHaveLength(1);
 	});
 
+	it("parallel calls draw one at a time, so each lands beside the previous instead of on top of it", async () => {
+		const fake = new FakeFigJam({ fileKey: "file-a" });
+		const { call } = setup({ fake });
+		// Found live: six diagrams generated at once landed at two x positions, overlapping.
+		const rs = await Promise.all([1, 2, 3].map((i) => call({ mermaid: CHAIN, title: `D${i}` })));
+		for (const r of rs) expect(r.isError).toBe(false);
+		const boxes = rs.map((r) => r.data.bounds as { x: number; y: number; width: number; height: number });
+		for (let i = 0; i < boxes.length; i++)
+			for (let j = i + 1; j < boxes.length; j++) {
+				const a = boxes[i], b = boxes[j];
+				const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+				expect(overlap).toBe(false);
+			}
+		// A dry run doesn't wait for drawing calls.
+		const dry = await call({ mermaid: CHAIN, dryRun: true });
+		expect(dry.isError).toBe(false);
+	});
+
 	it("shapes come out exactly as planned (FigJam doesn't grow them), so a plain build takes two passes", async () => {
 		const fake = new FakeFigJam({ fileKey: "file-a" });
 		const { call, connector } = setup({ fake });

@@ -71,6 +71,12 @@ export interface FakeFigJamOptions {
 	/** A different route than predictRoute, per connector (simulates FigJam routing differently). */
 	routeOverride?: (c: FakeNode) => Point[] | null;
 	exportFails?: (c: FakeNode) => boolean;
+	/** The export never settles, as FigJam's sometimes doesn't for freshly built connectors (found live). */
+	exportHangs?: (c: FakeNode) => boolean;
+	/** loadFontAsync never settles for this font. */
+	fontLoadHangs?: (f: FontName) => boolean;
+	/** Real-time cap for the script's timers with a delay (default 50 ms), so a stall test doesn't wait out the budget. */
+	timerCapMs?: number;
 	/** Export a stroked centerline (an older SVG shape) instead of FigJam's outlined fills. */
 	exportStrokedCenterline?: boolean;
 	/** Called before each export resolves (e.g. to advance a fake clock: a slow export). */
@@ -542,6 +548,7 @@ export class FakeNode {
 
 	async exportAsync(settings: { format: string }): Promise<string> {
 		this.fj.call("exportAsync", this);
+		if (this.fj.opts.exportHangs?.(this)) return new Promise<string>(() => {});
 		if (this.fj.opts.exportFails?.(this)) throw new Error("export failed");
 		if (settings.format !== "SVG_STRING") throw new Error("unsupported format");
 		this.fj.opts.onExport?.(this);
@@ -1153,6 +1160,7 @@ export class FakeFigJam {
 			async loadFontAsync(f: FontName) {
 				fj.call("loadFontAsync", null);
 				fj.loadCalls.push({ ...f });
+				if (fj.opts.fontLoadHangs?.(f)) return new Promise<void>(() => {});
 				const id = `${f.family}/${f.style}`;
 				if ((fj.opts.fontFailures ?? []).includes(id) || f.family === CONNECTOR_DEFAULT_FONT.family) throw new Error(`Font not available: ${id}`);
 				fj.loaded.add(id);
@@ -1178,7 +1186,15 @@ export class FakeFigJam {
 		const refused = sandboxRefusal(code);
 		if (refused) throw new SyntaxError(refused);
 		const fj = this;
-		const fakeSetTimeout = (cb: () => void) => {
+		// A zero-delay timer is a yield: it runs on the next microtask so yields stay observable and fast.
+		// A timer with a delay guards an await (the scripts' within()): it fires in real time, capped, so
+		// work that settles normally always wins and a promise that never settles loses quickly.
+		const fakeSetTimeout = (cb: () => void, ms?: number) => {
+			if (ms !== undefined && ms > 0) {
+				const t = setTimeout(cb, Math.min(ms, fj.opts.timerCapMs ?? 50));
+				if (typeof (t as { unref?: () => void }).unref === "function") (t as { unref: () => void }).unref();
+				return t;
+			}
 			fj.timeoutCalls++;
 			void Promise.resolve().then(cb);
 			return 0;

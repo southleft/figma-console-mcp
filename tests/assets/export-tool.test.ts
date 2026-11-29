@@ -242,7 +242,8 @@ describe("files (Local Mode, real filesystem)", () => {
 		// A re-run where every file already exists is a no-op, not a failed call (live-found 2026-11-28).
 		const rerun = await tool({ nodeIds: [a.id, b2.id], format: "SVG", outputDir: dir });
 		expect(rerun.isError).toBeFalsy();
-		expect(body(rerun)).toMatchObject({ success: false, totals: { assets: 0 }, hint: expect.stringContaining("2 files already exist") });
+		// success agrees with isError: nothing went wrong, everything was already there.
+		expect(body(rerun)).toMatchObject({ success: true, totals: { assets: 0 }, hint: expect.stringContaining("2 files already exist") });
 		const again = body(await tool({ nodeIds: [a.id], format: "SVG", outputDir: dir, overwrite: true }));
 		expect(again.success).toBe(true);
 		expect(spyFs.writeReplace).toHaveBeenCalledTimes(1);

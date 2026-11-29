@@ -209,6 +209,26 @@ describe("TEXT", () => {
 		const synonym = planMapping(ctx([text("Title")]), code([strProp("heading")]), OPTS);
 		expect(find(synonym.bindings, "string", "Title")).toMatchObject({ codeProp: "heading", how: "synonym" });
 
+		// "titleText" names the text of `title`; it claims title before a nested link's "text" can take it
+		// through the label/text/title synonyms (found live on an Alert component).
+		const suffixed = planMapping(
+			ctx([text("titleText"), text("Body Text")], [
+				{
+					path: [],
+					name: "Text Link",
+					depth: 1,
+					type: "INSTANCE",
+					isExposedInstance: true,
+					exposedProps: [{ name: "text#9:1", base: "text", type: "TEXT", defaultValue: "Learn more" }],
+				} as FigmaDescendant,
+			]),
+			code([strProp("title"), strProp("body")]),
+			OPTS,
+		);
+		expect(find(suffixed.bindings, "string", "titleText")).toMatchObject({ codeProp: "title", how: "string" });
+		expect(find(suffixed.bindings, "string", "Body Text")).toMatchObject({ codeProp: "body", how: "string" });
+		expect(suffixed.bindings.some((b) => b.kind === "string" && b.codeProp === "title" && b.figma.via)).toBe(false);
+
 		const unmapped = planMapping(ctx([text("Caption Text")]), code([strProp("label"), strProp("placeholder")]), OPTS);
 		expect(unmapped.unmatchedFigma).toContainEqual({ name: "Caption Text", type: "TEXT", reason: "no string prop for this text" });
 		expect(unmapped.unmatchedCode).toEqual([
