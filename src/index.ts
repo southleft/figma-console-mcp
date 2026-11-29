@@ -28,6 +28,22 @@ import { registerVersionTools } from "./core/version-tools.js";
 import { registerAnnotationTools } from "./core/annotation-tools.js";
 import { registerDeepComponentTools } from "./core/deep-component-tools.js";
 import { registerDesignSystemTools } from "./core/design-system-tools.js";
+import { registerCloudMcpApps } from "./apps/shared/register-cloud.js";
+// Built by `npm run build:apps` (run before deploy); Wrangler bundles .html as text.
+import tokenBrowserHtml from "../dist/apps/token-browser/mcp-app.html";
+import dashboardHtml from "../dist/apps/design-system-dashboard/mcp-app.html";
+
+/** The file the paired plugin has open, as a Figma URL, or null. */
+async function relayFileUrl(stub: { fetch(url: string): Promise<Response> }): Promise<string | null> {
+	try {
+		const res = await stub.fetch("https://relay/relay/status");
+		const status = (await res.json()) as { connected?: boolean; fileInfo?: { fileKey?: string | null; fileName?: string } | null };
+		if (!status.connected || !status.fileInfo?.fileKey) return null;
+		return `https://www.figma.com/design/${status.fileInfo.fileKey}/${encodeURIComponent(status.fileInfo.fileName ?? "file")}`;
+	} catch {
+		return null;
+	}
+}
 import { registerLibraryTools, registerLibraryVariableTools } from "./core/library-tools.js";
 import { registerDiagnoseTool } from "./core/diagnose-tool.js";
 import { withToolIdentity } from "./core/identity.js";
@@ -974,6 +990,21 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 			getCloudDesktopConnector, // bridge-first variable resolution (works on any plan)
 		);
 
+		// MCP Apps (Token Browser, Design System Dashboard) plus the plain audit
+		// report. The "current file" is the paired plugin's file, from the relay.
+		registerCloudMcpApps(this.server, {
+			enableMcpApps: (this.env as unknown as { ENABLE_MCP_APPS?: string }).ENABLE_MCP_APPS,
+			resolveCurrentFileUrl: async () => {
+				const relayDoId = await this.ctx.storage.get<string>('relayDoId');
+				if (!relayDoId) return null;
+				const env = this.env as unknown as Env;
+				return relayFileUrl(env.PLUGIN_RELAY.get(env.PLUGIN_RELAY.idFromString(relayDoId)));
+			},
+			getFigmaAPI: async () => await this.getFigmaAPI(),
+			getDesktopConnector: getCloudDesktopConnector,
+			html: { tokenBrowser: async () => tokenBrowserHtml, dashboard: async () => dashboardHtml },
+		});
+
 		// Register Library Tools (key-based component inspection across shared libraries)
 		registerLibraryTools(this.toolServer, async () => await this.getFigmaAPI());
 
@@ -998,9 +1029,6 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 			// on every call, which sent users chasing a problem they didn't have.)
 			getTokenState: () => ({ hasToken: true }),
 		});
-
-		// Note: MCP Apps (Token Browser, Dashboard) are registered in local.ts only
-		// They require Node.js file system APIs that don't work in Cloudflare Workers
 
 		// Behavior hints (read-only / destructive / idempotent) for every tool.
 		applyToolAnnotations(this.server);
@@ -1463,6 +1491,16 @@ export default {
 				{ isRemoteMode: true },
 				getCloudDesktopConnector, // bridge-first variable resolution (works on any plan)
 			);
+
+			// MCP Apps plus the plain audit report (see the stateful path above).
+			registerCloudMcpApps(statelessServer, {
+				enableMcpApps: (env as unknown as { ENABLE_MCP_APPS?: string }).ENABLE_MCP_APPS,
+				// Already read from the relay for this request (above).
+				resolveCurrentFileUrl: async () => cloudFileUrlCache,
+				getFigmaAPI: async () => statelessApi,
+				getDesktopConnector: getCloudDesktopConnector,
+				html: { tokenBrowser: async () => tokenBrowserHtml, dashboard: async () => dashboardHtml },
+			});
 
 			registerLibraryTools(statelessServer as unknown as ToolServer, async () => statelessApi);
 

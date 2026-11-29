@@ -916,63 +916,45 @@ claude mcp add --transport http figma-console-shared http://127.0.0.1:9300/mcp
 
 ---
 
-## 🧩 MCP Apps (Experimental)
+## 🧩 MCP Apps
 
-Figma Console MCP includes support for **MCP Apps** — rich interactive UI experiences that render directly inside any MCP client that supports the [MCP Apps protocol extension](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps). Built with the official [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) SDK.
+Figma Console MCP includes two **MCP Apps**: interactive pages that render inside the chat in any client that supports the [MCP Apps extension](https://modelcontextprotocol.io/extensions/apps/overview), such as Claude, ChatGPT, VS Code and Goose ([client support](https://modelcontextprotocol.io/extensions/client-matrix)). They're built with the official [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) SDK and take on the chat's light or dark theme, colors and fonts.
 
-> **What are MCP Apps?** Traditional MCP tools return text or images to the AI. MCP Apps go further — they render interactive HTML interfaces inline in the chat, allowing users to browse, filter, and interact with data directly without consuming AI context.
+> **What are MCP Apps?** Traditional MCP tools return text or images to the AI. MCP Apps render an interactive page in the chat, so you can browse and act on data without the AI reading all of it.
 
 ### Token Browser
 
-An interactive design token explorer.
+**Usage:** Ask to "browse the design tokens" while connected to a Figma file.
 
-**Usage:** Ask Claude to "browse the design tokens" or "show me the design tokens" while connected to a Figma file.
-
-**Features:**
-- Browse all tokens organized by collection with expandable sections
-- Filter by type (Colors, Numbers, Strings) and search by name/description
-- Per-collection mode columns (Light, Dark, Custom) matching Figma's Variables panel
-- Color swatches, alias resolution, and click-to-copy on any value
-- Works without Enterprise plan via Desktop Bridge (local mode)
+- Tokens by collection, with a column per mode (Light, Dark, …) as in Figma's Variables panel
+- Filter by type, search by name or description, click any name or value to copy it
+- Color swatches and alias resolution
+- **Download** as DTCG JSON, CSS custom properties, Tailwind v4, SCSS, TypeScript or flat JSON, using the same exporter as `figma_export_tokens`
+- **Share with the chat:** check tokens and the AI sees them on your next message
+- Full screen in hosts that support it
 
 ### Design System Dashboard
 
-A Lighthouse-style health scorecard that audits your design system across six categories.
+**Usage:** Ask to "audit the design system" while connected to a Figma file.
 
-**Usage:** Ask Claude to "audit the design system" or "show me design system health" while connected to a Figma file.
+- Overall score (0–100) and six category gauges: Naming, Tokens, Components, Accessibility, Consistency, Coverage
+- Findings with details, examples and how each one gets fixed
+- **Ask to fix:** sends the finding, its examples and the suggested approach to the chat as your message
+- **Open in Figma** for components and other nodes a finding names
+- **Share with the chat:** check findings and the AI sees them on your next message
+- Refresh re-runs the audit without using AI context; full screen in hosts that support it
 
-**Features:**
-- Overall weighted score (0–100) with six category gauges: Naming, Tokens, Components, Accessibility, Consistency, Coverage
-- Expandable category sections with individual findings, severity indicators, and actionable details
-- Diagnostic locations linking findings to specific variables, components, or collections
-- Tooltips explaining each check's purpose and scoring criteria
-- Refresh button to re-run the audit without consuming AI context
-- Pure scoring engine with no external dependencies — all analysis runs locally
+**No MCP Apps support? Same audit, plain tool:** `figma_audit_design_system_report` runs the identical scoring engine and returns the report as data — summary by default, per-category drill-down via `category`, full JSON via `format: "full"` — with a remediation section stating which findings this MCP can fix (`design`), which need a design decision first (`design-assisted`), and which need human design work (`manual`). Works in every MCP client; results cache for 5 minutes (`forceRefresh` to re-crawl).
 
-**No MCP Apps support? Same audit, plain tool:** `figma_audit_design_system_report` runs the identical scoring engine and returns the report as data — summary by default, per-category drill-down via `category`, full JSON via `format: "full"` — with a remediation section stating which findings this MCP can fix (`design`), which need a design decision first (`design-assisted`), and which need human design work (`manual`). Works in every MCP client with no `ENABLE_MCP_APPS` flag; results cache for 5 minutes (`forceRefresh` to re-crawl).
+**Enabling MCP Apps:** they're on by default in Local and Cloud Mode. Their tools are listed only to clients that can render apps, so other clients don't pay for them. Set `ENABLE_MCP_APPS=false` to turn them off, or `always` for a host that renders apps without declaring the extension. (`"ENABLE_MCP_APPS": "true"` in older setup examples still works and means the default.)
 
-**Enabling MCP Apps:**
+### MCP Apps Roadmap
 
-MCP Apps are enabled by default in the setup configurations above (via `"ENABLE_MCP_APPS": "true"`). If you set up before v1.10.0 and don't have this in your config, add it to your `env` section:
+- **Code Connect Coverage** — the `figma_audit_code_connect` report as a browsable table: which components are mapped, which have drifted, and the likely code counterpart for each gap
+- **Parity Diff** — `figma_check_design_parity` results side by side, Figma and code, with each discrepancy linked to its node
+- **Import Drift Report** — after `figma_import_html`, the values that didn't match a token, grouped so they can be added to the system or fixed in code
 
-```json
-"env": {
-  "FIGMA_ACCESS_TOKEN": "figd_YOUR_TOKEN_HERE",
-  "ENABLE_MCP_APPS": "true"
-}
-```
-
-> **Note:** MCP Apps require an MCP client with [ext-apps protocol](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps) support (e.g. Claude Desktop). This feature is experimental and the protocol may evolve.
-
-### Future MCP Apps Roadmap
-
-Planned MCP Apps:
-
-- **Component Gallery** — Visual browser for searching and previewing components with variant exploration
-- **Style Inspector** — Interactive panel for exploring color, text, and effect styles with live previews
-- **Variable Diff Viewer** — Side-by-side comparison of token values across modes and branches
-
-The architecture supports adding new apps with minimal boilerplate — each app is a self-contained module with its own server-side tool registration and client-side UI.
+See [MCP Apps](https://docs.figma-console-mcp.southleft.com/mcp-apps) for details.
 
 ---
 

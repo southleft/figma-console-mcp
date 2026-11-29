@@ -1,4 +1,4 @@
-import { APP_TOOLS, CORE_TOOLS, TOOLSETS, parseToolsetsEnv, toolsetOf } from "../src/core/toolsets";
+import { APP_LAUNCHER_TOOLS, APP_TOOLS, CORE_TOOLS, TOOLSETS, parseToolsetsEnv, toolsetOf } from "../src/core/toolsets";
 import { TOOL_KINDS } from "../src/core/tool-annotations";
 
 describe("toolsets", () => {
@@ -15,7 +15,7 @@ describe("toolsets", () => {
 		expect(missing).toEqual([]);
 	});
 	it("lists only real tools", () => {
-		const all = [...CORE_TOOLS, ...APP_TOOLS, ...Object.values(TOOLSETS).flatMap((s) => s.tools)];
+		const all = [...CORE_TOOLS, ...APP_TOOLS, ...APP_LAUNCHER_TOOLS, ...Object.values(TOOLSETS).flatMap((s) => s.tools)];
 		expect(all.filter((t) => !TOOL_KINDS[t])).toEqual([]);
 	});
 	it("parses FIGMA_TOOLSETS", () => {
@@ -175,5 +175,24 @@ describe("figma_enable_toolsets names the tools figma_call refuses", () => {
 		const enable = setup({ figma_export_tokens: true, figma_create_variable: false });
 		const res = await enable(["variables"]);
 		expect(res.note).toContain("figma_export_tokens can delete or overwrite, so it can't run through figma_call. Call it by name; if your client doesn't list it,");
+	});
+});
+
+describe("MCP Apps launchers", () => {
+	afterEach(() => resetEnabledToolsets());
+	it("are core, so app-capable clients see them with the default toolsets", () => {
+		const reg: Record<string, any> = {};
+		for (const n of ["figma_browse_tokens", "figma_audit_design_system", "token_browser_refresh", "ds_dashboard_refresh", "figma_audit_design_system_report"])
+			reg[n] = { enabled: true, enable() {}, disable() {} };
+		applyToolsets({ _registeredTools: reg }, new Set(["core"]));
+		for (const n of ["figma_browse_tokens", "figma_audit_design_system", "token_browser_refresh", "ds_dashboard_refresh"]) expect(reg[n].enabled).toBe(true);
+		// The plain-data report is not an app launcher; it stays in parity.
+		expect(reg.figma_audit_design_system_report.enabled).toBe(false);
+	});
+	it("aren't listed in any toolset's catalog", () => {
+		for (const t of ["figma_browse_tokens", "figma_audit_design_system"]) {
+			expect(toolsetOf(t)).toBe("core");
+			for (const set of Object.values(TOOLSETS)) expect(set.tools).not.toContain(t);
+		}
 	});
 });

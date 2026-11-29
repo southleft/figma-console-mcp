@@ -12,9 +12,6 @@
  *   3. ds_dashboard_refresh returns full JSON → UI renders
  */
 
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
 	RESOURCE_MIME_TYPE,
 	registerAppResource,
@@ -25,21 +22,29 @@ import { z } from "zod";
 import { scoreDesignSystem } from "./scoring/engine.js";
 import { describeFixability, getRemediation } from "./scoring/remediation.js";
 import type { DashboardData, DesignSystemRawData } from "./scoring/types.js";
+import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 
 const DASHBOARD_URI = "ui://figma-console/design-system-dashboard";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 // Shared state
-let lastFileUrl: string | undefined;
+/**
+ * The file each server's dashboard last audited, so the app's refresh shows the
+ * same file. Per server, not per module: in Cloud Mode one Worker isolate
+ * serves many sessions, and a module-level value would cross between them.
+ */
+const lastFileUrlByServer = new WeakMap<object, string>();
+function rememberFile(server: object, url: string | null | undefined): void {
+	if (url) lastFileUrlByServer.set(server, url);
+}
 
 /**
  * Register the Design System Dashboard MCP App with the server.
  *
  * @param server - The MCP server instance
  * @param getDesignSystemData - Function to fetch raw design system data from Figma
- * @param getCurrentUrl - Optional function to get the current browser URL (for lastFileUrl tracking)
+ * @param getCurrentUrl - The current file's URL, remembered per server so the refresh shows the audited file
+ * @param loadHtml - Returns the app's HTML (defaults to the built file on disk)
  */
 export function registerDesignSystemDashboardApp(
 	server: McpServer,
@@ -48,6 +53,7 @@ export function registerDesignSystemDashboardApp(
 		forceRefresh?: boolean,
 	) => Promise<DesignSystemRawData>,
 	getCurrentUrl?: () => string | null,
+	loadHtml: AppHtmlLoader = builtAppHtml("design-system-dashboard"),
 ): void {
 	// Tool: fetches + scores data, returns SHORT summary to LLM
 	registerAppTool(
@@ -72,10 +78,11 @@ export function registerDesignSystemDashboardApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				// Track the actual URL used (explicit or current browser URL)
-				// This ensures ds_dashboard_refresh uses the correct file
-				lastFileUrl = fileUrl || getCurrentUrl?.() || undefined;
 				const data = await getDesignSystemData(fileUrl);
+				// Record the file after the fetch: in Cloud Mode the fetch is what
+				// looks up the paired file, so getCurrentUrl is current only now.
+				// ds_dashboard_refresh then shows this same file.
+				rememberFile(server, fileUrl || getCurrentUrl?.());
 				const scored = scoreDesignSystem(data);
 
 				const categorySummaries = scored.categories
@@ -99,7 +106,7 @@ export function registerDesignSystemDashboardApp(
 					content: [
 						{
 							type: "text" as const,
-							text: `Design System: ${fileName}. Health: ${scored.overall}/100 — ${scored.status}. ${categorySummaries}.${unavailableNote}${sourceNote} The dashboard UI is now showing detailed results. For finding-by-finding detail and what this MCP can auto-fix, call figma_audit_design_system_report (results are cached — no re-crawl).`,
+							text: `Design System: ${fileName}. Health: ${scored.overall}/100 — ${scored.status}. ${categorySummaries}.${unavailableNote}${sourceNote} The dashboard UI is now showing detailed results. For finding-by-finding detail and what this MCP can auto-fix, call figma_audit_design_system_report (within a session, results are cached for 5 minutes, so it doesn't re-crawl).`,
 						},
 					],
 				};
@@ -142,15 +149,25 @@ export function registerDesignSystemDashboardApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				const url = fileUrl || lastFileUrl;
+				const url = fileUrl || lastFileUrlByServer.get(server);
 				const data = await getDesignSystemData(url);
 				const scored = scoreDesignSystem(data);
+				// The UI offers "Ask to fix" and "Open in Figma", so it needs each
+				// finding's remediation and the file's URL.
+				const withRemediation = {
+					...scored,
+					fileUrl: fileUrlBase(url || getCurrentUrl?.()),
+					categories: scored.categories.map((c) => ({
+						...c,
+						findings: c.findings.map((f) => ({ ...f, remediation: getRemediation(f.id) })),
+					})),
+				};
 
 				return {
 					content: [
 						{
 							type: "text" as const,
-							text: JSON.stringify(scored),
+							text: JSON.stringify(withRemediation),
 						},
 					],
 				};
@@ -195,19 +212,15 @@ export function registerDesignSystemDashboardApp(
 			description:
 				"Interactive dashboard for evaluating design system health and AI-readiness",
 		},
-		async () => {
-			const htmlPath = resolve(__dirname, "mcp-app.html");
-			const html = await readFile(htmlPath, "utf-8");
-			return {
-				contents: [
-					{
-						uri: DASHBOARD_URI,
-						mimeType: RESOURCE_MIME_TYPE,
-						text: html,
-					},
-				],
-			};
-		},
+		async () => ({
+			contents: [
+				{
+					uri: DASHBOARD_URI,
+					mimeType: RESOURCE_MIME_TYPE,
+					text: await loadHtml(),
+				},
+			],
+		}),
 	);
 }
 
@@ -282,8 +295,8 @@ export function registerDesignSystemAuditTool(
 		},
 		async ({ fileUrl, format, category, forceRefresh }) => {
 			try {
-				lastFileUrl = fileUrl || getCurrentUrl?.() || lastFileUrl;
 				const data = await getDesignSystemData(fileUrl, forceRefresh);
+				rememberFile(server, fileUrl || getCurrentUrl?.());
 				const scored = scoreDesignSystem(data);
 
 				const clampFinding = (f: any) => ({

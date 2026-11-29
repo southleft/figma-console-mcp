@@ -8,6 +8,6 @@
 		"declarationMap": true,
 		"sourceMap": true
 	},
-	"include": ["src/local.ts", "src/core/**/*.ts", "src/browser/base.ts", "src/browser/local.ts", "src/apps/**/server.ts"],
+	"include": ["src/local.ts", "src/core/**/*.ts", "src/browser/base.ts", "src/browser/local.ts", "src/apps/**/server.ts", "src/apps/shared/data.ts", "src/apps/shared/server.ts", "src/apps/shared/urls.ts"],
 	"exclude": ["src/index.ts", "src/browser/cloudflare.ts", "src/test-browser.ts", "src/core/cloud-websocket-relay.ts", "src/core/cloud-websocket-connector.ts", "node_modules", "dist"]
 }

@@ -1,20 +1,22 @@
 /**
  * Token Browser MCP App - Server Registration
  *
- * Registers tools and resource for the Token Browser MCP App.
- * Uses the official @modelcontextprotocol/ext-apps helpers for proper
- * MCP Apps protocol compatibility with Claude Desktop.
+ * Registers tools and resource for the Token Browser MCP App, with the
+ * official @modelcontextprotocol/ext-apps helpers.
  *
  * Data flow:
  *   1. LLM calls figma_browse_tokens → server fetches + caches data,
  *      returns SHORT summary to LLM (avoids context exhaustion)
  *   2. UI opens, connects, calls token_browser_refresh (app-only visibility)
  *   3. token_browser_refresh returns full JSON → UI renders
+ *   4. The UI's Download menu calls token_browser_export (app-only), which
+ *      formats the same data with the token exporter behind figma_export_tokens
+ *
+ * The full data goes through an app-only tool rather than the launcher's
+ * structuredContent on purpose: some hosts pass structuredContent to the
+ * model too, and a large file's tokens run to hundreds of kilobytes.
  */
 
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
 	RESOURCE_MIME_TYPE,
 	registerAppResource,
@@ -22,25 +24,27 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
+import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
+
+export type { TokenBrowserData } from "./export.js";
 
 const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 /**
  * Register the Token Browser MCP App with the server.
  *
- * @param server - The MCP server instance
+ * @param server - The MCP server instance (v2 locally, v1 in Cloud Mode)
  * @param getVariablesHandler - Function to fetch variables data
+ * @param getCurrentUrl - The active file's URL, remembered at launch so the
+ *   app's refresh shows the same file even if another file becomes active
+ * @param loadHtml - Returns the app's HTML (defaults to the built file on disk)
  */
 export function registerTokenBrowserApp(
 	server: McpServer,
-	getVariablesHandler: (fileUrl?: string) => Promise<{
-		variables: any[];
-		collections: any[];
-		[key: string]: any;
-	}>,
+	getVariablesHandler: (fileUrl?: string) => Promise<TokenBrowserData>,
+	getCurrentUrl?: () => string | null,
+	loadHtml: AppHtmlLoader = builtAppHtml("token-browser"),
 ): void {
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
@@ -52,7 +56,7 @@ export function registerTokenBrowserApp(
 		{
 			title: "Browse Design Tokens",
 			description:
-				"Open an interactive browser to explore design tokens (variables) from a Figma file. Shows tokens organized by collection with search, filtering, and mode switching. Data is displayed in the UI — do not attempt to list or describe the tokens in chat.",
+				"Open an interactive browser to explore design tokens (variables) from a Figma file. Shows tokens organized by collection with search, filtering, and mode switching; the user can download them as DTCG, CSS, Tailwind, SCSS, TypeScript or JSON, and share selected tokens with you. Data is displayed in the UI — do not attempt to list or describe the tokens in chat.",
 			inputSchema: {
 				fileUrl: z
 					.string()
@@ -68,8 +72,10 @@ export function registerTokenBrowserApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				lastFileUrl = fileUrl;
 				const result = await getVariablesHandler(fileUrl);
+				// Record the file after the fetch: in Cloud Mode the fetch is what
+				// looks up the paired file, so getCurrentUrl is current only now.
+				lastFileUrl = fileUrl || getCurrentUrl?.() || lastFileUrl;
 
 				const varCount = result.variables?.length || 0;
 				const colCount = result.collections?.length || 0;
@@ -131,8 +137,14 @@ export function registerTokenBrowserApp(
 			try {
 				const url = fileUrl || lastFileUrl;
 				const result = await getVariablesHandler(url);
+				const resolvedUrl = url || getCurrentUrl?.() || undefined;
 				return {
-					content: [{ type: "text" as const, text: JSON.stringify(result) }],
+					content: [
+						{
+							type: "text" as const,
+							text: JSON.stringify({ ...result, fileUrl: fileUrlBase(resolvedUrl) }),
+						},
+					],
 				};
 			} catch (error) {
 				const errorMessage =
@@ -154,6 +166,39 @@ export function registerTokenBrowserApp(
 		},
 	);
 
+	// Tool: formats the tokens for the UI's Download menu (app-only)
+	registerAppTool(
+		server,
+		"token_browser_export",
+		{
+			title: "Token Browser Export",
+			description: "Format the browsed tokens for download (called from MCP App UI)",
+			inputSchema: {
+				format: z.enum(TOKEN_BROWSER_EXPORT_FORMATS).describe("Output format."),
+			},
+			_meta: {
+				ui: {
+					resourceUri: TOKEN_BROWSER_URI,
+					visibility: ["app"],
+				},
+			},
+		},
+		async ({ format }) => {
+			try {
+				const data = await getVariablesHandler(lastFileUrl);
+				const url = lastFileUrl || getCurrentUrl?.() || undefined;
+				const out = exportTokenBrowserData(data, format, fileKeyOf(url));
+				return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
+			} catch (error) {
+				const errorMessage = error instanceof Error ? error.message : String(error);
+				return {
+					content: [{ type: "text" as const, text: JSON.stringify({ error: errorMessage, files: [], warnings: [] }) }],
+					isError: true,
+				};
+			}
+		},
+	);
+
 	// Resource: serves the Vite-built HTML
 	registerAppResource(
 		server,
@@ -163,18 +208,14 @@ export function registerTokenBrowserApp(
 			description:
 				"Interactive browser for exploring Figma design tokens and variables",
 		},
-		async () => {
-			const htmlPath = resolve(__dirname, "mcp-app.html");
-			const html = await readFile(htmlPath, "utf-8");
-			return {
-				contents: [
-					{
-						uri: TOKEN_BROWSER_URI,
-						mimeType: RESOURCE_MIME_TYPE,
-						text: html,
-					},
-				],
-			};
-		},
+		async () => ({
+			contents: [
+				{
+					uri: TOKEN_BROWSER_URI,
+					mimeType: RESOURCE_MIME_TYPE,
+					text: await loadHtml(),
+				},
+			],
+		}),
 	);
 }

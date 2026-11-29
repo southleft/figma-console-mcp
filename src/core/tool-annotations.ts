@@ -118,6 +118,7 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
 	ds_dashboard_refresh: "read",
 	figma_browse_tokens: "read",
 	token_browser_refresh: "read",
+	token_browser_export: "read",
 
 	// ── Version history & comments ───────────────────────────────────────────
 	figma_get_file_versions: "read",
