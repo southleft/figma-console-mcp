@@ -326,7 +326,7 @@ List every Figma file that currently has the Desktop Bridge plugin open, and sho
 figma_list_open_files()
 ```
 
-**Returns:** `activeFileKey`, `targetLocked` (whether `figma_navigate({ lock: true })` has pinned the target), and a `files` array with each file's `fileName`, `fileKey`, `currentPage`, `isActive`, and URL. Use the file keys with `figma_execute({ fileKey })` or `figma_execute_across_files({ fileKeys })`, and `figma_navigate` to switch the active file.
+**Returns:** `activeFileKey`, `targetLocked` (whether `figma_navigate({ lock: true })` has pinned the target), and a `files` array with each file's `fileName`, `fileKey`, `currentPage`, `isActive`, `editorType` (`figma` for Design, `figjam`, `slides` or `dev`) and URL (`/board/` for FigJam, `/slides/` for Slides). Variable and library tools only work in Design files. Use the file keys with `figma_execute({ fileKey })` or `figma_execute_across_files({ fileKeys })`, and `figma_navigate` to switch the active file.
 
 ---
 

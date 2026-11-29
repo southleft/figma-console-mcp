@@ -5,6 +5,12 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, and `figma_get_status` builds the active file's URL the same way, so a board can't be mistaken for a Design file.
+
 ## [2.3.1] - 2026-11-28
 
 A fix release for the team-library hang found while testing 2.3.0. Tested live in Figma Desktop: in two library files where Figma's team library had stopped answering (Altitude and CollegeTown), the variable listing and the SVG color-variable lookup gave up after 10 s and 15 s with the new messages; in files where it answered, they returned in milliseconds as before. Not run live: reading several libraries at once (none of the test files had libraries enabled), `figma_import_library_variable`'s deadline and the HTML import's overall limit, which the test suite covers. **No plugin re-import needed.**

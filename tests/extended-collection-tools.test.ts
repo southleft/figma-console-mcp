@@ -1,4 +1,4 @@
-import { buildExtendCode, buildResetOverrideCode } from "../src/core/extended-collection-tools";
+import { buildExtendCode, buildResetOverrideCode, registerExtendedCollectionTools } from "../src/core/extended-collection-tools";
 
 const run = (code: string, figma: any) => new Function("figma", `return (async () => { ${code} })();`)(figma);
 const lib = [{ key: "K1", name: "Brand", libraryName: "Core DS" }];
@@ -123,5 +123,38 @@ describe("listing when the library lookup fails", () => {
 		expect(r.local).toEqual([{ collectionId: "VC:local", name: "ButtonGroup" }]);
 		expect(r.available).toEqual([]);
 		expect(r.warning).toMatch(/library service unavailable/);
+	});
+});
+
+// FigJam has no figma.variables (checked live in a FigJam board 2026-11-28); Slides is assumed the
+// same, since the plugin skips variables there. A clear error, not a TypeError.
+describe("outside a Design file", () => {
+	it("treats a figma.variables that throws when read as missing", async () => {
+		const figma: any = { editorType: "figjam" };
+		Object.defineProperty(figma, "variables", { get() { throw new Error("not in this editor"); } });
+		expect((await run(buildExtendCode(undefined, undefined), figma)).error).toMatch(/^This is a FigJam file/);
+	});
+	it("the tools add a hint that names fileKey and figma_navigate", async () => {
+		const tools: Record<string, any> = {};
+		const server = { registerTool: (name: string, _cfg: unknown, h: any) => (tools[name] = h) };
+		const connector = { executeCodeViaUI: async (code: string) => ({ success: true, result: await run(code, { editorType: "slides" }) }) };
+		registerExtendedCollectionTools(server as any, async () => connector);
+		for (const [name, args] of [["figma_extend_library_collection", {}], ["figma_reset_variable_override", { collectionId: "VC:1", variableId: "V:1" }]] as const) {
+			const r = await tools[name](args);
+			const body = JSON.parse(r.content[0].text);
+			expect(r.isError).toBe(true);
+			expect(body.error).toMatch(/^This is a Slides file/);
+			expect(body.hint).toContain("fileKey");
+			expect(body.hint).toContain("figma_navigate");
+		}
+	});
+	it.each([
+		["figjam", "This is a FigJam file"],
+		["slides", "This is a Slides file"],
+	])("extend and reset in a %s file say to use a Design file", async (editorType, start) => {
+		for (const code of [buildExtendCode(undefined, undefined), buildExtendCode("K1", "X"), buildExtendCode(undefined, undefined, "VC:local"), buildResetOverrideCode("VC:ext", "V:1", undefined)]) {
+			const r = await run(code, { editorType });
+			expect(r.error).toBe(`${start}, and it has no variables or collections. Run this in a Figma Design file.`);
+		}
 	});
 });

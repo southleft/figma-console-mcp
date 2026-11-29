@@ -36,7 +36,9 @@ import {
 	FigmaAPI,
 	extractFileKey,
 	extractFigmaUrlInfo,
+	figmaFileUrl,
 	formatVariables,
+	openFileEntry,
 } from "./core/figma-api.js";
 import { registerFigmaAPITools } from "./core/figma-tools.js";
 import { registerDesignCodeTools } from "./core/design-code-tools.js";
@@ -502,7 +504,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			const pageIdParam = wsFileInfo.currentPageId
 				? `?node-id=${wsFileInfo.currentPageId.replace(/:/g, "-")}`
 				: "";
-			return `https://www.figma.com/design/${wsFileInfo.fileKey}/${encodeURIComponent(wsFileInfo.fileName || "Untitled")}${pageIdParam}`;
+			return `${figmaFileUrl(wsFileInfo.fileKey, wsFileInfo.fileName, wsFileInfo.editorType)}${pageIdParam}`;
 		}
 
 		return null;
@@ -1975,7 +1977,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_list_open_files",
 			{
 				description:
-					"List all Figma files currently connected via the Desktop Bridge plugin. Shows which files have the plugin open and which one is the active target for tool calls. Use figma_navigate to switch between files. WebSocket multi-client mode — each file with the Desktop Bridge plugin maintains its own connection.",
+					"List all Figma files currently connected via the Desktop Bridge plugin. Shows which files have the plugin open, each file's editorType (figma = Design, figjam, slides, dev) and which one is the active target for tool calls. Variable and library tools need a Design file. Use figma_navigate to switch between files. WebSocket multi-client mode — each file with the Desktop Bridge plugin maintains its own connection.",
 				inputSchema: z.object({}),
 			},
 			async () => {
@@ -2008,16 +2010,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									transport: "websocket",
 									activeFileKey,
 									targetLocked,
-									files: connectedFiles.map((f) => ({
-										fileName: f.fileName,
-										fileKey: f.fileKey,
-										currentPage: f.currentPage,
-										isActive: f.isActive,
-										connectedAt: f.connectedAt,
-										url: f.fileKey
-											? `https://www.figma.com/design/${f.fileKey}/${encodeURIComponent(f.fileName || "Untitled")}`
-											: undefined,
-									})),
+									files: connectedFiles.map(openFileEntry),
 									totalFiles: connectedFiles.length,
 									message:
 										connectedFiles.length === 1

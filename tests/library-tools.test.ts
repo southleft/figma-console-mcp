@@ -1100,3 +1100,69 @@ describe("Library Variable Tools — team library that never answers", () => {
 		});
 	});
 });
+
+// FigJam files have neither figma.teamLibrary nor figma.variables (checked live in a FigJam board
+// 2026-11-28); Slides is assumed the same, since the plugin skips variables there (code.js).
+// Say so instead of blaming the Figma Desktop version.
+describe("Library Variable Tools — FigJam and Slides files", () => {
+	let server: ReturnType<typeof createMockServer>;
+	let figma: any;
+	beforeEach(() => {
+		server = createMockServer();
+		const connector = {
+			executeCodeViaUI: jest.fn(async (code: string) => {
+				try {
+					return { success: true, result: await runPluginScript(code, figma) };
+				} catch (e) {
+					return { success: false, error: e instanceof Error ? e.message : String(e) };
+				}
+			}),
+		};
+		registerLibraryVariableTools(server as any, async () => connector as any);
+	});
+
+	it.each([
+		["figjam", "FigJam"],
+		["slides", "Slides"],
+	])("figma_get_library_variables in a %s file says to use a Design file", async (editorType, label) => {
+		figma = { editorType };
+		const result = await server._getTool("figma_get_library_variables").handler({});
+		const data = parseResult(result);
+		expect(result.isError).toBe(true);
+		expect(data.error).toBe(`This is a ${label} file, and those have no library variables. Run this in a Figma Design file.`);
+		expect(data.hint).toContain("figma_list_open_files");
+		expect(data.hint).not.toMatch(/recent/);
+	});
+
+	it.each([
+		["figjam", "FigJam"],
+		["slides", "Slides"],
+	])("figma_import_library_variable in a %s file says to use a Design file", async (editorType, label) => {
+		figma = { editorType };
+		const result = await server._getTool("figma_import_library_variable").handler({ variableKey: "k" });
+		const data = parseResult(result);
+		expect(result.isError).toBe(true);
+		expect(data.error).toBe(`This is a ${label} file, and those have no variables, so library variables can't be imported here. Run this in a Figma Design file.`);
+		expect(data.hint).toContain("figma_navigate");
+	});
+
+	it("a figma.variables that throws when read is treated as missing", async () => {
+		figma = { editorType: "figjam" };
+		Object.defineProperty(figma, "variables", { get() { throw new Error("not in this editor"); } });
+		const data = parseResult(await server._getTool("figma_import_library_variable").handler({ variableKey: "k" }));
+		expect(data.error).toMatch(/^This is a FigJam file/);
+	});
+
+	it("the hint also holds in Cloud Mode, where figma_list_open_files doesn't exist", async () => {
+		figma = { editorType: "figjam" };
+		const data = parseResult(await server._getTool("figma_get_library_variables").handler({}));
+		expect(data.hint).toMatch(/^Open the Desktop Bridge in a Figma Design file/);
+		expect(data.hint).toContain("In Local Mode, figma_list_open_files");
+	});
+
+	it("a Design file without the API keeps the old message", async () => {
+		figma = { editorType: "figma" };
+		const data = parseResult(await server._getTool("figma_get_library_variables").handler({}));
+		expect(data.error).toMatch(/Requires a recent Figma Desktop build/);
+	});
+});
