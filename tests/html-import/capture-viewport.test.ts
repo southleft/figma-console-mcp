@@ -172,6 +172,27 @@ describe("captureViewport", () => {
 		});
 	});
 
+	// Found live: a 480 px mobile frame of a page with no viewport meta tag came out 1724 px tall
+	// (the 980 px layout's height) with a false overflow warning.
+	it("a mobile page with no viewport meta tag is laid out at the requested width, with a warning", async () => {
+		const mobile = { width: 480, height: 844, name: "Narrow", deviceScaleFactor: 2, mobile: true };
+		const run = async (layoutWidth: number) => {
+			const s = fakeSession();
+			s.routes[""] = () => layoutWidth; // window.innerWidth
+			const warnings = new WarningCollector();
+			await captureViewport({ ...input(s, {}, warnings), viewport: mobile });
+			return { s, codes: warnings.list().map((w) => w.code) };
+		};
+		const noMeta = await run(980);
+		expect(noMeta.s.emulated.map((e) => e.mobile)).toEqual([true, false]);
+		expect(noMeta.s.emulated[1]).toMatchObject({ width: 480, height: 844, deviceScaleFactor: 2 });
+		expect(noMeta.codes).toContain("NO_VIEWPORT_META");
+		// With a viewport meta tag the layout is already 480 wide: nothing changes.
+		const withMeta = await run(480);
+		expect(withMeta.s.emulated.map((e) => e.mobile)).toEqual([true]);
+		expect(withMeta.codes).not.toContain("NO_VIEWPORT_META");
+	});
+
 	it("scroll pass: steps of 0.8 × viewport to the bottom (sleeping in the driver), then back to top and idle", async () => {
 		const s = fakeSession({ scrollHeight: 3000 });
 		await captureViewport(input(s));

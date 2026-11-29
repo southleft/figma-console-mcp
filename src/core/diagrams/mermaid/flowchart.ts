@@ -199,7 +199,7 @@ export class FlowchartParser {
 	) {
 		this.s = new Scanner(pre, pre.headerEnd);
 		this.b = new GraphBuilder("flowchart", limits);
-		this.arrowCap = opts.arrowhead === "filled" ? "TRIANGLE_FILLED" : "ARROW_LINES";
+		this.arrowCap = opts.arrowhead === "filled" ? "ARROW_EQUILATERAL" : "ARROW_LINES";
 	}
 
 	parse(): FlowchartResult {

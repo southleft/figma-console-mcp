@@ -154,6 +154,30 @@ describe("CdpConnection", () => {
 		await expect(conn.send("C.c")).rejects.toMatchObject({ code: "BROWSER_CLOSED" });
 	});
 
+	// Found live: a managed Chrome dropped the DevTools pipe ~6 s after launch and printed why on stderr,
+	// sometimes just after the pipe closed. The import reported only "The browser closed unexpectedly."
+	it("closeReason names why the browser closed, even when its evidence arrives just after the close", async () => {
+		const t = new FakeTransport();
+		let stderr = "";
+		const blocked = new HtmlImportError("BROWSER_CLOSED", "policy disallows remote debugging", "use another build");
+		const conn = new CdpConnection(t, { closeReason: () => (stderr.includes("disallowed") ? blocked : null), closeGraceMs: 20 });
+		const p = conn.send("Runtime.evaluate");
+		t.emitClose();
+		// Calls made during the grace period wait for the reason too.
+		const later = conn.send("Page.navigate");
+		stderr = "DevTools remote debugging is disallowed by the system admin.";
+		await expect(p).rejects.toBe(blocked);
+		await expect(later).rejects.toBe(blocked);
+		expect(conn.isClosed).toBe(true);
+
+		// No reason found: the generic error, after the grace period.
+		const t2 = new FakeTransport();
+		const conn2 = new CdpConnection(t2, { closeReason: () => null, closeGraceMs: 5 });
+		const q = conn2.send("A.a");
+		t2.emitClose();
+		await expect(q).rejects.toMatchObject({ code: "BROWSER_CLOSED", message: "The browser closed unexpectedly." });
+	});
+
 	it("keeps an HtmlImportError close reason (PROTOCOL_ERROR from the transport)", async () => {
 		const { t, conn } = setup();
 		const p = conn.send("A.a");

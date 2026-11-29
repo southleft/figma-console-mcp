@@ -526,26 +526,87 @@ describe('FigmaWebSocketServer', () => {
       expect(server.isTargetLocked()).toBe(false);
     });
 
-    test('locked file disconnecting releases the lock and falls back', async () => {
+    // Found live: when a pinned file's plugin closed, the pin was released and commands
+    // went to whichever file was still connected, so edits meant for one file landed in another.
+    test('locked file disconnecting holds the pin: commands are refused, not sent to another file', async () => {
       server = new FigmaWebSocketServer({ port: TEST_PORT });
       await server.start();
       const a = await connectClient(server, TEST_PORT, fileA);
       const b = await connectClient(server, TEST_PORT, fileB);
       clients.push(a, b);
+      let bGotCommand = false;
+      b.on('message', (d: Buffer) => { if (JSON.parse(d.toString()).method) bGotCommand = true; });
 
       expect(server.setActiveFile('file-a', true)).toBe(true);
-      expect(server.isTargetLocked()).toBe(true);
-
-      // Pinned file A drops. After the grace period the lock must release and
-      // the active target must fall back to the still-connected file B, rather
-      // than stranding every command against the dead connection.
       const disconnected = new Promise<void>((r) => server.once('fileDisconnected', () => r()));
       await closeClient(a);
       await disconnected;
 
-      expect(server.isTargetLocked()).toBe(false);
-      expect(server.getActiveFileKey()).toBe('file-b');
+      expect(server.getActiveFileKey()).toBeNull();
+      expect(server.getHeldPin()).toEqual({ fileKey: 'file-a', fileName: fileA.fileName });
+      await expect(server.sendCommand('EXECUTE_CODE', { code: 'return 1' }, 500)).rejects.toThrow(/pinned file .*file-a.* isn't connected/);
+      expect(bGotCommand).toBe(false);
+
+      // User activity in B doesn't take over while the pin is held.
+      b.send(JSON.stringify({ type: 'SELECTION_CHANGE', data: { nodes: [], count: 0, page: 'Page 1' } }));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(server.getActiveFileKey()).toBeNull();
+
+      // An explicit fileKey still reaches B.
+      b.on('message', (d: Buffer) => { const m = JSON.parse(d.toString()); if (m.id && m.method) b.send(JSON.stringify({ id: m.id, result: { ok: true } })); });
+      await expect(server.sendCommand('EXECUTE_CODE', {}, 1000, 'file-b')).resolves.toEqual({ ok: true });
     }, 10000);
+
+    test('a held pin is restored when its file reconnects', async () => {
+      server = new FigmaWebSocketServer({ port: TEST_PORT });
+      await server.start();
+      const a = await connectClient(server, TEST_PORT, fileA);
+      const b = await connectClient(server, TEST_PORT, fileB);
+      clients.push(a, b);
+      expect(server.setActiveFile('file-a', true)).toBe(true);
+      const disconnected = new Promise<void>((r) => server.once('fileDisconnected', () => r()));
+      await closeClient(a);
+      await disconnected;
+
+      const a2 = await connectClient(server, TEST_PORT, fileA);
+      clients.push(a2);
+      expect(server.getHeldPin()).toBeNull();
+      expect(server.getActiveFileKey()).toBe('file-a');
+      expect(server.isTargetLocked()).toBe(true);
+    }, 10000);
+
+    test('switching files or unlocking clears a held pin', async () => {
+      server = new FigmaWebSocketServer({ port: TEST_PORT });
+      await server.start();
+      const b = await connectClient(server, TEST_PORT, fileB);
+      clients.push(b);
+
+      server.holdPin('file-a', null);
+      expect(server.getActiveFileKey()).toBeNull();
+      expect(server.setActiveFile('file-b')).toBe(true);
+      expect(server.getHeldPin()).toBeNull();
+      expect(server.getActiveFileKey()).toBe('file-b');
+
+      server.holdPin('file-a', null);
+      server.unlockTarget();
+      expect(server.getHeldPin()).toBeNull();
+      expect(server.getActiveFileKey()).toBe('file-b');
+      expect(server.isTargetLocked()).toBe(false);
+    });
+
+    test('pinning a file that is not open yet pins it when it connects, and holds commands until then', async () => {
+      server = new FigmaWebSocketServer({ port: TEST_PORT });
+      await server.start();
+      const b = await connectClient(server, TEST_PORT, fileB);
+      clients.push(b);
+      server.holdPin('file-a', null);
+      await expect(server.sendCommand('EXECUTE_CODE', {}, 500)).rejects.toThrow(/isn't connected/);
+
+      const a = await connectClient(server, TEST_PORT, fileA);
+      clients.push(a);
+      expect(server.getActiveFileKey()).toBe('file-a');
+      expect(server.isTargetLocked()).toBe(true);
+    });
 
     test('locked file reconnecting within grace keeps the pin', async () => {
       server = new FigmaWebSocketServer({ port: TEST_PORT });

@@ -457,11 +457,18 @@ class Planner {
 	// ---------------------------------------------------------------- TEXT
 
 	text(f: FigmaProp, nameForMatch = f.base, onlyText = false): Binding | null {
-		const direct = this.findFree([nameForMatch], ["string"]);
+		// "titleText" / "Title text" / "description_label" name the text of `title` / `description`:
+		// match the name without that suffix too (exact names only), so the property claims its prop
+		// before a nested instance's text can take it as a synonym (found live: titleText went
+		// unmapped while an exposed link's "text" was bound to title).
+		const stripped = nameForMatch.replace(/[\s_-]*(?:text|label|string)$/i, "");
+		const names = stripped && stripped !== nameForMatch ? [nameForMatch, stripped] : [nameForMatch];
+		const direct = this.findFree(names, ["string"]);
 		if (direct) {
 			this.take(direct.name);
 			return this.push({ kind: "string", figma: f, codeProp: direct.name, how: "string" });
 		}
+		// Synonyms use the full name only: "Caption Text" shouldn't become a label through "caption".
 		const n = norm(nameForMatch);
 		for (const group of CONTENT_GROUPS) {
 			if (!group.includes(n)) continue;

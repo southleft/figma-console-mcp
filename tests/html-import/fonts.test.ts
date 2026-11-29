@@ -228,6 +228,23 @@ describe("styles", () => {
 });
 
 describe("planFonts", () => {
+	it("plans a same-weight fallback for each font, for when that font fails to load in Figma", () => {
+		const plan = planFonts(
+			[
+				{ fontStack: ["system-ui"], weight: 400, italic: false },
+				{ fontStack: ["system-ui"], weight: 600, italic: false },
+				{ fontStack: ["system-ui"], weight: 700, italic: true },
+				{ fontStack: ["Inter"], weight: 700, italic: false },
+			],
+			[["SF Pro", ["Regular", "Semibold", "Bold", "Bold Italic"]], ...FONTS],
+		);
+		expect(plan.fallbackFor["SF Pro|Regular"]).toEqual({ family: "Inter", style: "Regular" });
+		expect(plan.fallbackFor["SF Pro|Semibold"]).toEqual({ family: "Inter", style: "Semi Bold" });
+		expect(plan.fallbackFor["SF Pro|Bold Italic"]?.family).toBe("Inter");
+		expect(plan.fallbackFor["SF Pro|Bold Italic"]?.style).toMatch(/Bold Italic/);
+		// The fallback family itself needs no fallback.
+		expect(plan.fallbackFor["Inter|Bold"]).toBeUndefined();
+	});
 	it("aggregates substitutions with samples and counts usage", () => {
 		const plan = planFonts(
 			[

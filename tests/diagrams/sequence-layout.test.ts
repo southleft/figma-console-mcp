@@ -92,7 +92,7 @@ describe("rows", () => {
 		expect(float(a.to).x - float(a.from).x).toBe(SEQ.selfLoopW);
 		expect(float(e.to).x).toBe(float(a.from).x);
 		expect(float(b.to).y - float(b.from).y).toBeGreaterThanOrEqual(SEQ.selfLoopMinH);
-		expect(e.endCap).toBe("TRIANGLE_FILLED");
+		expect(e.endCap).toBe("ARROW_EQUILATERAL");
 		expect(a.lineType).toBe("STRAIGHT");
 		const g = item(l, "x:selfgroup:0").el;
 		expect(g).toMatchObject({ t: "group", children: ["x:selfa:0", "x:selfb:0", "e:0"] });

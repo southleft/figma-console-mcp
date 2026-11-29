@@ -65,6 +65,7 @@ import {
 	getBundledPluginVersion,
 	getServerVersion,
 	type SelectionInfo,
+	heldPinMessage,
 } from "./core/websocket-server.js";
 import { WebSocketConnector } from "./core/websocket-connector.js";
 import {
@@ -1242,14 +1243,27 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								}
 							}
 
+							// Pinning a file that isn't open holds commands for it, so they can't
+							// fall through to whichever file is active. Without lock the target
+							// stays where it was; either way this is an error the agent must see.
+							const heldFor = lock && requestedFileKey ? requestedFileKey : null;
+							if (heldFor) this.wsServer.holdPin(heldFor);
+							const stillActive = heldFor ? null : this.wsServer.getConnectedFileInfo();
 							return {
+								isError: true,
 								content: [
 									{
 										type: "text",
 										text: JSON.stringify({
 											status: "websocket_file_not_connected",
+											code: "FILE_NOT_CONNECTED",
+											target: heldFor
+												? `Pinned to ${requestedFileKey}, which isn't connected: commands without a fileKey are refused until it connects or you switch files.`
+												: stillActive
+													? `Unchanged: tools still target "${stillActive.fileName}" (${stillActive.fileKey}), not the requested file.`
+													: "No file is active.",
 											timestamp: Date.now(),
-											connectedFile: fileInfo
+											connectedFile: !heldFor && fileInfo
 												? {
 														fileName: fileInfo.fileName,
 														fileKey: fileInfo.fileKey,
@@ -2001,6 +2015,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					const connectedFiles = this.wsServer.getConnectedFiles();
 					const activeFileKey = this.wsServer.getActiveFileKey();
 					const targetLocked = this.wsServer.isTargetLocked();
+					const heldPin = this.wsServer.getHeldPin();
 
 					return {
 						content: [
@@ -2010,6 +2025,12 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									transport: "websocket",
 									activeFileKey,
 									targetLocked,
+									...(heldPin
+										? {
+												pinnedFileNotConnected: heldPin,
+												warning: heldPinMessage(heldPin),
+											}
+										: {}),
 									files: connectedFiles.map(openFileEntry),
 									totalFiles: connectedFiles.length,
 									message:

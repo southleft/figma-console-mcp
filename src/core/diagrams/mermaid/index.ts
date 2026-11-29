@@ -21,7 +21,7 @@ export { SUPPORTED_TYPE_NAMES } from "./preprocess.js";
 export const SUPPORTED_MERMAID_TYPES: readonly MermaidType[] = ["flowchart", "state", "sequence", "er", "gantt", "architecture"];
 
 export interface ParseOptions {
-	/** Flowchart/JSON arrowheads: open (FigJam's ARROW_LINES, default) or filled (TRIANGLE_FILLED). */
+	/** Flowchart/JSON arrowheads: open (FigJam's ARROW_LINES, default) or filled (ARROW_EQUILATERAL; TRIANGLE_FILLED points backward). */
 	arrowhead?: "open" | "filled";
 }
 

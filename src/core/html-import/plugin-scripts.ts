@@ -544,6 +544,10 @@ export interface BuildChunkPayload extends FilePin {
 	svgs: Record<string, string>;
 	fonts: Array<{ family: string; style: string }>;
 	fallbackFont: { family: string; style: string };
+	/** Per font (`family|style`), the fallback font of the same weight and italic, used when that font fails to load. */
+	fallbackFonts?: Record<string, { family: string; style: string }>;
+	/** Per-font load limit in ms (default 8000; tests shorten it). */
+	fontLoadTimeoutMs?: number;
 	vars: string[];
 	collections: string[];
 	/** "#rrggbbaa" → variable id, applied to SOLID paints of created vectors (§10.5). */
@@ -624,21 +628,55 @@ function warn(code, example) { warnings.push({ code: code, example: example }); 
 function safe(prop, fn) { try { fn(); } catch (e) { warnings.push({ code: "PROP_FAILED:" + prop, example: fhMsg(e) }); } }
 var fontOk = {};
 var fontsFailed = {};
-for (var fi = 0; fi < P.fonts.length; fi++) {
-  var f = P.fonts[fi];
-  try { await figma.loadFontAsync(f); fontOk[f.family + "|" + f.style] = true; }
-  catch (e) { warn("FONT_LOAD_FAILED", f.family + " " + f.style); fontsFailed[f.family + " " + f.style] = 0; }
+// Figma can leave a font load pending forever (found live: SF Pro, listed as a local font on macOS,
+// never loaded and the chunk hung until its timeout). Loads run in parallel, each bounded, and a
+// font that timed out is remembered for the rest of this import so later chunks don't wait again.
+var FONT_LOAD_MS = typeof P.fontLoadTimeoutMs === "number" ? P.fontLoadTimeoutMs : 8000;
+function fontWithin(p) {
+  var t;
+  var guard = new Promise(function (_, rej) { t = setTimeout(function () { rej(new Error("FONT_LOAD_TIMEOUT")); }, FONT_LOAD_MS); });
+  return Promise.race([p, guard]).then(function (v) { clearTimeout(t); return v; }, function (e) { clearTimeout(t); throw e; });
 }
+var deadKey = "deadFonts:" + P.importId;
+var deadFonts = (reg[deadKey] && typeof reg[deadKey] === "object") ? reg[deadKey] : (reg[deadKey] = {});
+await Promise.all(P.fonts.map(function (f) {
+  var fk = f.family + "|" + f.style;
+  if (deadFonts[fk]) { warn("FONT_LOAD_FAILED", f.family + " " + f.style); fontsFailed[f.family + " " + f.style] = 0; return null; }
+  return fontWithin(figma.loadFontAsync(f)).then(function () { fontOk[fk] = true; }, function (e) {
+    var timedOut = fhMsg(e) === "FONT_LOAD_TIMEOUT";
+    if (timedOut) deadFonts[fk] = true;
+    warn("FONT_LOAD_FAILED", f.family + " " + f.style);
+    fontsFailed[f.family + " " + f.style] = 0;
+  });
+}));
 var fb = null;
 var fbList = [P.fallbackFont, { family: "Inter", style: "Regular" }];
 for (var fbi = 0; fbi < fbList.length && !fb; fbi++) {
   var c0 = fbList[fbi];
   if (!c0) continue;
   if (fontOk[c0.family + "|" + c0.style]) { fb = c0; break; }
-  try { await figma.loadFontAsync(c0); fontOk[c0.family + "|" + c0.style] = true; fb = c0; } catch (e) {}
+  if (deadFonts[c0.family + "|" + c0.style]) continue;
+  try { await fontWithin(figma.loadFontAsync(c0)); fontOk[c0.family + "|" + c0.style] = true; fb = c0; } catch (e) {}
 }
+// A font that failed falls back to the fallback family in the same weight and italic (planned
+// host-side), so "SF Pro Bold" becomes "Inter Bold", not "Inter Regular". Those loads are bounded too.
+var FBF = P.fallbackFonts || {};
+var altNeeded = {};
+for (var afi = 0; afi < P.fonts.length; afi++) {
+  var af = P.fonts[afi], afk = af.family + "|" + af.style, alt = FBF[afk];
+  if (fontOk[afk] || !alt) continue;
+  var altk = alt.family + "|" + alt.style;
+  if (!fontOk[altk] && !deadFonts[altk]) altNeeded[altk] = alt;
+}
+await Promise.all(Object.keys(altNeeded).map(function (k) {
+  return fontWithin(figma.loadFontAsync(altNeeded[k])).then(function () { fontOk[k] = true; }, function (e) {
+    if (fhMsg(e) === "FONT_LOAD_TIMEOUT") deadFonts[k] = true;
+  });
+}));
 function runFont(r) {
   if (r && r.font && fontOk[r.font.family + "|" + r.font.style]) return r.font;
+  var alt = r && r.font && FBF[r.font.family + "|" + r.font.style];
+  if (alt && fontOk[alt.family + "|" + alt.style]) return alt;
   return fb;
 }
 var V = {};
@@ -1155,6 +1193,7 @@ if (!section) for (var z = 0; z < P.roots.length; z++) { var zn = await get(P.ro
 if (targets.length && FH.page.id === figma.currentPage.id) safe("zoom", function () { figma.viewport.scrollAndZoomIntoView(targets); zoomed = true; });
 var reg = (globalThis.__fhImport = globalThis.__fhImport || {});
 delete reg[P.importId];
+delete reg["deadFonts:" + P.importId];
 try { figma.commitUndo(); } catch (e) {}
 return { frames: frames, warnings: warnings.slice(0, 50), zoomed: zoomed };
 `;

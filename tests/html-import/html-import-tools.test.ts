@@ -1312,9 +1312,9 @@ describe("attach-mode confirmation refusals", () => {
 		"io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
 	};
 	it.each([
-		["decline", { action: "decline" }, "The user declined"],
-		["cancel", { action: "cancel" }, "The user dismissed the confirmation"],
-		["accept with proceed:false", { action: "accept", content: { proceed: false } }, "The user declined"],
+		["decline", { action: "decline" }, "The confirmation was declined"],
+		["cancel", { action: "cancel" }, "The confirmation was dismissed"],
+		["accept with proceed:false", { action: "accept", content: { proceed: false } }, "The confirmation was declined"],
 	])("multi-round-trip: %s opens no tab and runs nothing past the probe", async (_l, answer, message) => {
 		const { call, backend, bridge, figma } = setup({ backend: { raws: [KITCHEN], kind: "local-attach" } });
 		const first = await call({ url: "https://example.com/" }, { mcpReq: { signal: new AbortController().signal, envelope: caps } });
@@ -1347,9 +1347,9 @@ describe("attach-mode confirmation refusals", () => {
 	const LIB = { designSystem: { sources: ["local", "library"] } };
 
 	it.each([
-		["decline", { action: "decline" }, "The user declined"],
-		["cancel", { action: "cancel" }, "The user dismissed the confirmation"],
-		["accept with proceed:false", { action: "accept", content: { proceed: false } }, "The user declined"],
+		["decline", { action: "decline" }, "The confirmation was declined"],
+		["cancel", { action: "cancel" }, "The confirmation was dismissed"],
+		["accept with proceed:false", { action: "accept", content: { proceed: false } }, "The confirmation was declined"],
 	])(
 		"library sources: %s imports no library variable, so 'Nothing was changed in Figma' is true (review)",
 		async (_l, answer, message) => {

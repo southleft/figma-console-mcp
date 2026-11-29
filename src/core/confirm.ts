@@ -160,9 +160,17 @@ export function confirmStep(
 	};
 }
 
-/** Standard tool result when the user didn't confirm. Nothing was changed. */
+/**
+ * Standard tool result when the confirmation wasn't accepted. Nothing was changed.
+ *
+ * The answer comes from the client, and some clients answer form questions on
+ * the person's behalf without showing them (found live: a client in an
+ * auto-approve mode declined every question instantly). So this says the
+ * confirmation was declined, not that the person declined it, and tells the
+ * agent how to tell the two apart.
+ */
 export function notConfirmedResult(operation: string, step: { status: "declined" | "cancelled" }) {
-	const why = step.status === "declined" ? "The user declined" : "The user dismissed the confirmation";
+	const why = step.status === "declined" ? "The confirmation was declined" : "The confirmation was dismissed";
 	return {
 		content: [
 			{
@@ -171,7 +179,10 @@ export function notConfirmedResult(operation: string, step: { status: "declined"
 					success: false,
 					confirmed: false,
 					message: `${why}, so ${operation} was not performed. Nothing was changed in Figma.`,
-					hint: "Don't retry this without asking the user first. If they want it, they can confirm when prompted.",
+					hint:
+						"Don't retry this without asking the user first. Ask whether they saw a question: if they did, respect their answer. " +
+						"If no question appeared, their client answered it automatically; they can approve it in a client that shows questions, " +
+						"or turn these questions off with FIGMA_CONSOLE_CONFIRM_DESTRUCTIVE=off (their client's own tool permission prompt then decides).",
 				}),
 			},
 		],

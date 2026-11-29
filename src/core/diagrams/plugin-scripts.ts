@@ -661,11 +661,17 @@ async function probe(eff) {
   } catch (e) {}
   return pr;
 }
+// Font loads can stay pending forever (found live with a macOS system font): bound each one.
+function fontWithin(p) {
+  let t;
+  const guard = new Promise(function (_, reject) { t = setTimeout(function () { reject(new Error('FONT_LOAD_TIMEOUT')); }, 8000); });
+  return Promise.race([p, guard]).then(function (v) { clearTimeout(t); return v; }, function (e) { clearTimeout(t); throw e; });
+}
 try {
   const loaded = Object.create(null);
   for (let i = 0; i < P.fontKeys.length; i++) {
     const k = P.fontKeys[i];
-    try { await figma.loadFontAsync(P.fontSet[k]); loaded[k] = true; } catch (e) { loaded[k] = false; }
+    try { await fontWithin(figma.loadFontAsync(P.fontSet[k])); loaded[k] = true; } catch (e) { loaded[k] = false; }
   }
   out.fontsLoaded = loaded;
   if (P.diagram) out.diagram = await surveyDiagram(P.diagram.target, P.diagram.maxList);
@@ -676,7 +682,7 @@ try {
   if (m) {
     const f0 = m.fontName;
     if (f0 && typeof f0 === 'object') {
-      try { await figma.loadFontAsync(f0); fallbackFont = { family: String(f0.family), style: String(f0.style) }; } catch (e) { fallbackFont = null; }
+      try { await fontWithin(figma.loadFontAsync(f0)); fallbackFont = { family: String(f0.family), style: String(f0.style) }; } catch (e) { fallbackFont = null; }
     }
   }
   out.defaultFont = fallbackFont;
@@ -769,6 +775,19 @@ function warn(code, ex, n, details) {
   if (details) { if (!w.details) w.details = Object.create(null); for (const k in details) w.details[k] = (w.details[k] || 0) + details[k]; }
 }
 function tick() { if (Date.now() > deadline) throw new Error('DEADLINE'); }
+// Figma can leave an await pending indefinitely (found live: a route-check export of freshly built
+// connectors never settled, so the script never reached its deadline or rollback and the bridge
+// timed out with the diagram left on the board). Every await that runs while nodes exist is raced
+// against the time left, so the script always gets back to its own deadline handling.
+const STALLED = 'STALLED';
+function within(p, ms) {
+  let timer;
+  const guard = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error(STALLED)); }, Math.max(0, ms)); });
+  return Promise.race([p, guard]).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
+}
+function left() { return Math.max(0, deadline - Date.now()); }
+// A normal route export takes a few milliseconds.
+const ROUTE_EXPORT_MS = 2000;
 function fail(code, message) { const e = new Error(message); e.code = code; return e; }
 function solid(hex, opacity) {
   return { type: 'SOLID', color: { r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 },
@@ -1003,16 +1022,16 @@ let replaced = null;
 let oldScope = null;
 try {
   figma.commitUndo();
-  if (P.replace) { stage = 'edits-check'; oldScope = await checkEdits(); }
+  if (P.replace) { stage = 'edits-check'; oldScope = await within(checkEdits(), left()); }
   stage = 'fonts';
   for (let i = 0; i < P.usedFonts.length; i++) {
     const k = P.usedFonts[i];
-    try { await figma.loadFontAsync(P.fonts[k]); F[k] = P.fonts[k]; }
+    try { await within(figma.loadFontAsync(P.fonts[k]), Math.min(left(), 8000)); F[k] = P.fonts[k]; }
     catch (e) {
       // It measured fine but won't load now: walk FONT_SET's fallback chain.
       let got = null;
       const chain = P.fallbacks[k];
-      for (let j = 0; j < chain.length && !got; j++) { try { await figma.loadFontAsync(P.fontSet[chain[j]]); got = P.fontSet[chain[j]]; } catch (e2) {} }
+      for (let j = 0; j < chain.length && !got; j++) { try { await within(figma.loadFontAsync(P.fontSet[chain[j]]), Math.min(left(), 8000)); got = P.fontSet[chain[j]]; } catch (e2) {} }
       F[k] = got || P.fonts[k];
       fontFallback.push(k);
       warn('FONT_FALLBACK', k);
@@ -1084,7 +1103,8 @@ try {
       case 'sticky': {
         const s = track(figma.createSticky(), el);
         attachTo(parent, s, el);
-        try { await figma.loadFontAsync(s.text.fontName); } catch (e) { s.text.fontName = F.medium; }
+        try { await within(figma.loadFontAsync(s.text.fontName), left()); } catch (e) { s.text.fontName = F.medium; }
+        tick();
         s.text.characters = el.text;
         if (el.color) s.fills = [solid(el.color)];
         s.isWideWidth = !!el.wide;
@@ -1221,20 +1241,25 @@ try {
   const routeStop = (P.replace ? P.replace.reserveMs : 0) + ROUTE_MARGIN_MS;
   for (let i = 0; i < P.routeCheck.length; i++) {
     await breathe(i);
-    if (deadline - Date.now() < routeStop) { warn('ROUTE_CHECK_SKIPPED', P.routeCheck[i], P.routeCheck.length - i); break; }
+    const room = deadline - Date.now() - routeStop;
+    if (room <= 0) { warn('ROUTE_CHECK_SKIPPED', P.routeCheck[i], P.routeCheck.length - i); break; }
     const key = P.routeCheck[i]; const c = byKey[key];
     if (!c) continue;
     try {
-      const svg = await c.exportAsync({ format: 'SVG_STRING' });
+      const svg = await within(c.exportAsync({ format: 'SVG_STRING' }), Math.min(room, ROUTE_EXPORT_MS));
       let render = null;
       try { render = rectOf(c.absoluteRenderBounds); } catch (e2) { render = null; }
       routes.push({ key: key, svg: String(svg).slice(0, P.maxSvgChars), box: rectOf(c.absoluteBoundingBox), render: render,
                     weight: typeof c.strokeWeight === 'number' ? c.strokeWeight : null, color: paintHex(c.strokes) });
-    } catch (e) { warn('ROUTE_CHECK_SKIPPED', key); }
+    } catch (e) {
+      // A stalled export may still hold the renderer: skip the remaining checks instead of queueing behind it.
+      if (e && e.message === STALLED) { warn('ROUTE_CHECK_SKIPPED', key, P.routeCheck.length - i); break; }
+      warn('ROUTE_CHECK_SKIPPED', key);
+    }
   }
   if (P.parentResize) {
     stage = 'parent-resize';
-    const ps = await figma.getNodeByIdAsync(P.parentResize.id);
+    const ps = await within(figma.getNodeByIdAsync(P.parentResize.id), left());
     if (ps && ps.type === 'SECTION') {
       parentRestore = { node: ps, w: ps.width, h: ps.height };
       ps.resizeWithoutConstraints(P.parentResize.w, P.parentResize.h);
@@ -1242,7 +1267,7 @@ try {
   }
   if (P.replace) {
     stage = 'edits-recheck';
-    const sc = await checkEdits();
+    const sc = await within(checkEdits(), left());
     // Never start deleting without the time the deletions need.
     if (deadline - Date.now() < P.replace.reserveMs) throw new Error('DEADLINE');
     stage = 'replace';
@@ -1273,7 +1298,7 @@ try {
   for (let j = created.length - 1; j >= 0; j--) { try { if (!created[j].removed) created[j].remove(); } catch (e2) {} }
   if (parentRestore) { try { parentRestore.node.resizeWithoutConstraints(parentRestore.w, parentRestore.h); } catch (e3) {} }
   const msg = String((e && e.message) || e);
-  const code = msg === 'DEADLINE' ? 'TIMEOUT' : (e && typeof e.code === 'string' ? e.code : (/read-?only|permission|not allowed to edit/i.test(msg) ? 'READ_ONLY' : 'BUILD_FAILED'));
+  const code = msg === 'DEADLINE' || msg === STALLED ? 'TIMEOUT' : (e && typeof e.code === 'string' ? e.code : (/read-?only|permission|not allowed to edit/i.test(msg) ? 'READ_ONLY' : 'BUILD_FAILED'));
   return { ok: false, code: code, stage: stage, key: current, message: msg.slice(0, 500), rolledBack: true, createdBeforeFailure: created.length };
 }
 `;

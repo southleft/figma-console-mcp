@@ -136,6 +136,65 @@ describe("route exports give way to the deadline", () => {
 		expect(codes(r)).toContain("ROUTE_CHECK_SKIPPED");
 		expect(genuineOf(fake, g.data.diagramId).every((n) => (tagOf(n) as { r: number }).r === 2)).toBe(true);
 	});
+
+	// Found live: a route export of freshly built connectors never settled, so the script never reached
+	// its deadline or rollback; the bridge timed out and the diagram was left on the board unreported.
+	it("an export that never settles is given up on: the build still returns, with the rest skipped", async () => {
+		const fake = new FakeFigJam({ exportHangs: () => true, timerCapMs: 5 });
+		const { plan } = planFor(fixtureModel("flowchart-edges.mmd"));
+		expect(plan.routeCheck.length).toBeGreaterThan(1);
+		const r = await buildOn(fake, plan);
+		expect(r.ok).toBe(true);
+		expect(r.routes).toEqual([]);
+		// One stalled export skips every remaining check instead of queueing behind it.
+		expect(r.warnings.find((w: { code: string }) => w.code === "ROUTE_CHECK_SKIPPED").count).toBe(plan.routeCheck.length);
+		expect(r.ids.length).toBeGreaterThan(0);
+		expect(fake.pageNodes().filter((n) => n.getSharedPluginData(NS, "dgm") === plan.diagramId)).toHaveLength(plan.elements.length + 1);
+	});
+
+	it("the reported case (a labelled back edge into a converging flow) builds through generate", async () => {
+		const fake = new FakeFigJam({ fileKey: "file-a", exportHangs: (n) => n.type === "CONNECTOR", timerCapMs: 5 });
+		const s = setup({ fake });
+		const mermaid = [
+			"flowchart TD",
+			"  login((Login)) --> n2faOn{2FA on?}",
+			"  n2faOn -->|yes| sendCode[Send code]",
+			"  n2faOn -->|no| dashboard(Dashboard)",
+			"  sendCode --> verify{Code valid?}",
+			"  verify -->|yes| dashboard",
+			"  verify -->|no| sendCode",
+		].join("\n");
+		const r = await s.call("figjam_generate_diagram", { mermaid });
+		expect(r.isError).toBe(false);
+		expect(r.data.counts).toMatchObject({ shapes: 5, connectors: 6 });
+	});
+
+	it("a sticky font load that never settles can't outlast the deadline: the build rolls back as a TIMEOUT", async () => {
+		let now = 0;
+		let armed = false;
+		// The build's sticky font load hangs, and by then the budget is spent.
+		const fake = new FakeFigJam({
+			fileKey: "file-a",
+			clock: () => now,
+			onCall: (m) => {
+				if (m === "createSticky") {
+					armed = true;
+					now += 1_000_000;
+				}
+			},
+			fontLoadHangs: () => armed,
+			timerCapMs: 5,
+		});
+		const s = setup({ fake });
+		const r = await s.call("figjam_generate_diagram", {
+			graph: { nodes: [{ id: "a", kind: "sticky", label: "note" }, { id: "b" }], edges: [{ from: "a", to: "b" }] },
+		});
+		expect(r.isError).toBe(true);
+		expect(r.data.code).toBe("TIMEOUT");
+		// Rolled back: nothing of the diagram is left on the board.
+		expect(fake.byType("STICKY").filter((n) => !n.removed)).toHaveLength(0);
+		expect(fake.pageNodes().filter((n) => n.getSharedPluginData(NS, "dgm") !== "")).toHaveLength(0);
+	});
 });
 
 // ---------------------------------------------------------------------------

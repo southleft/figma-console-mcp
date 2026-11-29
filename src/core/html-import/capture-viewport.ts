@@ -251,6 +251,29 @@ export async function captureViewport(
 	const tLoad = Date.now();
 	check();
 
+	// A page without <meta name="viewport"> is laid out 980 px wide on a phone. Captured as-is, a
+	// 480 px frame got the 980 px layout's height (844 × 980 / 480 = 1724 px, mostly blank) and a
+	// false overflow warning (found live). Lay it out at the width that was asked for instead.
+	if (vp.mobile) {
+		const layoutWidth = await session.evaluate<number>("window.innerWidth", { timeoutMs: PROBE_TIMEOUT_MS, signal });
+		if (typeof layoutWidth === "number" && layoutWidth > vp.width + 1) {
+			await session.emulate({
+				width: vp.width,
+				height: vp.height,
+				deviceScaleFactor: vp.deviceScaleFactor,
+				mobile: false,
+				colorScheme: req.colorScheme,
+				reducedMotion: req.freezeAnimations,
+				javascript: req.javascript,
+			});
+			warnings.add(
+				"NO_VIEWPORT_META",
+				`This page has no viewport meta tag, so a phone would show its ${Math.round(layoutWidth)} px desktop layout zoomed out. It was captured laid out at ${vp.width} px instead.`,
+			);
+			check();
+		}
+	}
+
 	const hasSelectors = req.selectors.length > 0;
 	if (req.fullPage) {
 		await session.evaluate(PREPARE_SOURCE.eager(), {

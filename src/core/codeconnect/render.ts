@@ -1090,6 +1090,11 @@ function truthy(v: Value): boolean {
 /** figma.helpers.react.renderProp with the CLI helper's semantics. */
 function renderProp(name: string, prop: Value): Value {
 	if (prop instanceof Sections) {
+		// A JSX placeholder ({/* Unmapped: … */}) is a child expression. Wrapped as a prop it would read
+		// icon={{/* … */}}, an empty object literal, and icon={/* … */} isn't valid JSX either.
+		const only = prop.items.length === 1 ? prop.items[0] : null;
+		const comment = only && only.type === "CODE" ? /^\{(\/\*[\s\S]*\*\/)\}$/.exec(only.code) : null;
+		if (comment) return new Sections([{ type: "CODE", code: ` ${name}={${comment[1]} undefined}` }]);
 		if (prop.items.length > 1) return new Sections([{ type: "CODE", code: ` ${name}={<>` }, ...prop.items, { type: "CODE", code: "</>}" }]);
 		return new Sections([{ type: "CODE", code: ` ${name}={` }, ...prop.items, { type: "CODE", code: "}" }]);
 	}

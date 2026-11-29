@@ -79,13 +79,24 @@ export class CdpConnection {
 	private readonly handlers = new Map<string, Set<CdpEventHandler>>();
 	private readonly closeListeners = new Set<(err: HtmlImportError) => void>();
 	private closeError: HtmlImportError | null = null;
+	/** The transport ended and the close reason is being waited for (see closeReason). */
+	private closing = false;
 	private readonly defaultTimeoutMs: number;
+	private readonly closeReason?: () => HtmlImportError | null;
+	private readonly closeGraceMs: number;
 
+	/**
+	 * closeReason: asked when the transport ends without an error of its own, for a more specific
+	 * error than "the browser closed" (Local Mode reads Chrome's stderr). Its evidence can arrive just
+	 * after the pipe closes, so a close waits closeGraceMs for it before failing the calls.
+	 */
 	constructor(
 		private readonly transport: Transport,
-		o: { defaultTimeoutMs?: number } = {},
+		o: { defaultTimeoutMs?: number; closeReason?: () => HtmlImportError | null; closeGraceMs?: number } = {},
 	) {
 		this.defaultTimeoutMs = o.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+		this.closeReason = o.closeReason;
+		this.closeGraceMs = o.closeGraceMs ?? 150;
 		transport.onMessage((text) => this.handleMessage(text));
 		transport.onClose((err) => this.handleClose(err));
 	}
@@ -145,6 +156,8 @@ export class CdpConnection {
 			};
 			if (o.sessionId !== undefined) message.sessionId = o.sessionId;
 			this.transport.send(JSON.stringify(message)).catch((err: unknown) => {
+				// While a close waits for its reason, the shutdown rejects this call with it.
+				if (this.closing) return;
 				const failed = this.settle(id);
 				if (!failed) return;
 				failed.reject(
@@ -394,8 +407,23 @@ export class CdpConnection {
 	}
 
 	private handleClose(err?: Error): void {
-		if (this.closeError) return;
-		this.shutdown(err instanceof HtmlImportError ? err : browserClosedError());
+		if (this.closeError || this.closing) return;
+		if (err instanceof HtmlImportError || !this.closeReason) {
+			this.shutdown(err instanceof HtmlImportError ? err : browserClosedError());
+			return;
+		}
+		const reason = this.closeReason;
+		const now = reason();
+		if (now) {
+			this.shutdown(now);
+			return;
+		}
+		this.closing = true;
+		const t = setTimeout(() => {
+			this.closing = false;
+			if (!this.closeError) this.shutdown(reason() ?? browserClosedError());
+		}, this.closeGraceMs);
+		(t as { unref?: () => void }).unref?.();
 	}
 
 	private shutdown(err: HtmlImportError): void {

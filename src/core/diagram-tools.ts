@@ -258,6 +258,16 @@ export function registerDiagramTools(
 	// another user's file key with made-up probes; each Cloud registration gets its own cache instead
 	// (per session on /sse; on the stateless /mcp it re-probes every call).
 	const probeCache = options.probeCache ?? (isRemoteMode ? new ProbeCache() : defaultProbeCache);
+	// Drawing calls run one at a time. Each one surveys the board for free space, lays out, then builds;
+	// two at once would both see the same free space and land on top of each other (found live: six
+	// diagrams generated in parallel ended up at two x positions). Waiting is cheap, a build takes
+	// well under a second, so later calls queue rather than fail. Dry runs don't touch the board.
+	let drawQueue: Promise<unknown> = Promise.resolve();
+	const serialized = <T>(run: () => Promise<T>): Promise<T> => {
+		const next = drawQueue.then(run, run);
+		drawQueue = next.catch(() => undefined);
+		return next;
+	};
 	const deps = (): PipelineDeps => ({
 		getDesktopConnector,
 		isRemoteMode,
@@ -299,7 +309,9 @@ export function registerDiagramTools(
 				// "Input validation error: …" text (isError, no JSON code). This parse only guards direct calls.
 				const parsed = generateSchema.safeParse(rawArgs ?? {});
 				if (!parsed.success) throw zodError(parsed.error);
-				return textResult(await runDiagramPipeline(parsed.data as DiagramArgs, deps()));
+				const args = parsed.data as DiagramArgs;
+				const run = () => runDiagramPipeline(args, deps());
+				return textResult(await (args.dryRun ? run() : serialized(run)));
 			} catch (err) {
 				return fail("figjam_generate_diagram", started, err);
 			}
@@ -317,7 +329,9 @@ export function registerDiagramTools(
 			try {
 				const parsed = replaceSchema.safeParse(rawArgs ?? {});
 				if (!parsed.success) throw zodError(parsed.error);
-				const out = await runReplacePipeline(parsed.data as ReplaceArgs, deps(), makeReplaceGate(server, ctx as HandlerCtx));
+				const args = parsed.data as ReplaceArgs;
+				const run = () => runReplacePipeline(args, deps(), makeReplaceGate(server, ctx as HandlerCtx));
+				const out = await (args.dryRun ? run() : serialized(run));
 				// An elicitation request or a not-confirmed answer is already a complete tool result.
 				if ("raw" in out) return out.raw as ReturnType<typeof textResult>;
 				return textResult(out.data);
