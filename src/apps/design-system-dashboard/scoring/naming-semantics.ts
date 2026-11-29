@@ -9,6 +9,7 @@
 import { classifyComponents } from "./component-metadata.js";
 import type { CategoryScore, DesignSystemRawData, Finding } from "./types.js";
 import { buildCollectionNameMap, clamp, getSeverity } from "./types.js";
+import { detectPrimitiveTiers } from "./tiers.js";
 
 /** Maximum examples to include in a finding. */
 const MAX_EXAMPLES = 5;
@@ -96,10 +97,15 @@ function getLeafName(name: string): string {
 }
 
 /**
- * Check if a name contains visual color words in its leaf segments.
+ * Check if a name's leaf is a visual color word. Trailing scale steps are
+ * skipped first, so color/blue/500 reads as "blue" (a scale step only says
+ * which shade); a color word earlier in the path, as in label/coral/fgColor/
+ * active, names a scheme and is left alone.
  */
 function containsVisualColorWord(name: string): boolean {
-	const leaf = getLeafName(name).toLowerCase();
+	const parts = name.split(/[/.]/).filter(Boolean);
+	while (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) parts.pop();
+	const leaf = (parts[parts.length - 1] ?? "").toLowerCase();
 	return VISUAL_COLOR_WORDS.some(
 		(word) => leaf === word || leaf.startsWith(`${word}-`),
 	);
@@ -114,37 +120,24 @@ function scoreVariableNaming(data: DesignSystemRawData): Finding {
 	// Only judge tokens OUTSIDE the primitive tier: primitives are SUPPOSED to
 	// describe appearance (color/blue/500, color/neutral/black — they're the
 	// palette), and the tooltip's own contract ("semantic names survive theme
-	// changes") only applies to the tokens a theme swap re-points. The
-	// primitive tier is detected the same way the alias-usage check detects
-	// it: the collection contributing the most raw (non-alias) values.
-	const rawByCollection = new Map<string, number>();
-	for (const v of data.variables) {
-		for (const value of Object.values(v.valuesByMode ?? {})) {
-			const val = value as Record<string, any> | null;
-			// A composed color ("grey/900 at 50%") that references a variable is
-			// an alias, not a raw primitive value.
-			const composedAlias =
-				!!val && typeof val === "object" && "color" in val && "opacity" in val &&
-				(val.color?.type === "VARIABLE_ALIAS" || val.opacity?.type === "VARIABLE_ALIAS");
-			if (val?.type !== "VARIABLE_ALIAS" && !composedAlias) {
-				const key = v.variableCollectionId ?? "?";
-				rawByCollection.set(key, (rawByCollection.get(key) ?? 0) + 1);
-			}
-		}
+	// changes") only applies to the tokens a theme swap re-points.
+	const tiers = detectPrimitiveTiers(data);
+	const allColorVars = data.variables.filter((v) => v.resolvedType === "COLOR");
+	const colorVars = allColorVars.filter((v) => !tiers.ids.has(v.variableCollectionId ?? "?"));
+
+	if (colorVars.length === 0 && allColorVars.length > 0) {
+		const collectionNames = buildCollectionNameMap(data.collections);
+		const tierNames = [...new Set(allColorVars.map((v) => collectionNames.get(v.variableCollectionId) ?? "?"))];
+		return {
+			id: "naming-variable-semantic",
+			label: "Variable naming",
+			score: 100,
+			severity: "info",
+			tooltip:
+				"Variables should describe intent (e.g. color/action/primary) rather than appearance (e.g. color/blue/500). Semantic names survive theme changes.",
+			details: `All ${allColorVars.length} color variables are in primitive collections (${tierNames.join(", ")}), where appearance names like blue/500 are expected. There are no semantic color tokens to check.`,
+		};
 	}
-	let primitiveCollectionId: string | null = null;
-	let maxRaw = -1;
-	for (const [key, count] of rawByCollection) {
-		if (count > maxRaw) {
-			maxRaw = count;
-			primitiveCollectionId = key;
-		}
-	}
-	const colorVars = data.variables.filter(
-		(v) =>
-			v.resolvedType === "COLOR" &&
-			(v.variableCollectionId ?? "?") !== primitiveCollectionId,
-	);
 
 	if (colorVars.length === 0) {
 		return {

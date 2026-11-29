@@ -88,12 +88,14 @@ The AI calls `figma_audit_design_system`, which returns a brief text summary and
 
 | Category | Weight | What it checks |
 |----------|--------|---------------|
-| Naming & Semantics | 25% | Semantic variable naming, component naming conventions |
+| Naming & Semantics | 20% | Semantic variable naming, component naming conventions |
 | Token Architecture | 20% | Alias usage, depth layering, mode support, descriptions |
 | Component Metadata | 20% | Descriptions, variant structure, standalone vs. set ratio |
-| Accessibility | 10% | Contrast-ready tokens, focus state components, readable naming |
+| Accessibility | 15% | Contrast-ready tokens, focus state components, readable naming |
 | Consistency | 15% | Delimiter usage, casing patterns, scale adherence, mode naming |
 | Coverage | 10% | Token type coverage, core component presence, variable count |
+
+The naming and layering checks judge only tokens outside the primitive tier (your palette and scales); see [how primitives are recognized](/tools#figma_audit_design_system_report).
 
 ---
 

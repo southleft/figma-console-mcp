@@ -184,15 +184,15 @@ describe("End-to-end scoring pipeline", () => {
 	// -----------------------------------------------------------------------
 
 	describe("category scores are reasonable", () => {
-		it("naming-semantics detects visual color names", () => {
+		it("naming-semantics judges the semantic colors, not the Primitives palette", () => {
 			const naming = result.categories.find((c) => c.id === "naming-semantics")!;
 			expect(naming).toBeDefined();
-			// Should flag blue/red color names
+			// blue/teal/red live in "Primitives", where appearance names are
+			// expected; the Semantic Colors collection uses intent names.
 			const varNaming = naming.findings.find((f) => f.id === "naming-variable-semantic")!;
 			expect(varNaming).toBeDefined();
-			expect(varNaming.score).toBeLessThan(100);
-			// Should have examples of visual-named variables
-			expect(varNaming.examples?.length).toBeGreaterThan(0);
+			expect(varNaming.score).toBe(100);
+			expect(varNaming.details).toMatch(/All 4 color variables use semantic names/);
 		});
 
 		it("token-architecture detects alias layering", () => {

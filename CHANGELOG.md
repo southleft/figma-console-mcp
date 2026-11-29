@@ -5,6 +5,18 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The design system audit judges large systems' color tokens.** Variable naming and alias usage skip the primitive tier, which was taken to be the collection with the most raw values. In a big multi-mode system that's often the semantic theme collection: Primer's nine-mode theme holds the most raw values while being 72% aliases, so all 599 of its colors were skipped and the audit reported "No color variables to evaluate" at 100/100. A collection now counts as the primitive tier when it's named as one (primitive, core, base, palette, brand, foundation), or when at least 80% of its values are raw and other collections alias into it. A collection with no aliases stays out of the alias-usage count but is no longer assumed to be a palette, so a flat set of intent-named tokens gets its names checked. Primer now reports 26 of 599 colors with visual names.
+- **Variable naming catches `color/blue/500`.** Only the last segment was checked, so a scale step hid the color word, including in the check's own example. Trailing scale steps are now skipped; a color word earlier in the path (`label/coral/fgColor/active`) still isn't flagged.
+- **When every color is in a primitive collection, the audit says so** instead of "No color variables to evaluate".
+
+### Docs
+
+- The audit's category weights on the MCP Apps page now match the scoring (Naming & Semantics 20%, Accessibility 15%), and the tools reference explains how the primitive tier is recognized.
+
 ## [2.4.0] - 2026-11-29
 
 MCP Apps catch up with the MCP Apps extension: the apps open again, follow the chat's theme, act on what they show, and work in Cloud Mode. **No plugin re-import needed.**

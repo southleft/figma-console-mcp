@@ -2855,7 +2855,9 @@ figma_audit_design_system_report({ forceRefresh: true })
 
 **Every finding ends with a remediation verdict** — whether this MCP can fix it (`design`: auto-fixable via write tools like `figma_rename_variable` / `figma_set_description` / `figma_rename_mode`), can fix it after a design decision (`design-assisted`: e.g. contrast hues, alias tiering), or the work needs a human (`manual`: e.g. missing core components). Reports name the exact tools, so the natural next step is asking your agent to apply the fixes.
 
-**Local Mode only** (requires the Desktop Bridge for live data; REST fallback works with a Figma token).
+**How the token checks treat primitives:** palettes and scales are supposed to have appearance names (`blue/500`) and raw values, so variable naming and alias usage judge only the tokens outside the primitive tier. A collection counts as a primitive tier when it's named as one (primitive, core, base, palette, brand or foundation), or when at least 80% of its values are raw and other collections alias into it. Size doesn't decide it: a theme collection with many modes can hold the most raw values in a file while still being mostly aliases, and it's judged as semantic tokens. A collection with no aliases at all is left out of the alias-usage count, since it has nothing to alias into, but its names are still checked unless it's a primitive tier. Variable naming flags a color word at the end of a name, ignoring trailing scale steps: `color/blue/500` is flagged, `label/coral/fgColor/active` isn't.
+
+**Local and Cloud Mode** (the Desktop Bridge gives live data; without it, the REST fallback works with a Figma token).
 
 **Usage:**
 ```javascript
