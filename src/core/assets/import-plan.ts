@@ -504,6 +504,18 @@ export function planFromPreflight(groups: PlanGroup[], pre: PreflightResult, n: 
 	return notes;
 }
 
+/**
+ * What a dry run reports for a component set. An existing set is planned as
+ * "update" so its variants are matched, but when nothing in it would change
+ * (every variant unchanged, same description) the preview says "unchanged",
+ * agreeing with the per-variant actions and with what the real run does.
+ */
+export function setPreviewAction(g: Extract<PlanGroup, { kind: "set" }>): "create" | "update" | "unchanged" {
+	if (g.action !== "update") return g.action;
+	const untouchedSet = g.setDescription === undefined && g.items.length > 0 && g.items.every((it) => it.action === "unchanged");
+	return untouchedSet ? "unchanged" : "update";
+}
+
 export function allItems(groups: PlanGroup[]): ImportItem[] {
 	const out: ImportItem[] = [];
 	for (const g of groups) {

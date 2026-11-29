@@ -36,6 +36,7 @@ import {
 	FigmaAPI,
 	extractFileKey,
 	extractFigmaUrlInfo,
+	figmaFileUrl,
 	formatVariables,
 } from "./core/figma-api.js";
 import { registerFigmaAPITools } from "./core/figma-tools.js";
@@ -499,10 +500,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		// gone now along with the LocalBrowserManager.)
 		const wsFileInfo = this.wsServer?.getConnectedFileInfo() ?? null;
 		if (wsFileInfo?.fileKey) {
-			const pageIdParam = wsFileInfo.currentPageId
-				? `?node-id=${wsFileInfo.currentPageId.replace(/:/g, "-")}`
-				: "";
-			return `https://www.figma.com/design/${wsFileInfo.fileKey}/${encodeURIComponent(wsFileInfo.fileName || "Untitled")}${pageIdParam}`;
+			return figmaFileUrl({ fileKey: wsFileInfo.fileKey, fileName: wsFileInfo.fileName, editorType: wsFileInfo.editorType }, wsFileInfo.currentPageId);
 		}
 
 		return null;
@@ -2014,9 +2012,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										currentPage: f.currentPage,
 										isActive: f.isActive,
 										connectedAt: f.connectedAt,
-										url: f.fileKey
-											? `https://www.figma.com/design/${f.fileKey}/${encodeURIComponent(f.fileName || "Untitled")}`
-											: undefined,
+										url: f.fileKey ? figmaFileUrl({ fileKey: f.fileKey, fileName: f.fileName, editorType: f.editorType }) : undefined,
 									})),
 									totalFiles: connectedFiles.length,
 									message:

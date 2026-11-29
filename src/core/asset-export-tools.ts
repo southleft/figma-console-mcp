@@ -625,9 +625,14 @@ function respond(
 	const exported = r.assets.length + r.vectors.length + r.images.length;
 	const notes = [...new Set(c.notes)];
 	const shown = notes.length > MAX_NOTES ? [...notes.slice(0, MAX_NOTES), `…and ${notes.length - MAX_NOTES} more notes.`] : notes;
+	// Re-running an export into the same folder is the normal way to sync assets, so files that
+	// were only left alone because they already exist aren't a failure: say how to refresh them.
+	const existing = r.skipped.filter((s) => s.exists).length;
+	const onlyExisting = existing > 0 && existing === r.skipped.length && !r.incomplete;
 	const json: Record<string, unknown> = {
-		// Files left alone only because they already exist don't make a sync export unsuccessful.
-		success: r.skipped.every((sk) => sk.exists) && !r.incomplete && exported > 0,
+		// Files left alone only because they already exist don't make a sync export unsuccessful,
+		// including a re-run where every file already exists.
+		success: r.skipped.every((sk) => sk.exists) && !r.incomplete && (exported > 0 || onlyExisting),
 		output: c.n.output,
 		...(c.root ? { outputDir: c.root } : {}),
 		assets: r.assets,
@@ -638,13 +643,9 @@ function respond(
 		...(shown.length ? { notes: shown } : {}),
 		totals: { assets: r.assets.length, vectors: r.vectors.length, images: r.images.length, bytes: r.bytes, inlineBytes: r.inlineBytes },
 	};
-	// Re-running an export into the same folder is the normal way to sync assets, so files that
-	// were only left alone because they already exist aren't a failure: say how to refresh them.
-	const existing = r.skipped.filter((s) => s.exists).length;
 	if (existing > 0) {
 		json.hint = `${existing === 1 ? "1 file already exists and was" : `${existing} files already exist and were`} left as is. To refresh ${existing === 1 ? "it" : "them"} from Figma, run again with overwrite: true (unchanged files stay byte-identical).`;
 	}
-	const onlyExisting = existing > 0 && existing === r.skipped.length && !r.incomplete;
 	return { json, isError: exported === 0 && !onlyExisting };
 }
 

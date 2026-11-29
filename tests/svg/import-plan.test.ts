@@ -11,6 +11,7 @@ import {
 	normalizeImportArgs,
 	planFromPreflight,
 	planLayout,
+	setPreviewAction,
 	unsupportedSkipReason,
 	type ImportItem,
 	type PlanGroup,
@@ -132,6 +133,23 @@ describe("planFromPreflight", () => {
 		expect(set2.items[0]).toMatchObject({ action: "update", targetId: "6:1", instanceCount: 2, published: "CURRENT", notes: ['Matched variant "Size=16" to existing "size=16".'] });
 		expect(set2.items[1].action).toBe("create");
 		expect(isRisky(set2.items[0])).toBe(true);
+		expect(setPreviewAction(set2 as Extract<PlanGroup, { kind: "set" }>)).toBe("update");
+	});
+
+	it("a dry run reports an existing set whose variants are all unchanged as unchanged, not update", () => {
+		const variant = (key: string) => ({ key, existingId: `6:${key}`, eligible: true, unchanged: true });
+		const set: PlanGroup = { kind: "set", name: "Icon/bell", axes: ["Size"], action: "create", items: [mk("v1", { name: "Size=16" }), mk("v2", { name: "Size=24" })] };
+		planFromPreflight([set], pre({ matches: [{ key: "set:Icon/bell", status: "one", existingId: "5:5", axes: ["Size"], variants: [variant("v1"), variant("v2")] }] }), n());
+		expect(set.items.map((i) => i.action)).toEqual(["unchanged", "unchanged"]);
+		const s = set as Extract<PlanGroup, { kind: "set" }>;
+		// Still planned as an update so the variants are matched; only the preview label changes.
+		expect(s.action).toBe("update");
+		expect(setPreviewAction(s)).toBe("unchanged");
+		// A changed set description is a real change.
+		expect(setPreviewAction({ ...s, setDescription: "new" })).toBe("update");
+		// One changed variant makes it an update.
+		expect(setPreviewAction({ ...s, items: [s.items[0], { ...s.items[1], action: "update" }] })).toBe("update");
+		expect(setPreviewAction({ kind: "set", name: "x", axes: [], action: "create", items: [] })).toBe("create");
 	});
 });
 

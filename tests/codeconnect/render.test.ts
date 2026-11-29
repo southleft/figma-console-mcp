@@ -4,6 +4,7 @@
  * round trip.
  */
 
+import * as ts from "typescript";
 import type { LoadedConfig } from "../../src/core/codeconnect/config";
 import { emitTemplate } from "../../src/core/codeconnect/emit-template";
 import { bridgeMap } from "../../src/core/codeconnect/figma-context";
@@ -121,7 +122,10 @@ describe("nested templates", () => {
 
 	it("unconnected nested instance → {/* Unmapped: Icon/Star — no Code Connect */}, approximation unconnected-nested, never <Star />", () => {
 		const r = render(body, withIcon(true), none);
-		expect(r.code).toBe("<Button icon={{/* Unmapped: Icon/Star — no Code Connect */}} />");
+		expect(r.code).toBe("<Button icon={/* Unmapped: Icon/Star — no Code Connect */ undefined} />");
+		// Copy-pasteable: valid TSX, and not an empty object literal (found live: icon={{/* … */}}).
+		const sf = ts.createSourceFile("s.tsx", `const x = ${r.code};`, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+		expect((sf as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics).toEqual([]);
 		expect(r.code).not.toContain("<Star");
 		expect(r.approximations).toEqual([{ kind: "unconnected-nested", note: "Icon/Star has no Code Connect; shown as a comment." }]);
 		expect(r.unmapped).toEqual(["Icon/Star"]);
@@ -135,7 +139,7 @@ describe("nested templates", () => {
 		const c = withIcon(true);
 		c.nested[0].main = { id: "5:9", name: "Evil */ } <script> -->", key: "e", remote: false, set: null };
 		const r = render(body, c, none);
-		expect(r.code).toBe("<Button icon={{/* Unmapped: Evil * / } <script> -- > — no Code Connect */}} />");
+		expect(r.code).toBe("<Button icon={/* Unmapped: Evil * / } <script> -- > — no Code Connect */ undefined} />");
 	});
 });
 
@@ -267,7 +271,7 @@ describe("round trip", () => {
 		const goldens = new Map(goldenCases().map((g) => [g.name, parseCodeConnectSource(`src/${g.file}`, emitTemplate(g.plan, g.ctx), { cfg, root: "/r" }).docs[0]]));
 		const resolveDoc = (m: CapturedInstance["main"]) => (m?.set?.id === "10:30" ? (goldens.get("button") ?? null) : m?.id === "10:50" ? (goldens.get("card") ?? null) : null);
 		const button = renderTemplate(goldens.get("button") as CodeConnectDoc, instances[0], { resolveDoc, language: "jsx" });
-		expect(button.code).toBe('<Button variant="primary" size="lg" disabled icon={{/* Unmapped: Icon/Plus — no Code Connect */}}>Save</Button>');
+		expect(button.code).toBe('<Button variant="primary" size="lg" disabled icon={/* Unmapped: Icon/Plus — no Code Connect */ undefined}>Save</Button>');
 		expect(button.imports).toEqual(['import { Button } from "@acme/ui"']);
 		const card = renderTemplate(goldens.get("card") as CodeConnectDoc, instances[1], { resolveDoc, language: "jsx", expandSlots: true });
 		expect(card.code).toBe('<Card title="Order" footer={<Button variant="secondary" size="sm">Details</Button>}>\n  {/* Unmapped: Badge — no Code Connect */}\n</Card>');

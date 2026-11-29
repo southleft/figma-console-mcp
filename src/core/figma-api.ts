@@ -43,6 +43,17 @@ export function extractFileKey(url: string): string | null {
 }
 
 /**
+ * Browser URL for a connected file, with the path its editor uses: FigJam boards
+ * are /board/, Slides decks /slides/, everything else /design/. The name is only
+ * the URL's readable slug; Figma resolves the file by its key.
+ */
+export function figmaFileUrl(file: { fileKey: string; fileName?: string | null; editorType?: string | null }, nodeId?: string | null): string {
+  const path = file.editorType === 'figjam' ? 'board' : file.editorType === 'slides' ? 'slides' : 'design';
+  const node = nodeId ? `?node-id=${nodeId.replace(/:/g, '-')}` : '';
+  return `https://www.figma.com/${path}/${file.fileKey}/${encodeURIComponent(file.fileName || 'Untitled')}${node}`;
+}
+
+/**
  * Normalize a node ID to Figma's canonical colon form.
  * URLs use dashes ("695-313") but the REST API keys response maps by colon
  * form ("695:313") — indexing a response with a dashed ID silently returns

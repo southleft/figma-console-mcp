@@ -129,6 +129,18 @@ export function browserClosedError(): HtmlImportError {
 	);
 }
 
+/**
+ * Chrome closed the DevTools connection because a managed-browser policy disallows remote
+ * debugging. It arrives a few seconds after launch, so short captures can still finish.
+ */
+export function remoteDebuggingBlockedError(): HtmlImportError {
+	return new HtmlImportError(
+		"BROWSER_CLOSED",
+		"Chrome closed the DevTools connection a few seconds after starting: a policy set by whoever manages this Chrome disallows remote debugging.",
+		"Point FIGMA_HTML_IMPORT_BROWSER at a Chrome build that isn't managed by that policy, such as Chromium or Chrome for Testing.",
+	);
+}
+
 export function protocolFrameTooLargeError(maxBytes: number): HtmlImportError {
 	const mb = Math.round(maxBytes / (1024 * 1024));
 	// Real caps are tens of MB; KB only shows up with the small caps tests use.

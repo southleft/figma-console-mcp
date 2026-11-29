@@ -42,6 +42,7 @@ import {
 	normalizeImportArgs,
 	planFromPreflight,
 	planLayout,
+	setPreviewAction,
 	unsupportedSkipReason,
 	validateImportArgs,
 } from "./assets/import-plan.js";
@@ -585,7 +586,7 @@ export async function handleImportSvg(deps: HandlerDeps, rawArgs: ImportSvgArgs,
 			pre,
 			sets: groups
 				.filter((g): g is Extract<PlanGroup, { kind: "set" }> => g.kind === "set")
-				.map((g) => ({ name: g.name, action: g.action, ...(g.setId ? { existingId: g.setId } : {}), variants: g.items.length, untouched: g.untouched ?? 0 })),
+				.map((g) => ({ name: g.name, action: setPreviewAction(g), ...(g.setId ? { existingId: g.setId } : {}), variants: g.items.length, untouched: g.untouched ?? 0 })),
 			remaining,
 			notes,
 			confirmation: wouldAsk ? { wouldAsk: true, reason: confirmMessage(pre.fileName, risky) } : { wouldAsk: false },

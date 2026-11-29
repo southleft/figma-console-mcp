@@ -21,7 +21,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CdpConnection } from "../cdp/cdp-connection.js";
-import { abortError, HtmlImportError, isHtmlImportError } from "../errors.js";
+import { abortError, HtmlImportError, isHtmlImportError, remoteDebuggingBlockedError } from "../errors.js";
 import { redactUrlsInText } from "../redact.js";
 import type { BrowserVersionInfo } from "../types.js";
 import type { WarningCollector } from "../warnings.js";
@@ -322,6 +322,9 @@ export function sanitizeStderr(
 }
 
 /** Keeps the last N characters of a stream, dropping a partial first line once it wraps. */
+/** What Chrome prints on stderr when a managed-browser policy disallows remote debugging. */
+const REMOTE_DEBUGGING_BLOCKED = /remote debugging is disallowed/i;
+
 class StderrRing {
 	private text = "";
 	private wrapped = false;
@@ -663,7 +666,9 @@ export async function launchChrome(
 			maxFrameBytes: o.maxFrameBytes ?? 64 * 1024 * 1024,
 		},
 	);
-	const connection = new CdpConnection(transport);
+	const connection = new CdpConnection(transport, {
+		closeReason: () => (REMOTE_DEBUGGING_BLOCKED.test(stderr.value()) ? remoteDebuggingBlockedError() : null),
+	});
 	const proc = new ChromeProcessImpl(child, connection, profileDir, {
 		platform,
 		fs,

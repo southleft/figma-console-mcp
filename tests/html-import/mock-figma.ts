@@ -27,6 +27,8 @@ export interface MockOptions {
 	failingFonts?: string[];
 	/** loadFontAsync waits for this (a test holds a chunk in its font prefetch). */
 	fontGate?: Promise<void>;
+	/** "Family|Style" keys whose loadFontAsync never settles (found live: SF Pro on macOS). */
+	hangingFonts?: string[];
 	/** Text style ids setRangeTextStyleIdAsync rejects (deleted mid-import). */
 	missingTextStyles?: string[];
 	/** Throw from this node property setter (by node name match, or any when name is "*"). */
@@ -482,6 +484,7 @@ export class MockFigma {
 		const key = `${f.family}|${f.style}`;
 		this.log.push(`loadFont:${key}`);
 		if (this.opts.fontGate) await this.opts.fontGate;
+		if (this.opts.hangingFonts?.includes(key)) return new Promise<void>(() => {});
 		if (this.opts.failingFonts?.includes(key))
 			throw new Error(`font ${key} not available`);
 		this.loaded.add(key);

@@ -104,3 +104,21 @@ describe('Synthesized WebSocket URL parsing', () => {
     });
   });
 });
+
+import { figmaFileUrl } from '../src/core/figma-api';
+
+describe('figmaFileUrl', () => {
+  test('uses the editor\'s path: /board/ for FigJam, /slides/ for Slides, /design/ otherwise', () => {
+    expect(figmaFileUrl({ fileKey: 'K1', fileName: 'Blank FigJam file', editorType: 'figjam' })).toBe('https://www.figma.com/board/K1/Blank%20FigJam%20file');
+    expect(figmaFileUrl({ fileKey: 'K2', fileName: 'Deck', editorType: 'slides' })).toBe('https://www.figma.com/slides/K2/Deck');
+    expect(figmaFileUrl({ fileKey: 'K3', fileName: 'App', editorType: 'figma' })).toBe('https://www.figma.com/design/K3/App');
+    expect(figmaFileUrl({ fileKey: 'K4', fileName: 'App', editorType: 'dev' })).toBe('https://www.figma.com/design/K4/App');
+    expect(figmaFileUrl({ fileKey: 'K5' })).toBe('https://www.figma.com/design/K5/Untitled');
+  });
+
+  test('adds the page as node-id and round-trips through extractFileKey', () => {
+    const url = figmaFileUrl({ fileKey: 'abc123', fileName: 'Board', editorType: 'figjam' }, '0:1');
+    expect(url).toBe('https://www.figma.com/board/abc123/Board?node-id=0-1');
+    expect(extractFileKey(url)).toBe('abc123');
+  });
+});
