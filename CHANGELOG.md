@@ -5,15 +5,12 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.3.2] - 2026-11-29
+## [2.3.3] - 2026-11-29
 
-A small fix found during the 2.3.1 live check: run in a FigJam board, the library tools blamed the Figma Desktop version or crashed, and `figma_list_open_files` listed the board like a Design file. FigJam behavior was checked live; Slides is assumed to match, since the plugin already skips variables there. **No plugin re-import needed.**
-
-Fixes for what live testing of 2.3.1 found (FigJam diagrams, Code Connect, web page import, asset export and SVG import). Each fix has a regression test and was verified live in Figma Desktop. **No plugin re-import needed.**
+Fixes for what live testing of 2.3.1 found, across FigJam diagrams, web page import, Code Connect, asset export and SVG import, plus a targeting bug: a pinned file's commands could run in another file. Every fix has a regression test and was verified live in Figma Desktop. **No plugin re-import needed.**
 
 ### Fixed
 
-- **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, and `figma_get_status` builds the active file's URL the same way, so a board can't be mistaken for a Design file.
 - **A pinned file that isn't connected no longer sends commands to another file.** When the file pinned with `figma_navigate({ lock: true })` disconnected (its plugin closed, or Figma restarted), the pin was dropped after the grace period and commands went to whichever file was still connected, so edits meant for one file could land in another. The pin is now held: commands without a `fileKey` are refused with a message naming the file, user activity elsewhere doesn't take over, and the pin comes back when that file reconnects. `figma_list_open_files` reports it as `pinnedFileNotConnected`. Switching files or unlocking clears it.
 - **`figma_navigate` to a file that isn't connected is an error.** It returned a plain status, easy to miss, and tools kept targeting whichever file was active. It now sets `isError` with code `FILE_NOT_CONNECTED` and says where tools point. With `lock: true`, commands are held for that file until it connects instead of going to the current one.
 - **FigJam diagrams no longer stall with the diagram left on the board.** A route-check export of freshly built connectors could stay pending forever, so the build never reached its deadline or rollback: the bridge timed out and the diagram stayed on the board, unreported. Every await that runs while the diagram's nodes exist is now bounded by the time left. A stalled route export skips the remaining checks (the diagram is kept and reported), and a stalled font load rolls the build back as `TIMEOUT`. Font loads in the measure pass are bounded too.
@@ -28,6 +25,14 @@ Fixes for what live testing of 2.3.1 found (FigJam diagrams, Code Connect, web p
 - **`figma_export_assets` re-runs report success.** A re-run where every file already exists returned `success: false` while not being an error; `success` now agrees.
 - **`figma_import_svg` dry run: unchanged sets say "unchanged".** An existing component set whose variants were all unchanged was listed as `"update"` in `componentSets`.
 - **Confirmations that come back declined no longer claim the user declined.** Some clients answer confirmation questions automatically without showing them (seen with a client in an auto-approve mode). The result now says the confirmation was declined and tells the agent to ask whether the user saw a question, and how to proceed if they didn't.
+
+## [2.3.2] - 2026-11-29
+
+A small fix found during the 2.3.1 live check: run in a FigJam board, the library tools blamed the Figma Desktop version or crashed, and `figma_list_open_files` listed the board like a Design file. FigJam behavior was checked live; Slides is assumed to match, since the plugin already skips variables there. **No plugin re-import needed.**
+
+### Fixed
+
+- **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, and `figma_get_status` builds the active file's URL the same way, so a board can't be mistaken for a Design file.
 
 ## [2.3.1] - 2026-11-28
 
@@ -1960,6 +1965,7 @@ Connection health protocol — agents no longer need custom health-check logic t
 - Real-time Figma Desktop Bridge plugin
 - Support for both local (stdio) and Cloudflare Workers deployment
 
+[2.3.3]: https://github.com/southleft/figma-console-mcp/compare/v2.3.2...v2.3.3
 [2.3.2]: https://github.com/southleft/figma-console-mcp/compare/v2.3.1...v2.3.2
 [2.3.1]: https://github.com/southleft/figma-console-mcp/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/southleft/figma-console-mcp/compare/v2.2.0...v2.3.0
