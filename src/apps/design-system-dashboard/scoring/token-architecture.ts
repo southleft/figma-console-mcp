@@ -141,24 +141,35 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 
 	const collectionNames = buildCollectionNameMap(data.collections);
 
-	let aliasCount = 0;
+	// Calibration: primitives hold raw values BY DEFINITION — they are the
+	// alias TARGETS — so a raw all-values ratio punishes systems for having a
+	// primitive tier at all. What layering actually demands is that values
+	// OUTSIDE the primitive tier alias into it instead of duplicating raw
+	// values, so measure alias density over the values outside it (see
+	// detectPrimitiveTiers for how the tier is recognized). Collections with
+	// nothing to alias into (sources) are left out too.
+	const tiers = detectPrimitiveTiers(data);
+	const outside = (collectionId: string | undefined) => {
+		const key = collectionId ?? "?";
+		return !tiers.ids.has(key) && !tiers.sources.has(key);
+	};
 	let totalValues = 0;
-	const rawValueVars: any[] = [];
-
-	for (const variable of data.variables) {
-		if (!variable.valuesByMode) continue;
-		let hasAnyAlias = false;
-		for (const modeValues of Object.values(variable.valuesByMode)) {
-			totalValues++;
-			if (isAlias(modeValues)) {
-				aliasCount++;
-				hasAnyAlias = true;
-			}
-		}
-		if (!hasAnyAlias) {
-			rawValueVars.push(variable);
+	let aliasCount = 0;
+	let rawCount = 0;
+	for (const [key, st] of tiers.stats) {
+		totalValues += st.raw + st.alias;
+		if (outside(key)) {
+			aliasCount += st.alias;
+			rawCount += st.raw;
 		}
 	}
+	// Examples: the tokens to fix, outside the primitive tier, with no alias in any mode.
+	const rawValueVars = data.variables.filter(
+		(v: any) =>
+			outside(v.variableCollectionId) &&
+			v.valuesByMode &&
+			!Object.values(v.valuesByMode).some((value) => isAlias(value)),
+	);
 
 	if (totalValues === 0) {
 		return {
@@ -172,19 +183,21 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 		};
 	}
 
-	const ratio = aliasCount / totalValues;
-	// Calibration: primitives hold raw values BY DEFINITION — they are the
-	// alias TARGETS — so a raw all-values ratio punishes systems for having a
-	// primitive tier at all. What layering actually demands is that values
-	// OUTSIDE the primitive tier alias into it instead of duplicating raw
-	// values, so measure alias density over the values outside it (see
-	// detectPrimitiveTiers for how the tier is recognized).
-	const tiers = detectPrimitiveTiers(data);
-	let excludedRaw = 0;
-	for (const key of new Set([...tiers.ids, ...tiers.sources])) excludedRaw += tiers.stats.get(key)?.raw ?? 0;
-	const nonPrimitiveValues = Math.max(1, totalValues - excludedRaw);
-	const layeredRatio = aliasCount / nonPrimitiveValues;
-	const score = clamp(layeredRatio * 100);
+	const judged = aliasCount + rawCount;
+	if (judged === 0) {
+		// A primitives-only library: layering is measured in the files whose
+		// semantic tokens alias into it.
+		return {
+			id: "token-alias-usage",
+			label: "Alias usage",
+			score: 100,
+			severity: "info",
+			tooltip:
+				"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
+			details: "All values are in primitive collections, which hold raw values by design. Alias usage applies to semantic tokens, in the files that alias into this library.",
+		};
+	}
+	const score = clamp((aliasCount / judged) * 100);
 
 	return {
 		id: "token-alias-usage",
@@ -193,7 +206,7 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 		severity: getSeverity(score),
 		tooltip:
 			"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
-		details: `${aliasCount} of ${totalValues} values are aliases (${Math.round(ratio * 100)}%). Higher alias usage indicates better token layering.`,
+		details: `${aliasCount} of ${judged} values outside the primitive tier are aliases (${Math.round((aliasCount / judged) * 100)}%). Higher alias usage indicates better token layering.`,
 		examples:
 			rawValueVars.length > 0 ? rawValueVars.slice(0, MAX_EXAMPLES).map((v: any) => v.name) : undefined,
 		locations:

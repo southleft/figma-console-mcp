@@ -181,4 +181,88 @@ describe("primitive tiers", () => {
 		expect(tiers.sources.has("mo")).toBe(true);
 		expect(tiers.ids.has("sp")).toBe(false);
 	});
+
+	// Regressions from the second review.
+	const palette = (id: string, name: string, names: string[]) =>
+		names.map((n, i) => ({ id: `${id}${i}`, name: n, resolvedType: "COLOR", variableCollectionId: id, valuesByMode: { m: raw } }));
+
+	it("recognizes a role-named palette (primary/100 … neutral/900) by its scale steps", () => {
+		const names = ["primary", "secondary", "success", "danger", "neutral"].flatMap((h) => [100, 300, 500, 700, 900].map((n) => `${h}/${n}`));
+		const data = {
+			...base,
+			collections: [{ id: "p", name: "Primitives" }, { id: "s", name: "Semantic" }],
+			variables: [
+				...palette("p", "Primitives", names),
+				{ id: "s1", name: "text/default", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { m: alias("p0") } },
+				{ id: "s2", name: "bg/danger", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { m: alias("p15") } },
+			],
+		};
+		expect(detectPrimitiveTiers(data).ids.has("p")).toBe(true);
+		const usage = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(usage.score).toBe(100);
+		expect(usage.examples).toBeUndefined();
+		const naming = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(naming.details).toMatch(/All 2 color variables use semantic names/);
+	});
+
+	it("flags a hard-coded theme with appearance names instead of excusing it as a palette", () => {
+		const data = {
+			...base,
+			collections: [{ id: "t", name: "Theme" }],
+			variables: palette("t", "Theme", ["text/gray", "bg/white", "border/gray", "button/blue", "link/blue", "bg/black"]),
+		};
+		expect(detectPrimitiveTiers(data).ids.has("t")).toBe(false);
+		const naming = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(naming.score).toBe(0);
+	});
+
+	it("reads Material, Radix and camelCase hue names as appearance names", () => {
+		const data = {
+			...base,
+			collections: [{ id: "t", name: "Theme" }],
+			variables: ["blue/A100", "blueA/9", "lightBlue/500", "deepPurple/500", "surface/raised"].map((name, i) => ({
+				id: `v${i}`, name, resolvedType: "COLOR", variableCollectionId: "t", valuesByMode: { m: alias("x") },
+			})),
+		};
+		const naming = scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!;
+		expect(naming.examples).toEqual(["blue/A100", "blueA/9", "lightBlue/500", "deepPurple/500"]);
+	});
+
+	it("reports a primitives-only library as not applicable for alias usage, not a failure", () => {
+		const data = { ...base, collections: [{ id: "p", name: "Palette" }], variables: palette("p", "Palette", ["blue/100", "blue/500", "red/500"]) };
+		const usage = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(usage.score).toBe(100);
+		expect(usage.severity).toBe("info");
+	});
+
+	it("reports the same ratio in the details as in the score", () => {
+		const data = {
+			...base,
+			collections: [{ id: "p", name: "Palette" }, { id: "s", name: "Semantic" }],
+			variables: [
+				...palette("p", "Palette", Array.from({ length: 9 }, (_, i) => `blue/${(i + 1) * 100}`)),
+				{ id: "s1", name: "bg/accent", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { m: alias("p0") } },
+			],
+		};
+		const usage = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(usage.score).toBe(100);
+		expect(usage.details).toMatch(/^1 of 1 values outside the primitive tier are aliases \(100%\)/);
+	});
+
+	it("matches tier names written as _Primitives, baseTokens or core_tokens", () => {
+		for (const name of ["_Primitives", "baseTokens", "core_tokens"]) {
+			const data = {
+				...base,
+				collections: [{ id: "c", name }],
+				variables: [
+					{ id: "a", name: "radius/round", resolvedType: "FLOAT", variableCollectionId: "c", valuesByMode: { m: 8 } },
+					{ id: "b", name: "radius/pill", resolvedType: "FLOAT", variableCollectionId: "c", valuesByMode: { m: 999 } },
+					{ id: "c2", name: "radius/default", resolvedType: "FLOAT", variableCollectionId: "c", valuesByMode: { m: 4 } },
+					{ id: "c3", name: "radius/ref", resolvedType: "FLOAT", variableCollectionId: "c", valuesByMode: { m: alias("a") } },
+					{ id: "c4", name: "radius/x", resolvedType: "FLOAT", variableCollectionId: "c", valuesByMode: { m: 2 } },
+				],
+			};
+			expect(detectPrimitiveTiers(data).ids.has("c")).toBe(true);
+		}
+	});
 });

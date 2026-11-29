@@ -41,17 +41,35 @@ export function nameSegments(name: string): string[] {
 	return name.split(/[/.]/).map((s) => s.trim()).filter(Boolean);
 }
 
+/** Words in a name segment: "lightBlue" → ["light", "blue"], "cyan-bright" → ["cyan", "bright"]. */
+function words(segment: string): string[] {
+	return segment
+		.replace(/([a-z])([A-Z])/g, "$1 $2")
+		.split(/[^A-Za-z]+/)
+		.map((w) => w.toLowerCase())
+		.filter(Boolean);
+}
+
 /**
- * Whether a name's leaf is a visual color word. Trailing scale steps (500,
- * 500A, 50-alpha) are skipped first, so color/blue/500 reads as "blue"; a
- * color word earlier in the path, as in label/coral/fgColor/active, names a
- * scheme and is left alone.
+ * Whether a segment is a scale step: a number (500, 9), a Material accent
+ * step (A100), a suffixed step (500A, 50-alpha), or a t-shirt size.
+ */
+export function isScaleStep(segment: string): boolean {
+	return /^\d/.test(segment) || /^[A-Za-z]\d+$/.test(segment) || /^(\d*x{0,3}[sl]|sm|md|lg|xs|xl)$/i.test(segment);
+}
+
+/**
+ * Whether a name's leaf is appearance-based: after skipping trailing scale
+ * steps, a word of the leaf is a color word (color/blue/500, lightBlue/500,
+ * blueA/9, accent-blue). A color word earlier in the path, as in
+ * label/coral/fgColor/active, names a scheme and is left alone.
  */
 export function isVisualColorName(name: string): boolean {
 	const parts = nameSegments(name);
-	while (parts.length > 1 && /^\d/.test(parts[parts.length - 1])) parts.pop();
-	const leaf = (parts[parts.length - 1] ?? "").toLowerCase();
-	return VISUAL_COLOR_WORDS.some((word) => leaf === word || leaf.startsWith(`${word}-`) || leaf.startsWith(`${word} `));
+	while (parts.length > 1 && isScaleStep(parts[parts.length - 1])) parts.pop();
+	// Radix alpha scales: blueA → blue
+	const leaf = (parts[parts.length - 1] ?? "").replace(/([a-z])A$/, "$1");
+	return words(leaf).some((w) => VISUAL_COLOR_WORDS.includes(w));
 }
 
 /**
@@ -76,13 +94,16 @@ export function isAlias(value: unknown): boolean {
 	return aliasTargetId(value) !== null;
 }
 
-/** Collection names that declare a primitive tier, matched as whole words. */
-const TIER_WORD_RE = /\b(primitives?|palettes?|foundations?|core|base|global|ref|reference)\b/i;
+/** Words in a collection name that declare a primitive tier (matched in _Primitives, baseTokens, core_tokens). */
+const TIER_WORDS = new Set(["primitive", "primitives", "palette", "palettes", "foundation", "foundations", "core", "base", "global", "ref", "reference"]);
+function isTierName(name: string): boolean {
+	return words(name).some((w) => TIER_WORDS.has(w));
+}
 
 /** Share of a collection's values that must be raw for it to be a primitive tier. */
 const PRIMITIVE_RAW_SHARE = 0.8;
-/** Share of a collection's colors that must have appearance names for it to read as a palette. */
-const PALETTE_VISUAL_SHARE = 0.5;
+/** Share of a collection's variables whose names must end in a scale step for it to read as a scale. */
+const SCALE_NAME_SHARE = 0.5;
 
 export interface CollectionTierStats {
 	raw: number;
@@ -90,7 +111,9 @@ export interface CollectionTierStats {
 	/** Aliases from OTHER collections that point at this collection's variables. */
 	referencedBy: number;
 	colors: number;
-	visualColors: number;
+	variables: number;
+	/** Variables whose name ends in a scale step (blue/500, primary/100, size/4). */
+	scaleNamed: number;
 }
 
 export interface PrimitiveTiers {
@@ -109,23 +132,20 @@ const cache = new WeakMap<DesignSystemRawData, PrimitiveTiers>();
 
 /**
  * A collection is a primitive tier when at least 80% of its values are raw
- * AND it looks like one:
- *   - with colors: at least half of them have appearance names (blue/500) —
- *     a palette, whether or not this file aliases into it (primitives often
- *     live in their own library file);
- *   - without colors: it's named as a tier (Primitives, Core, Base, …, as a
- *     whole word) or other collections alias into it (a size scale).
+ * AND it's structured like one:
+ *   - most of its names end in a scale step (blue/500, primary/100, A100,
+ *     size/4, radius/sm) — a palette or scale, whatever its hue words, even
+ *     in its own library file that nothing here aliases into; or
+ *   - it's named as a tier (Primitives, _Primitives, Core, Base, Global, …); or
+ *   - it has no colors and other collections alias into it.
  *
- * Raw share alone isn't enough: a semantic collection of hard-coded values
- * that component tokens alias into is bad layering, not a palette, and its
- * intent names (bg/accent) say so. A name alone isn't enough either: a
- * "Brand" or "Base theme" collection can be a semantic layer.
- *
- * Deliberately NOT "the collection with the most raw values": in a large
- * multi-mode system the semantic theme collection can hold the most raw
- * values in absolute terms (nine modes of a few hundred colors) while being
- * mostly aliases into a primitive library, and treating it as the primitive
- * tier hid every color token from the naming and layering checks.
+ * Not by appearance names: that's circular (a hard-coded theme named
+ * text/gray, bg/white would excuse itself from the naming check). Not by raw
+ * share alone: a hard-coded semantic layer with component tokens on top is
+ * bad layering, not a palette. And deliberately NOT "the collection with the
+ * most raw values": a large multi-mode theme collection can hold the most
+ * raw values in a file while being mostly aliases into a primitive library,
+ * and treating it as the primitive tier hid every color token.
  */
 export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers {
 	const hit = cache.get(data);
@@ -135,7 +155,7 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 	const statFor = (key: string): CollectionTierStats => {
 		let s = stats.get(key);
 		if (!s) {
-			s = { raw: 0, alias: 0, referencedBy: 0, colors: 0, visualColors: 0 };
+			s = { raw: 0, alias: 0, referencedBy: 0, colors: 0, variables: 0, scaleNamed: 0 };
 			stats.set(key, s);
 		}
 		return s;
@@ -146,10 +166,10 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 	for (const v of data.variables ?? []) {
 		const key = v.variableCollectionId ?? "?";
 		const s = statFor(key);
-		if (v.resolvedType === "COLOR") {
-			s.colors++;
-			if (isVisualColorName(v.name ?? "")) s.visualColors++;
-		}
+		s.variables++;
+		if (v.resolvedType === "COLOR") s.colors++;
+		const segs = nameSegments(v.name ?? "");
+		if (segs.length > 1 && isScaleStep(segs[segs.length - 1])) s.scaleNamed++;
 		for (const value of Object.values(v.valuesByMode ?? {})) {
 			const target = aliasTargetId(value);
 			if (target === null) {
@@ -171,10 +191,11 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 		if (total === 0) continue;
 		if (s.alias === 0 && s.colors === 0) sources.add(key);
 		if (s.raw / total < PRIMITIVE_RAW_SHARE) continue;
-		const looksLikeTier =
-			s.colors > 0
-				? s.visualColors / s.colors >= PALETTE_VISUAL_SHARE
-				: TIER_WORD_RE.test(names.get(key) ?? "") || s.referencedBy > 0;
+		const scale = s.scaleNamed / s.variables >= SCALE_NAME_SHARE;
+		const named = isTierName(names.get(key) ?? "");
+		// Colors need a scale or a tier name; being aliased into isn't enough,
+		// since a hard-coded semantic layer can have component tokens on top.
+		const looksLikeTier = scale || named || (s.colors === 0 && s.referencedBy > 0);
 		if (looksLikeTier) ids.add(key);
 	}
 	const result = { ids, sources, stats };
