@@ -71,7 +71,9 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		const connector = await opts.getDesktopConnector();
 		const check = await connector.executeCodeViaUI("return figma.fileKey || null", 10000);
 		const paired = check?.result;
-		if (!fileKey || !paired || paired !== fileKey) {
+		// A plugin that doesn't report its key is taken to be the browsed file,
+		// as the variable read itself does (data.ts bridgeTarget).
+		if (paired && fileKey && paired !== fileKey) {
 			throw new Error("the paired plugin has a different file open than the one being browsed");
 		}
 		return fetchLibraryVariables(connector, ids);

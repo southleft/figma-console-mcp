@@ -110,4 +110,5 @@ export {
   adoptLibraryAliases,
   canonicalizeLibraryReferences,
   resolveLibraryAliases,
+  documentForFormat,
 } from "./library-variables.js";

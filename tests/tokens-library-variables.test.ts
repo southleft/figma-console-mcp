@@ -10,6 +10,7 @@ import {
 	adoptLibraryAliases,
 	canonicalizeLibraryReferences,
 	convertFigmaVariablesToDocument,
+	documentForFormat,
 	fetchLibraryVariables,
 	format,
 	inlineLibraryReferences,
@@ -142,8 +143,9 @@ describe("import", () => {
 		};
 		const { doc: adopted, adopted: n } = adoptLibraryAliases(edited, figmaDoc);
 		const tok = (p: string) => adopted.sets[0].tokens.find((t) => t.path.join("/") === p)!;
-		expect(tok("fg/accent").values.Light.reference).toBe("{base-color-aaaaaa.coral.8}");
-		expect(tok("fg/accent").values.Dark.reference).toBe("{base-color-bbbbbb.coral.8}");
+		// Adopted in the canonical form import compares by.
+		expect(tok("fg/accent").values.Light.reference).toBe("{__library:VariableID:aaa/1:1}");
+		expect(tok("fg/accent").values.Dark.reference).toBe("{__library:VariableID:bbb/1:1}");
 		expect(tok("fg/muted").values.Light).toEqual({ literal: "#123456" });
 		expect(n).toBe(2);
 	});
@@ -242,5 +244,78 @@ describe("review fixes", () => {
 		let code = "";
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
 		expect(code).toMatch(/Promise\.all\(level\.map/);
+	});
+});
+
+// From the second review.
+describe("second review fixes", () => {
+	it("tags library collections whose names collide by slug, not only exactly", () => {
+		const lib: LibraryVariables = { ...library, collections: [{ ...library.collections[0], name: "Theme" }], variables: library.variables.slice(0, 3) };
+		const names = withLibraryVariables(local, lib).collections.map((c) => c.name);
+		expect(names).toContain("Theme (aaaaaa)"); // local "theme" and library "Theme" share a slug
+	});
+
+	it("DTCG split by mode keeps opaque library references (no sets it can't hold), and re-imports as unchanged", () => {
+		const d = doc();
+		expect(documentForFormat(d, "dtcg").sets.some((s) => s.meta?.library)).toBe(true);
+		const split = documentForFormat(d, "dtcg", { splitByMode: true });
+		expect(split.sets.some((s) => s.meta?.library)).toBe(false);
+		const files = format(split, { target: { format: "dtcg", splitByMode: true } }).files;
+		const all = files.map((f) => f.content).join("\n");
+		expect(all).toMatch(/__library:VariableID:aaa\/1:1/);
+		// Re-importing the split files (parsed back, as import does) plans nothing.
+		const reparsed = files.map((f) => parseDtcg({ payload: f.content, sourcePath: f.path }).document);
+		const merged = { ...reparsed[0], sets: reparsed.flatMap((r) => r.sets) };
+		const byName = new Map<string, any>();
+		for (const set of merged.sets) {
+			const prev = byName.get(set.name);
+			byName.set(set.name, prev ? { ...prev, modes: [...prev.modes, ...set.modes], tokens: prev.tokens.map((t: any) => ({ ...t, values: { ...t.values, ...set.tokens.find((u: any) => u.path.join(".") === t.path.join("."))?.values } })) } : set);
+		}
+		const code = { ...merged, sets: [...byName.values()] };
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(d)), withoutLibrarySets(canonicalizeLibraryReferences(code, d)));
+		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
+	});
+
+	it("a value-only re-import with matched library values plans no updates", () => {
+		const figmaDoc = doc();
+		// What a value-only file holds: plain values (a composed color as the color it renders).
+		const inlined = inlineLibraryReferences(figmaDoc).doc;
+		const css = {
+			...inlined,
+			sets: inlined.sets.map((s) => ({
+				...s,
+				tokens: s.tokens.map((t) => ({
+					...t,
+					values: Object.fromEntries(Object.entries(t.values).map(([m, v]) => [m, v.composed ? { literal: v.literal } : v])),
+				})),
+			})),
+		};
+		const { doc: adopted } = adoptLibraryAliases(css, figmaDoc, { keepUnverifiable: true });
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(adopted)));
+		expect(diff.toUpdate).toEqual([]);
+	});
+
+	it("matches a composed library color by what it renders as", () => {
+		const figmaDoc = doc();
+		const css = inlineLibraryReferences(figmaDoc).doc;
+		const theme = css.sets.find((s) => s.name === "theme")!;
+		const flat = { ...css, sets: [{ ...theme, tokens: theme.tokens.map((t) => (t.path.join("/") === "bg/overlay" ? { ...t, values: { ...t.values, Light: { literal: t.values.Light.literal } } } : t)) }] };
+		const { doc: adopted } = adoptLibraryAliases(flat, figmaDoc);
+		const overlay = adopted.sets[0].tokens.find((t) => t.path.join("/") === "bg/overlay")!;
+		expect(overlay.values.Light.composed?.color).toEqual({ reference: "{__library:VariableID:aaa/1:1}" });
+	});
+
+	it("applies matching only to the sets a value-only file supplied", () => {
+		const figmaUnfetched = convertFigmaVariablesToDocument(local, {}).document;
+		const theme = figmaUnfetched.sets.find((s) => s.name === "theme")!;
+		const code = { ...figmaUnfetched, sets: [{ ...theme, tokens: theme.tokens.map((t) => ({ ...t, values: { Light: { literal: "#000000" }, Dark: t.values.Dark } })) }] };
+		expect(adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true, onlySets: new Set(["other"]) }).unverified).toBe(0);
+		expect(adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true, onlySets: new Set(["theme"]) }).unverified).toBe(3);
+	});
+
+	it("reports variables whose collection couldn't be read as missing", async () => {
+		let code = "";
+		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
+		expect(code).toMatch(/readCollections\.has\(v\.variableCollectionId\)\) missing\.push/);
 	});
 });

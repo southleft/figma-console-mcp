@@ -16,7 +16,7 @@
  *     without the library tokens themselves.
  */
 import type { IFigmaConnector } from "../figma-connector.js";
-import { buildTokenLookup, resolveAliasChain } from "./alias-resolver.js";
+import { buildTokenLookup, slugifySetName } from "./alias-resolver.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
 import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import type { TokenDocument, TokenSet, TokenValue } from "./types.js";
@@ -100,7 +100,12 @@ while (level.length) {
 	level = next;
 }
 const collections = (await Promise.all([...collectionIds].map((cid) => figma.variables.getVariableCollectionByIdAsync(cid).catch(() => null)))).filter(Boolean).map((c) => ({ id: c.id, name: c.name, key: c.key, modes: c.modes, variableIds: variables.filter((v) => v.variableCollectionId === c.id).map((v) => v.id), library: { collectionKey: c.key } }));
-return { variables, collections, missing, truncated };
+// A variable whose collection couldn't be read can't be placed in a set:
+// report it missing (references stay opaque) rather than half-include it.
+const readCollections = new Set(collections.map((c) => c.id));
+const placed = variables.filter((v) => readCollections.has(v.variableCollectionId));
+for (const v of variables) if (!readCollections.has(v.variableCollectionId)) missing.push(v.id);
+return { variables: placed, collections, missing, truncated };
 `;
 }
 
@@ -128,8 +133,8 @@ export async function fetchLibraryVariables(
  * The payload plus the library collections and variables (library ones never
  * duplicate local ones). Collection names become token set names, so a
  * library collection whose name is already taken — by a local collection or
- * another library's (two libraries can both have "base/color/light") — gets
- * a short tag from its key: "base/color/light (6df772)". Same input, same
+ * another library's (two libraries can both have "palette/light") — gets
+ * a short tag from its key: "palette/light (a1b2c3)". Same input, same
  * names, so export and import agree.
  */
 export function withLibraryVariables<P extends { collections: any[]; variables: any[] }>(payload: P, lib: LibraryVariables): P {
@@ -138,11 +143,14 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 	const added = lib.collections
 		.filter((c) => !localCollections.has(c.id))
 		.sort((a, b) => String(a.key ?? a.id).localeCompare(String(b.key ?? b.id)));
+	// Sets are keyed by their slug ("Primitives" and "primitives" are the same
+	// key), so collisions are judged on slugs.
+	const slug = (name: string) => slugifySetName(name);
 	const nameCount = new Map<string, number>();
-	for (const c of [...payload.collections, ...added]) nameCount.set(c.name, (nameCount.get(c.name) ?? 0) + 1);
-	const taken = new Set(payload.collections.map((c) => c.name));
+	for (const c of [...payload.collections, ...added]) nameCount.set(slug(c.name), (nameCount.get(slug(c.name)) ?? 0) + 1);
+	const taken = new Set(payload.collections.map((c) => slug(c.name)));
 	const renamed = added.map((c) => {
-		if ((nameCount.get(c.name) ?? 0) < 2 && !taken.has(c.name)) return c;
+		if ((nameCount.get(slug(c.name)) ?? 0) < 2 && !taken.has(slug(c.name))) return c;
 		const tag = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "").slice(0, 6);
 		return { ...c, name: `${c.name} (${tag})` };
 	});
@@ -294,9 +302,14 @@ function libraryContext(doc: TokenDocument) {
  * (this export), a differently tagged set path (a scoped export), or the
  * opaque form (exports before this, or libraryTokens: "skip").
  */
-export function canonicalizeLibraryReferences(doc: TokenDocument): TokenDocument {
-	if (!doc.sets.some(isLibrarySet)) return doc;
-	const lib = libraryContext(doc);
+export function canonicalizeLibraryReferences(doc: TokenDocument, context?: TokenDocument): TokenDocument {
+	// Library sets from `context` (the live Figma side, on import) count too:
+	// a token file can refer to library sets it doesn't contain (DTCG split by
+	// mode, or a $extensions record such as a composed color's).
+	const own = new Set(doc.sets.map((s) => s.name));
+	const extra = context ? context.sets.filter((s) => isLibrarySet(s) && !own.has(s.name)) : [];
+	if (!doc.sets.some(isLibrarySet) && extra.length === 0) return doc;
+	const lib = libraryContext(extra.length ? { ...doc, sets: [...doc.sets, ...extra] } : doc);
 	const canon = (reference: string): string => (lib.isLibraryRef(reference) ? lib.sentinel(reference) : reference);
 	return {
 		...doc,
@@ -344,22 +357,32 @@ export function canonicalizeLibraryReferences(doc: TokenDocument): TokenDocument
 export function adoptLibraryAliases(
 	codeDoc: TokenDocument,
 	figmaDoc: TokenDocument,
-	opts: { keepUnverifiable?: boolean } = {},
+	opts: { keepUnverifiable?: boolean; onlySets?: Set<string> } = {},
 ): { doc: TokenDocument; adopted: number; unverified: number } {
 	const lib = libraryContext(figmaDoc);
-	const figmaByKey = new Map<string, TokenSet["tokens"][number]>();
+	// Adopted values take the canonical {__library:<id>} form, which is how
+	// import compares references (canonicalizeLibraryReferences): the file
+	// has no library sets to canonicalize them later.
+	const canonicalFigma = canonicalizeLibraryReferences(figmaDoc);
+	const figmaByKey = new Map<string, { raw: TokenSet["tokens"][number]; canon: TokenSet["tokens"][number] }>();
+	const canonSets = new Map(canonicalFigma.sets.map((s) => [s.name, s]));
 	for (const set of figmaDoc.sets) {
 		if (isLibrarySet(set)) continue;
-		for (const t of set.tokens) figmaByKey.set(`${set.name}::${t.path.join(".")}`, t);
+		const canonSet = canonSets.get(set.name)!;
+		set.tokens.forEach((t, i) => figmaByKey.set(`${set.name}::${t.path.join(".")}`, { raw: t, canon: canonSet.tokens[i] }));
 	}
 	const same = (a: unknown, b: unknown) =>
 		JSON.stringify(canonicalizeTokenValueForComparison({ literal: a })) ===
 		JSON.stringify(canonicalizeTokenValueForComparison({ literal: b }));
 	const opaque = (reference: string | undefined) => !!reference && /^\{?__library:/.test(reference);
+	const composedIntoLibrary = (v: TokenValue | undefined) =>
+		!!v?.composed &&
+		(("reference" in v.composed.color && lib.isLibraryRef(v.composed.color.reference)) ||
+			("reference" in v.composed.opacity && lib.isLibraryRef(v.composed.opacity.reference)));
 	let adopted = 0;
 	let unverified = 0;
 	const sets = codeDoc.sets.map((set) => {
-		if (isLibrarySet(set)) return set;
+		if (isLibrarySet(set) || (opts.onlySets && !opts.onlySets.has(set.name))) return set;
 		return {
 			...set,
 			tokens: set.tokens.map((token) => {
@@ -368,13 +391,20 @@ export function adoptLibraryAliases(
 				let changed = false;
 				const values: Record<string, TokenValue> = {};
 				for (const [mode, value] of Object.entries(token.values)) {
-					const figmaValue = figmaToken.values[mode];
+					const figmaValue = figmaToken.raw.values[mode];
+					const canonValue = figmaToken.canon.values[mode];
 					let next = value;
-					if (value.literal !== undefined && !value.reference && figmaValue?.reference) {
-						if (lib.isLibraryRef(figmaValue.reference)) {
+					if (value.literal !== undefined && !value.reference && !value.composed && figmaValue) {
+						if (figmaValue.reference && lib.isLibraryRef(figmaValue.reference)) {
 							const resolved = lib.resolve(figmaValue.reference, mode);
 							if (resolved && same(value.literal, resolved.literal)) {
-								next = { reference: figmaValue.reference };
+								next = { reference: canonValue.reference };
+								adopted++;
+							}
+						} else if (composedIntoLibrary(figmaValue)) {
+							// A library color at an opacity: the file holds what it renders as.
+							if (figmaValue.literal !== undefined && same(value.literal, figmaValue.literal)) {
+								next = canonValue;
 								adopted++;
 							}
 						} else if (opts.keepUnverifiable && opaque(figmaValue.reference)) {
@@ -390,6 +420,20 @@ export function adoptLibraryAliases(
 		};
 	});
 	return { doc: { ...codeDoc, sets }, adopted, unverified };
+}
+
+/**
+ * The document a formatter should get when the payload included library
+ * variables:
+ *   - DTCG keeps the library sets (one file, every mode).
+ *   - DTCG split per mode can't hold a library's own modes ("default"), so
+ *     it keeps the opaque {__library:<id>} references instead — DTCG files
+ *     are imported as written, and a value there would replace Figma's alias.
+ *   - Every other format gets the referenced values in place.
+ */
+export function documentForFormat(doc: TokenDocument, format: string, opts: { splitByMode?: boolean } = {}): TokenDocument {
+	if (format === "dtcg") return opts.splitByMode ? withoutLibrarySets(canonicalizeLibraryReferences(doc)) : doc;
+	return inlineLibraryReferences(doc).doc;
 }
 
 /**

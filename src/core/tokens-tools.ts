@@ -54,8 +54,8 @@ import {
 import {
 	adoptLibraryAliases,
 	canonicalizeLibraryReferences,
+	documentForFormat,
 	fetchLibraryVariables,
-	inlineLibraryReferences,
 	resolveLibraryAliases,
 	withoutLibrarySets,
 } from "./tokens/library-variables.js";
@@ -340,17 +340,7 @@ async function handleExport(
 	}
 
 	// 3. Normalize to the converter's expected shape.
-	// 3a'. Variables from other libraries that local variables alias into:
-	//      read them so references resolve (library-variables.ts).
-	const libraryWarnings: string[] = [];
 	let payload = normalizeFigmaPayload(variableData);
-	if (args.libraryTokens !== "skip") {
-		const lib = await resolveLibraryAliases(payload, (ids) => fetchLibraryVariables(connector, ids, fileKey), {
-			collectionIds: args.collectionIds,
-		});
-		payload = lib.payload;
-		libraryWarnings.push(...lib.warnings);
-	}
 	const sourceFileKey: string | null =
 		(typeof variableData.fileKey === "string" && variableData.fileKey) ||
 		fileKey ||
@@ -373,6 +363,18 @@ async function handleExport(
 		payload.collections,
 		source,
 	);
+
+	// 3d. Variables from other libraries that the exported collections alias
+	//     into: read them so references resolve (library-variables.ts). After
+	//     the checks above, so a request that's about to fail doesn't wait on it.
+	const libraryWarnings: string[] = [];
+	if (args.libraryTokens !== "skip") {
+		const lib = await resolveLibraryAliases(payload, (ids) => fetchLibraryVariables(connector, ids, fileKey), {
+			collectionIds: args.collectionIds,
+		});
+		payload = lib.payload;
+		libraryWarnings.push(...lib.warnings);
+	}
 
 	// 4. Convert to canonical TokenDocument.
 	const { document, warnings } = convertFigmaVariablesToDocument(payload, {
@@ -402,13 +404,9 @@ async function handleExport(
 		...warnings,
 	];
 	// DTCG carries library collections as flagged sets; every other format
-	// gets the referenced values written in place, without the library tokens.
-	let inlinedDoc: typeof document | null = null;
-	const documentFor = (format: string): typeof document => {
-		if (format === "dtcg") return document;
-		if (!inlinedDoc) inlinedDoc = inlineLibraryReferences(document).doc;
-		return inlinedDoc;
-	};
+	// (and DTCG split per mode) gets the referenced values written in place.
+	const documentFor = (format: string, splitByMode?: boolean): typeof document =>
+		documentForFormat(document, format, { splitByMode });
 	if (
 		args.scope === "collection" &&
 		!(Array.isArray(args.collectionIds) && args.collectionIds.length > 0)
@@ -420,7 +418,7 @@ async function handleExport(
 
 	for (const target of targets) {
 		try {
-			const result = formatTokenDocument(documentFor(target.format), {
+			const result = formatTokenDocument(documentFor(target.format, args.splitByMode ?? target.splitByMode), {
 				target: {
 					...target,
 					splitByMode: args.splitByMode ?? target.splitByMode,
@@ -680,12 +678,17 @@ async function handleImport(
 	const documents: TokenDocument[] = [];
 	const parseWarnings: string[] = [];
 	const detectedFormats = new Set<string>();
+	// Sets that came from value-only files (CSS, SCSS, Tailwind, plain JSON).
+	const valueOnlySets = new Set<string>();
 	for (const file of inputFiles) {
 		const parseResult = parseTokenPayload(args.format ?? "auto", {
 			payload: file.content,
 			sourcePath: file.path,
 		});
 		detectedFormats.add(parseResult.detectedFormat);
+		if (parseResult.detectedFormat !== "dtcg" && parseResult.detectedFormat !== "tokens-studio") {
+			for (const set of parseResult.document.sets) valueOnlySets.add(set.name);
+		}
 		documents.push(parseResult.document);
 		parseWarnings.push(...parseResult.warnings);
 	}
@@ -738,10 +741,9 @@ async function handleImport(
 	// value where Figma holds the alias: keep the alias when the value matches
 	// (or can't be checked). DTCG and Tokens Studio carry references, so a
 	// hard-coded value there is a deliberate change and is applied.
-	const valueOnlyInput = [...detectedFormats].some((f) => f !== "dtcg" && f !== "tokens-studio");
 	let codeDoc = merged;
-	if (valueOnlyInput) {
-		const adoption = adoptLibraryAliases(merged, figmaDoc, { keepUnverifiable: true });
+	if (valueOnlySets.size > 0) {
+		const adoption = adoptLibraryAliases(merged, figmaDoc, { keepUnverifiable: true, onlySets: valueOnlySets });
 		codeDoc = adoption.doc;
 		if (adoption.adopted > 0) {
 			parseWarnings.push(
@@ -757,7 +759,7 @@ async function handleImport(
 	// Compare references into libraries by the library variable they point
 	// at, however the file wrote them (a library set path, a differently
 	// tagged path from a scoped export, or the opaque form older exports use).
-	codeDoc = canonicalizeLibraryReferences(codeDoc);
+	codeDoc = canonicalizeLibraryReferences(codeDoc, figmaDoc);
 	const figmaPlanDoc = canonicalizeLibraryReferences(figmaDoc);
 
 	// 6. Compute the diff plan. Library sets are references, never import targets.
