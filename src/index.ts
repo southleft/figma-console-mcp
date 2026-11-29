@@ -1030,9 +1030,6 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 			getTokenState: () => ({ hasToken: true }),
 		});
 
-		// Note: MCP Apps (Token Browser, Dashboard) are registered in local.ts only
-		// They require Node.js file system APIs that don't work in Cloudflare Workers
-
 		// Behavior hints (read-only / destructive / idempotent) for every tool.
 		applyToolAnnotations(this.server);
 	}
@@ -1498,11 +1495,8 @@ export default {
 			// MCP Apps plus the plain audit report (see the stateful path above).
 			registerCloudMcpApps(statelessServer, {
 				enableMcpApps: (env as unknown as { ENABLE_MCP_APPS?: string }).ENABLE_MCP_APPS,
-				resolveCurrentFileUrl: async () => {
-					const relayDoId = await env.OAUTH_TOKENS.get(`relay:${bearerToken}`);
-					if (!relayDoId) return null;
-					return relayFileUrl(env.PLUGIN_RELAY.get(env.PLUGIN_RELAY.idFromString(relayDoId)));
-				},
+				// Already read from the relay for this request (above).
+				resolveCurrentFileUrl: async () => cloudFileUrlCache,
 				getFigmaAPI: async () => statelessApi,
 				getDesktopConnector: getCloudDesktopConnector,
 				html: { tokenBrowser: async () => tokenBrowserHtml, dashboard: async () => dashboardHtml },

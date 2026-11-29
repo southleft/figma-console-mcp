@@ -3,6 +3,7 @@
  * exporter behind figma_export_tokens. Kept free of ext-apps imports so it
  * can be unit-tested.
  */
+import { extractFigmaUrlInfo } from "../../core/figma-api.js";
 import { convertFigmaVariablesToDocument, format as formatTokenDocument } from "../../core/tokens/index.js";
 
 /** Formats the Download menu offers (a subset of figma_export_tokens'). */
@@ -30,8 +31,10 @@ export function exportTokenBrowserData(
 	return { files: result.files, warnings: [...warnings, ...result.warnings] };
 }
 
+/** The key of the file (or branch) a Figma URL points to. */
 export function fileKeyOf(url: string | undefined): string | undefined {
-	const m = url?.match(/figma\.com\/(?:design|file|board|slides|proto)\/([A-Za-z0-9]+)(?:\/branch\/([A-Za-z0-9]+))?/);
-	return m ? m[2] || m[1] : undefined;
+	if (!url) return undefined;
+	const info = extractFigmaUrlInfo(url);
+	return info ? info.branchId || info.fileKey : undefined;
 }
 

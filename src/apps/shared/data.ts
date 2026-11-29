@@ -27,10 +27,54 @@ export interface AppDataDeps {
 	auditDataCache: Cache;
 	/** Error when no file is known (Cloud Mode points to pairing instead). */
 	noFileMessage?: string;
+	/**
+	 * Whether the connector can run a bridge call in a file other than the
+	 * active one (Local Mode routes by fileKey). Cloud Mode pairs with one
+	 * plugin: its connector rejects a fileKey, so bridge data is used only
+	 * when the paired file is the requested one. Default true.
+	 */
+	routesByFileKey?: boolean;
+}
+
+/**
+ * The fileKey to pass to a bridge call for `fileKey`: the key itself when the
+ * connector routes by key; undefined to run in the paired file when that's
+ * the requested one; null when the bridge has a different file open.
+ */
+async function bridgeTarget(deps: AppDataDeps, connector: IFigmaConnector, fileKey: string): Promise<string | undefined | null> {
+	if (deps.routesByFileKey !== false) return fileKey;
+	const check = await connector.executeCodeViaUI("return { fileKey: figma.fileKey || null }", 10000);
+	const active = check?.result?.fileKey;
+	return active && active !== fileKey ? null : undefined;
+}
+
+/** The file name from a Figma URL's path (/design/KEY/Name or /design/KEY/branch/BRANCH/Name). */
+function fileNameFromUrl(url: string): string | undefined {
+	try {
+		const segments = new URL(url).pathname.split("/").filter(Boolean);
+		const branchIdx = segments.indexOf("branch");
+		const nameSegment = branchIdx >= 0 ? segments[branchIdx + 2] : segments.length >= 3 ? segments[2] : undefined;
+		return nameSegment ? decodeURIComponent(nameSegment).replace(/-/g, " ") : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A fresh variables-cache entry as { variables, collections }, or null. */
+function readVariablesCache(deps: AppDataDeps, fileKey: string): { variables: any[]; collections: any[] } | null {
+	const entry = deps.variablesCache.get(fileKey);
+	if (!entry || Date.now() - entry.timestamp >= 5 * 60 * 1000) return null;
+	const cached = entry.data;
+	// Desktop Bridge caches arrays directly; REST API data needs formatVariables
+	if (Array.isArray(cached.variables)) return { variables: cached.variables, collections: cached.variableCollections || [] };
+	const formatted = formatVariables(cached);
+	return { variables: formatted.variables, collections: formatted.collections };
 }
 
 /** Variables for the Token Browser. */
 export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: string) => Promise<TokenBrowserData> {
+	// fileKey → file name, so refreshes and exports don't repeat the getFile call.
+	const fileNames = new Map<string, string>();
 	return async (fileUrl?: string) => {
 		const url = fileUrl || deps.getCurrentFileUrl();
 		if (!url) {
@@ -47,61 +91,32 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 
 		const fileKey = urlInfo.branchId || urlInfo.fileKey;
 
-		// Fetch file info for display (non-blocking, best-effort)
-		let fileInfo: { name: string } | undefined;
-		try {
-			const api = await deps.getFigmaAPI();
-			const fileData = await api.getFile(fileKey, { depth: 0 });
-			if (fileData?.name) {
-				fileInfo = { name: fileData.name };
-			}
-		} catch {
-			// Fall back to extracting name from URL
+		// File name for display (best-effort): remembered, else REST, else the URL.
+		let name = fileNames.get(fileKey);
+		if (!name) {
 			try {
-				const urlObj = new URL(url);
-				const segments = urlObj.pathname.split("/").filter(Boolean);
-				const branchIdx = segments.indexOf("branch");
-				const nameSegment =
-					branchIdx >= 0
-						? segments[branchIdx + 2]
-						: segments.length >= 3
-							? segments[2]
-							: undefined;
-				if (nameSegment) {
-					fileInfo = {
-						name: decodeURIComponent(nameSegment).replace(/-/g, " "),
-					};
-				}
+				const api = await deps.getFigmaAPI();
+				const fileData = await api.getFile(fileKey, { depth: 0 });
+				name = fileData?.name || undefined;
 			} catch {
-				// Leave fileInfo undefined
+				// Fall back to the URL below
 			}
+			if (name) fileNames.set(fileKey, name);
+			else name = fileNameFromUrl(url);
 		}
+		const fileInfo = name ? { name } : undefined;
 
 		// Check cache first (works for both Desktop Bridge and REST API data)
-		const cacheEntry = deps.variablesCache.get(fileKey);
-		if (cacheEntry && Date.now() - cacheEntry.timestamp < 5 * 60 * 1000) {
-			const cached = cacheEntry.data;
-			// Desktop Bridge caches arrays directly; REST API data needs formatVariables
-			if (Array.isArray(cached.variables)) {
-				return {
-					variables: cached.variables,
-					collections: cached.variableCollections || [],
-					fileInfo,
-				};
-			}
-			const formatted = formatVariables(cached);
-			return {
-				variables: formatted.variables,
-				collections: formatted.collections,
-				fileInfo,
-			};
-		}
+		const cached = readVariablesCache(deps, fileKey);
+		if (cached) return { ...cached, fileInfo };
 
 		// Priority 1: Try Desktop Bridge via transport-agnostic connector
 		try {
 			const connector = await deps.getDesktopConnector();
+			const target = await bridgeTarget(deps, connector, fileKey);
+			if (target === null) throw new Error("The paired plugin has a different file open");
 			const desktopResult =
-				await connector.getVariablesFromPluginUI(fileKey);
+				await connector.getVariablesFromPluginUI(target);
 
 			if (desktopResult.success && desktopResult.variables) {
 				// Cache the desktop result
@@ -210,19 +225,10 @@ export function createDesignSystemAuditDataFetcher(
 		// variables cache: during v1.37.0 verification, a stale
 		// variablesCache entry survived an audit forceRefresh and
 		// under-reported alias counts.
-		const cacheEntry = forceRefresh
-			? undefined
-			: deps.variablesCache.get(fileKey);
-		if (cacheEntry && Date.now() - cacheEntry.timestamp < 5 * 60 * 1000) {
-			const cached = cacheEntry.data;
-			if (Array.isArray(cached.variables)) {
-				variables = cached.variables;
-				collections = cached.variableCollections || [];
-			} else {
-				const formatted = formatVariables(cached);
-				variables = formatted.variables;
-				collections = formatted.collections;
-			}
+		const cachedVars = forceRefresh ? null : readVariablesCache(deps, fileKey);
+		if (cachedVars) {
+			variables = cachedVars.variables;
+			collections = cachedVars.collections;
 			variablesAvailable = variables.length > 0;
 		}
 
@@ -231,8 +237,10 @@ export function createDesignSystemAuditDataFetcher(
 			desktopBridgeAttempted = true;
 			try {
 				const connector = await deps.getDesktopConnector();
+				const target = await bridgeTarget(deps, connector, fileKey);
+				if (target === null) throw new Error("The paired plugin has a different file open");
 				const desktopResult =
-					await connector.getVariablesFromPluginUI(fileKey);
+					await connector.getVariablesFromPluginUI(target);
 
 				if (desktopResult.success && desktopResult.variables) {
 					deps.variablesCache.set(fileKey, {
@@ -337,10 +345,13 @@ export function createDesignSystemAuditDataFetcher(
 			// components. If it reports a different fileKey than the one
 			// requested, we must NOT score it — fall through to REST rather
 			// than silently auditing the wrong file.
+			// Cloud Mode can't route by key; it crawls the paired file, and the
+			// check below makes sure that's the requested one.
+			const routeKey = deps.routesByFileKey !== false ? fileKey : undefined;
 			const fileCheck = await connector.executeCodeViaUI(
 				"return { fileKey: figma.fileKey || null, fileName: figma.root.name }",
 				10000,
-				fileKey,
+				routeKey,
 			);
 			const activeKey = fileCheck?.result?.fileKey;
 			const activeName = fileCheck?.result?.fileName;
@@ -353,7 +364,7 @@ export function createDesignSystemAuditDataFetcher(
 				const pageListRes = await connector.executeCodeViaUI(
 					"await figma.loadAllPagesAsync(); return figma.root.children.map(function(p){ return p.id; })",
 					60000,
-					fileKey,
+					routeKey,
 				);
 				const pageIds: string[] = pageListRes?.result || [];
 				let failedPages = 0;
@@ -398,7 +409,7 @@ export function createDesignSystemAuditDataFetcher(
 									return { sets, comps };
 									`,
 							30000,
-							fileKey,
+							routeKey,
 						);
 						const pageData = crawl?.result;
 						if (!crawl?.success || !pageData) {
@@ -523,26 +534,8 @@ export function createDesignSystemAuditDataFetcher(
 
 		// Fallback: extract file name from URL if getFile failed
 		if (!fileInfo) {
-			try {
-				const urlObj = new URL(url);
-				const segments = urlObj.pathname.split("/").filter(Boolean);
-				// /design/KEY/File-Name or /design/KEY/branch/BRANCHKEY/File-Name
-				const branchIdx = segments.indexOf("branch");
-				const nameSegment =
-					branchIdx >= 0
-						? segments[branchIdx + 2]
-						: segments.length >= 3
-							? segments[2]
-							: undefined;
-				if (nameSegment) {
-					fileInfo = {
-						name: decodeURIComponent(nameSegment).replace(/-/g, " "),
-						lastModified: "",
-					};
-				}
-			} catch {
-				// URL parsing failed — leave fileInfo undefined
-			}
+			const name = fileNameFromUrl(url);
+			if (name) fileInfo = { name, lastModified: "" };
 		}
 
 		const auditData = {

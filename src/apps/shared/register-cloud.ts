@@ -10,6 +10,13 @@ import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowse
 import { appsMode, listAppToolsOnlyForAppClients } from "../../core/mcp-apps.js";
 import type { AppHtmlLoader } from "./server.js";
 
+/** A cache that never holds anything. */
+class NoCache<K, V> extends Map<K, V> {
+	override set(): this {
+		return this;
+	}
+}
+
 export interface CloudAppsOptions {
 	/** Value of ENABLE_MCP_APPS in the Worker's env ("true" | "false" | unset). */
 	enableMcpApps?: string;
@@ -31,8 +38,13 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		getCurrentFileUrl: () => currentUrl,
 		getFigmaAPI: opts.getFigmaAPI,
 		getDesktopConnector: opts.getDesktopConnector,
-		variablesCache: new Map(),
+		// No variables cache: Cloud's variable write tools don't share or clear
+		// it (Local's do), so a cached copy would go stale after an edit.
+		variablesCache: new NoCache(),
+		// The audit cache is documented (5 minutes; forceRefresh re-crawls).
 		auditDataCache: new Map(),
+		// One paired plugin: bridge data is used only when it has the requested file.
+		routesByFileKey: false,
 		noFileMessage:
 			"No Figma file to read. Pass a fileUrl, or pair the Desktop Bridge plugin with figma_pair_plugin so the open file is used.",
 	};

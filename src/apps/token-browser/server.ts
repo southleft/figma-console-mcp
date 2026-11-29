@@ -72,8 +72,10 @@ export function registerTokenBrowserApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				lastFileUrl = fileUrl || getCurrentUrl?.() || undefined;
 				const result = await getVariablesHandler(fileUrl);
+				// Record the file after the fetch: in Cloud Mode the fetch is what
+				// looks up the paired file, so getCurrentUrl is current only now.
+				lastFileUrl = fileUrl || getCurrentUrl?.() || lastFileUrl;
 
 				const varCount = result.variables?.length || 0;
 				const colCount = result.collections?.length || 0;
@@ -183,8 +185,8 @@ export function registerTokenBrowserApp(
 		},
 		async ({ format }) => {
 			try {
+				const data = await getVariablesHandler(lastFileUrl);
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
-				const data = await getVariablesHandler(url);
 				const out = exportTokenBrowserData(data, format, fileKeyOf(url));
 				return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
 			} catch (error) {

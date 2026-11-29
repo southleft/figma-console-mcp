@@ -22,15 +22,4 @@ export function builtAppHtml(appName: string): AppHtmlLoader {
 	};
 }
 
-/** A file URL without its query, so a node-id can be added to it. */
-export function fileUrlBase(url: string | undefined | null): string | undefined {
-	if (!url) return undefined;
-	try {
-		const u = new URL(url);
-		u.search = "";
-		u.hash = "";
-		return u.toString();
-	} catch {
-		return undefined;
-	}
-}
+export { fileUrlBase } from "./urls.js";
