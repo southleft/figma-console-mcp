@@ -45,6 +45,7 @@ export function nameSegments(name: string): string[] {
 function words(segment: string): string[] {
 	return segment
 		.replace(/([a-z])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
 		.split(/[^A-Za-z]+/)
 		.map((w) => w.toLowerCase())
 		.filter(Boolean);
@@ -55,21 +56,31 @@ function words(segment: string): string[] {
  * step (A100), a suffixed step (500A, 50-alpha), or a t-shirt size.
  */
 export function isScaleStep(segment: string): boolean {
-	return /^\d/.test(segment) || /^[A-Za-z]\d+$/.test(segment) || /^(\d*x{0,3}[sl]|sm|md|lg|xs|xl)$/i.test(segment);
+	return /^\d/.test(segment) || /^A\d+$/i.test(segment) || /^(\d*x{0,3}[sl]|[sml]|sm|md|lg|xs|xl)$/i.test(segment);
 }
+
+const SHADE_WORDS = ["light", "dark", "deep", "pale", "bright"];
 
 /**
  * Whether a name's leaf is appearance-based: after skipping trailing scale
- * steps, a word of the leaf is a color word (color/blue/500, lightBlue/500,
- * blueA/9, accent-blue). A color word earlier in the path, as in
- * label/coral/fgColor/active, names a scheme and is left alone.
+ * steps, the leaf starts with a hue (blue, cyan-bright, blueA) or is a shade
+ * plus a hue (lightBlue, darkgray). Intent names that mention a color stay
+ * semantic (text/onWhite, bg/neutralSubtle), as does a color word earlier in
+ * the path (label/coral/fgColor/active, a scheme name).
  */
 export function isVisualColorName(name: string): boolean {
 	const parts = nameSegments(name);
 	while (parts.length > 1 && isScaleStep(parts[parts.length - 1])) parts.pop();
 	// Radix alpha scales: blueA → blue
 	const leaf = (parts[parts.length - 1] ?? "").replace(/([a-z])A$/, "$1");
-	return words(leaf).some((w) => VISUAL_COLOR_WORDS.includes(w));
+	const w = words(leaf);
+	if (w.length === 0) return false;
+	// "neutral" is also an intent word (bg/neutralSubtle); only a bare "neutral" leaf is a palette name.
+	if (w[0] === "neutral") return w.length === 1;
+	if (VISUAL_COLOR_WORDS.includes(w[0])) return true;
+	if (w.length === 2 && SHADE_WORDS.includes(w[0]) && VISUAL_COLOR_WORDS.includes(w[1])) return true;
+	const lower = leaf.toLowerCase();
+	return SHADE_WORDS.some((shade) => VISUAL_COLOR_WORDS.some((hue) => lower === shade + hue));
 }
 
 /**
@@ -95,7 +106,16 @@ export function isAlias(value: unknown): boolean {
 }
 
 /** Words in a collection name that declare a primitive tier (matched in _Primitives, baseTokens, core_tokens). */
-const TIER_WORDS = new Set(["primitive", "primitives", "palette", "palettes", "foundation", "foundations", "core", "base", "global", "ref", "reference"]);
+const TIER_WORDS = new Set([
+	"primitive", "primitives", "palette", "palettes", "foundation", "foundations",
+	"core", "base", "global", "globals", "ref", "refs", "reference", "references",
+]);
+
+/** Words that mark a token's role (bg/accent, text/primary): a semantic layer, not a palette. */
+const ROLE_WORDS = new Set([
+	"bg", "background", "text", "fg", "foreground", "border", "surface", "icon", "link", "button",
+	"shadow", "focus", "outline", "overlay", "fill", "stroke", "on", "interactive", "disabled", "hover",
+]);
 function isTierName(name: string): boolean {
 	return words(name).some((w) => TIER_WORDS.has(w));
 }
@@ -114,6 +134,9 @@ export interface CollectionTierStats {
 	variables: number;
 	/** Variables whose name ends in a scale step (blue/500, primary/100, size/4). */
 	scaleNamed: number;
+	/** Variables whose name contains a role word (bg/accent, text/primary). */
+	roleNamed: number;
+	modes: number;
 }
 
 export interface PrimitiveTiers {
@@ -128,34 +151,29 @@ export interface PrimitiveTiers {
 	stats: Map<string, CollectionTierStats>;
 }
 
-const cache = new WeakMap<DesignSystemRawData, PrimitiveTiers>();
-
 /**
- * A collection is a primitive tier when at least 80% of its values are raw
- * AND it's structured like one:
- *   - most of its names end in a scale step (blue/500, primary/100, A100,
- *     size/4, radius/sm) — a palette or scale, whatever its hue words, even
- *     in its own library file that nothing here aliases into; or
- *   - it's named as a tier (Primitives, _Primitives, Core, Base, Global, …); or
- *   - it has no colors and other collections alias into it.
+ * Which collections are the primitive tier (palettes and scales):
+ *   - Named as a tier (Primitives, _Primitives, DSPrimitives, Core, Base,
+ *     Globals, …): yes, unless it's mostly aliases across several modes. A
+ *     Primitives collection may alias a brand root and still be primitives.
+ *   - Otherwise, only if at least 80% of its values are raw, it has ONE mode
+ *     (themes have modes; palettes don't), and either most names end in a
+ *     scale step (blue/500, primary/100, A100, size/m) or other collections
+ *     alias into it and its names aren't role names (blue/light, white — not
+ *     bg/accent, which is a hard-coded semantic layer).
  *
- * Not by appearance names: that's circular (a hard-coded theme named
- * text/gray, bg/white would excuse itself from the naming check). Not by raw
- * share alone: a hard-coded semantic layer with component tokens on top is
- * bad layering, not a palette. And deliberately NOT "the collection with the
- * most raw values": a large multi-mode theme collection can hold the most
- * raw values in a file while being mostly aliases into a primitive library,
- * and treating it as the primitive tier hid every color token.
+ * Not by size: a large multi-mode theme collection can hold the most raw
+ * values in a file while being mostly aliases into a primitive library;
+ * treating it as the primitive tier hid every color token. Not by
+ * appearance names: a hard-coded theme named text/gray would excuse itself.
  */
 export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers {
-	const hit = cache.get(data);
-	if (hit) return hit;
 	const stats = new Map<string, CollectionTierStats>();
 	const collectionOf = new Map<string, string>();
 	const statFor = (key: string): CollectionTierStats => {
 		let s = stats.get(key);
 		if (!s) {
-			s = { raw: 0, alias: 0, referencedBy: 0, colors: 0, variables: 0, scaleNamed: 0 };
+			s = { raw: 0, alias: 0, referencedBy: 0, colors: 0, variables: 0, scaleNamed: 0, roleNamed: 0, modes: 0 };
 			stats.set(key, s);
 		}
 		return s;
@@ -170,6 +188,7 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 		if (v.resolvedType === "COLOR") s.colors++;
 		const segs = nameSegments(v.name ?? "");
 		if (segs.length > 1 && isScaleStep(segs[segs.length - 1])) s.scaleNamed++;
+		if (segs.some((seg) => words(seg).some((w) => ROLE_WORDS.has(w)))) s.roleNamed++;
 		for (const value of Object.values(v.valuesByMode ?? {})) {
 			const target = aliasTargetId(value);
 			if (target === null) {
@@ -182,7 +201,11 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 		}
 	}
 	const names = new Map<string, string>();
-	for (const c of data.collections ?? []) if (c.id) names.set(c.id, c.name ?? "");
+	for (const c of data.collections ?? []) {
+		if (!c.id) continue;
+		names.set(c.id, c.name ?? "");
+		statFor(c.id).modes = Array.isArray(c.modes) ? c.modes.length : 0;
+	}
 
 	const ids = new Set<string>();
 	const sources = new Set<string>();
@@ -190,15 +213,21 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 		const total = s.raw + s.alias;
 		if (total === 0) continue;
 		if (s.alias === 0 && s.colors === 0) sources.add(key);
-		if (s.raw / total < PRIMITIVE_RAW_SHARE) continue;
+		const rawShare = s.raw / total;
+		const singleMode = s.modes <= 1;
+		// The author named it a tier: trust that unless it's mostly aliases
+		// across several modes (a theme). It may alias a brand root.
+		if (isTierName(names.get(key) ?? "") && (rawShare >= 0.5 || singleMode)) {
+			ids.add(key);
+			continue;
+		}
+		// Unnamed: a palette or scale is raw, single-mode (themes have modes),
+		// and either stepped (blue/500, primary/100) or aliased into without
+		// role names (blue/light; but not bg/accent — a hard-coded semantic layer).
+		if (rawShare < PRIMITIVE_RAW_SHARE || !singleMode) continue;
 		const scale = s.scaleNamed / s.variables >= SCALE_NAME_SHARE;
-		const named = isTierName(names.get(key) ?? "");
-		// Colors need a scale or a tier name; being aliased into isn't enough,
-		// since a hard-coded semantic layer can have component tokens on top.
-		const looksLikeTier = scale || named || (s.colors === 0 && s.referencedBy > 0);
-		if (looksLikeTier) ids.add(key);
+		const roleLike = s.roleNamed / s.variables >= 0.5;
+		if (scale || (s.referencedBy > 0 && !roleLike)) ids.add(key);
 	}
-	const result = { ids, sources, stats };
-	cache.set(data, result);
-	return result;
+	return { ids, sources, stats };
 }

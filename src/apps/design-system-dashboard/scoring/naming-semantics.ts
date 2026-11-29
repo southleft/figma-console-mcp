@@ -15,7 +15,6 @@ import { detectPrimitiveTiers, isVisualColorName, nameSegments } from "./tiers.j
 const MAX_EXAMPLES = 5;
 
 
-
 /** Visual variant values that should be replaced with semantic ones. */
 const VISUAL_VARIANT_VALUES = [
 	"red",

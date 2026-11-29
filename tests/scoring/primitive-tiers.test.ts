@@ -5,7 +5,7 @@
  */
 import { scoreNamingSemantics } from "../../src/apps/design-system-dashboard/scoring/naming-semantics";
 import { scoreTokenArchitecture } from "../../src/apps/design-system-dashboard/scoring/token-architecture";
-import { detectPrimitiveTiers } from "../../src/apps/design-system-dashboard/scoring/tiers";
+import { detectPrimitiveTiers, isScaleStep, isVisualColorName } from "../../src/apps/design-system-dashboard/scoring/tiers";
 
 const raw = { r: 0.1, g: 0.2, b: 0.3, a: 1 };
 const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
@@ -264,5 +264,86 @@ describe("primitive tiers", () => {
 			};
 			expect(detectPrimitiveTiers(data).ids.has("c")).toBe(true);
 		}
+	});
+
+	// Regressions from the third review.
+	const one = [{ modeId: "m", name: "Default" }];
+	const two = [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }];
+
+	it("keeps a Primitives collection that aliases a Brand root, and the Brand root", () => {
+		const data = {
+			...base,
+			collections: [{ id: "b", name: "Brand", modes: one }, { id: "p", name: "Primitives", modes: one }, { id: "s", name: "Semantic", modes: two }],
+			variables: [
+				...["brand/primary", "brand/secondary", "brand/accent"].map((n, i) => ({ id: `b${i}`, name: n, resolvedType: "COLOR", variableCollectionId: "b", valuesByMode: { m: raw } })),
+				...["blue/100", "blue/500", "gray/100", "gray/900"].map((n, i) => ({ id: `p${i}`, name: n, resolvedType: "COLOR", variableCollectionId: "p", valuesByMode: { m: raw } })),
+				{ id: "p4", name: "brand/500", resolvedType: "COLOR", variableCollectionId: "p", valuesByMode: { m: alias("b0") } },
+				{ id: "p5", name: "brand/600", resolvedType: "COLOR", variableCollectionId: "p", valuesByMode: { m: alias("b1") } },
+				{ id: "s1", name: "bg/accent", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { l: alias("p1"), d: alias("p1") } },
+			],
+		};
+		const tiers = detectPrimitiveTiers(data);
+		expect([...tiers.ids].sort()).toEqual(["b", "p"]);
+		expect(scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!.score).toBe(100);
+	});
+
+	it("recognizes a 'Colors' palette without numeric steps when the semantic layer aliases into it", () => {
+		const data = {
+			...base,
+			collections: [{ id: "c", name: "Colors", modes: one }, { id: "s", name: "Semantic", modes: two }],
+			variables: [
+				...["blue/light", "blue/dark", "red/light", "red/dark", "white", "black"].map((n, i) => ({ id: `c${i}`, name: n, resolvedType: "COLOR", variableCollectionId: "c", valuesByMode: { m: raw } })),
+				{ id: "s1", name: "bg/accent", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { l: alias("c0"), d: alias("c1") } },
+			],
+		};
+		expect(detectPrimitiveTiers(data).ids.has("c")).toBe(true);
+		expect(scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!.score).toBe(100);
+	});
+
+	it("doesn't excuse a hard-coded Light/Dark theme because its names end in numbers", () => {
+		const data = {
+			...base,
+			collections: [{ id: "t", name: "Theme", modes: two }],
+			variables: ["text/gray/900", "bg/white/0", "border/gray/200", "link/blue/600"].map((n, i) => ({
+				id: `t${i}`, name: n, resolvedType: "COLOR", variableCollectionId: "t", valuesByMode: { l: raw, d: raw },
+			})),
+		};
+		expect(detectPrimitiveTiers(data).ids.has("t")).toBe(false);
+		expect(scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!.score).toBe(0);
+		expect(scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!.score).toBe(0);
+	});
+
+	it("matches Globals, Refs and DSPrimitives as tier names", () => {
+		for (const name of ["Globals", "Refs", "DSPrimitives"]) {
+			const data = {
+				...base,
+				collections: [{ id: "g", name, modes: one }],
+				variables: ["sky", "sea", "sand"].map((n, i) => ({ id: `g${i}`, name: `color/${n}`, resolvedType: "COLOR", variableCollectionId: "g", valuesByMode: { m: raw } })),
+			};
+			expect(detectPrimitiveTiers(data).ids.has("g")).toBe(true);
+		}
+	});
+
+	it("doesn't call a motion-only file primitive", () => {
+		const data = {
+			...base,
+			collections: [{ id: "mo", name: "Motion", modes: one }],
+			variables: [{ id: "m1", name: "duration/fast", resolvedType: "FLOAT", variableCollectionId: "mo", valuesByMode: { m: 0.1 } }],
+		};
+		const usage = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(usage.score).toBe(0);
+		expect(usage.details).not.toMatch(/primitive collections/);
+	});
+
+	it("reads s/m/l as scale steps but not h1–h6", () => {
+		expect(isScaleStep("m")).toBe(true);
+		expect(isScaleStep("s")).toBe(true);
+		expect(isScaleStep("h1")).toBe(false);
+		expect(isScaleStep("A100")).toBe(true);
+	});
+
+	it("keeps intent names that mention a color semantic, and catches lowercase compounds", () => {
+		for (const n of ["text/onWhite", "bg/neutralSubtle", "label/coral/fgColor/active"]) expect(isVisualColorName(n)).toBe(false);
+		for (const n of ["lightblue/500", "darkgray", "neutral/900", "lightBlue/500", "cyan-bright"]) expect(isVisualColorName(n)).toBe(true);
 	});
 });

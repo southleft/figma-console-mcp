@@ -184,6 +184,18 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 	}
 
 	const judged = aliasCount + rawCount;
+	if (judged === 0 && tiers.ids.size === 0) {
+		// Only collections with nothing to alias into (e.g. motion timing).
+		return {
+			id: "token-alias-usage",
+			label: "Alias usage",
+			score: 0,
+			severity: "fail",
+			tooltip:
+				"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
+			details: `None of the ${totalValues} values are aliases, and there's no primitive tier for them to alias into.`,
+		};
+	}
 	if (judged === 0) {
 		// A primitives-only library: layering is measured in the files whose
 		// semantic tokens alias into it.
