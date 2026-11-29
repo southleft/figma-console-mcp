@@ -1101,8 +1101,9 @@ describe("Library Variable Tools — team library that never answers", () => {
 	});
 });
 
-// FigJam and Slides files have neither figma.teamLibrary nor figma.variables (checked live
-// 2026-11-28): say so instead of blaming the Figma Desktop version.
+// FigJam files have neither figma.teamLibrary nor figma.variables (checked live in a FigJam board
+// 2026-11-28); Slides is assumed the same, since the plugin skips variables there (code.js).
+// Say so instead of blaming the Figma Desktop version.
 describe("Library Variable Tools — FigJam and Slides files", () => {
 	let server: ReturnType<typeof createMockServer>;
 	let figma: any;
@@ -1143,6 +1144,20 @@ describe("Library Variable Tools — FigJam and Slides files", () => {
 		expect(result.isError).toBe(true);
 		expect(data.error).toBe(`This is a ${label} file, and those have no variables, so library variables can't be imported here. Run this in a Figma Design file.`);
 		expect(data.hint).toContain("figma_navigate");
+	});
+
+	it("a figma.variables that throws when read is treated as missing", async () => {
+		figma = { editorType: "figjam" };
+		Object.defineProperty(figma, "variables", { get() { throw new Error("not in this editor"); } });
+		const data = parseResult(await server._getTool("figma_import_library_variable").handler({ variableKey: "k" }));
+		expect(data.error).toMatch(/^This is a FigJam file/);
+	});
+
+	it("the hint also holds in Cloud Mode, where figma_list_open_files doesn't exist", async () => {
+		figma = { editorType: "figjam" };
+		const data = parseResult(await server._getTool("figma_get_library_variables").handler({}));
+		expect(data.hint).toMatch(/^Open the Desktop Bridge in a Figma Design file/);
+		expect(data.hint).toContain("In Local Mode, figma_list_open_files");
 	});
 
 	it("a Design file without the API keeps the old message", async () => {

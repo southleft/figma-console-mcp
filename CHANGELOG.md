@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, so a board can't be mistaken for a Design file.
+- **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, and `figma_get_status` builds the active file's URL the same way, so a board can't be mistaken for a Design file.
 
 ## [2.3.1] - 2026-11-28
 

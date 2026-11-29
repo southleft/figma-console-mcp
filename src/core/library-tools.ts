@@ -480,9 +480,9 @@ export const LIBRARY_LOOKUP_LIMITS = {
 	importMs: 15_000,
 };
 const LIST_BRIDGE_TIMEOUT_MS = 30_000;
-/** For a library tool run in a FigJam or Slides file. */
-const WRONG_EDITOR_HINT =
-	"figma_list_open_files shows each connected file's editorType; switch to a Design file (\"figma\") with figma_navigate.";
+/** For a library tool run in a FigJam or Slides file (worded for Local and Cloud Mode). */
+export const WRONG_EDITOR_HINT =
+	"Open the Desktop Bridge in a Figma Design file and run this there. In Local Mode, figma_list_open_files shows each connected file's editorType, and figma_navigate switches to a Design file (\"figma\").";
 const IMPORT_BRIDGE_TIMEOUT_MS = 20_000;
 
 /**
@@ -582,7 +582,10 @@ export function buildImportLibraryVariableScript(
 ): string {
 	return `
 					const TIMEOUT = 'figma-console-mcp: no answer';
-					if (!figma.variables || typeof figma.variables.importVariableByKeyAsync !== 'function') {
+					// figma.variables can be missing outside Design files, and reading it may throw there.
+					let vars = null;
+					try { vars = figma.variables || null; } catch (e) { vars = null; }
+					if (!vars || typeof vars.importVariableByKeyAsync !== 'function') {
 						if (figma.editorType === 'figjam' || figma.editorType === 'slides') {
 							return { __error: 'This is a ' + (figma.editorType === 'figjam' ? 'FigJam' : 'Slides') + ' file, and those have no variables, so library variables can\\'t be imported here. Run this in a Figma Design file.', __wrongEditor: figma.editorType };
 						}

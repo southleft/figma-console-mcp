@@ -10,6 +10,7 @@ import {
 	extractFileKey,
 	extractFigmaUrlInfo,
 	figmaFileUrl,
+	openFileEntry,
 	withTimeout,
 	formatVariables,
 	formatComponentData,
@@ -68,6 +69,17 @@ describe("figmaFileUrl", () => {
 	});
 	it("round-trips through extractFileKey for every editor", () => {
 		for (const ed of ["figma", "figjam", "slides", "dev"]) expect(extractFileKey(figmaFileUrl("AbC123", "x", ed))).toBe("AbC123");
+	});
+});
+
+describe("openFileEntry (figma_list_open_files)", () => {
+	it("reports each file's editorType and its real URL", () => {
+		const base = { isActive: false, connectedAt: 1, currentPage: "Page 1" };
+		expect(openFileEntry({ ...base, fileName: "Retro", fileKey: "B1", editorType: "figjam" })).toMatchObject({ editorType: "figjam", url: "https://www.figma.com/board/B1/Retro" });
+		expect(openFileEntry({ ...base, fileName: "DS", fileKey: "D1", editorType: "figma", isActive: true })).toMatchObject({ editorType: "figma", isActive: true, url: "https://www.figma.com/design/D1/DS" });
+		// A plugin that reported no editor type is listed as a Design file, as before.
+		expect(openFileEntry({ ...base, fileName: "Old", fileKey: "O1" })).toMatchObject({ editorType: "figma", url: "https://www.figma.com/design/O1/Old" });
+		expect(openFileEntry({ ...base, fileName: "No key", fileKey: null, editorType: "figjam" }).url).toBeUndefined();
 	});
 });
 

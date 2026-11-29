@@ -15,9 +15,15 @@ import { createChildLogger } from "./logger.js";
 
 const logger = createChildLogger({ component: "extended-collection-tools" });
 
+// FigJam and Slides files have no figma.variables, and reading it may throw there (see
+// variablesApi() in assets/plugin-scripts.ts): a clear error instead of a TypeError.
+const NO_VARIABLES_GUARD = `let __vars = null;
+try { __vars = figma.variables || null; } catch (e) { __vars = null; }
+if (!__vars) return { error: (figma.editorType === "figjam" ? "This is a FigJam file" : figma.editorType === "slides" ? "This is a Slides file" : "This file's editor has no variables API") + ", and it has no variables or collections. Run this in a Figma Design file.", wrongEditor: true };`;
+
 export function buildExtendCode(collectionKey: string | undefined, name: string | undefined, collectionId?: string): string {
 	return `const KEY = ${JSON.stringify(collectionKey ?? null)}, NAME = ${JSON.stringify(name ?? null)}, LOCAL_ID = ${JSON.stringify(collectionId ?? null)};
-if (!figma.variables) return { error: (figma.editorType === "figjam" ? "This is a FigJam file" : figma.editorType === "slides" ? "This is a Slides file" : "This editor has no variables API") + ", and it has no variables or collections. Run this in a Figma Design file." };
+${NO_VARIABLES_GUARD}
 // Library lookups can stall while the file's window isn't focused: bound them.
 const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 const listLocal = async () => (await figma.variables.getLocalVariableCollectionsAsync()).map(c => ({ collectionId: c.id, name: c.name, ...(c.isExtension ? { isExtension: true } : {}) }));
@@ -55,7 +61,7 @@ return { created: { id: ext.id, name: ext.name, extends: { key: KEY, name: src.n
  */
 export function buildResetOverrideCode(collectionId: string, variableId: string, modeId: string | undefined): string {
 	return `const CID = ${JSON.stringify(collectionId)}, VID = ${JSON.stringify(variableId)}, MODE = ${JSON.stringify(modeId ?? null)};
-if (!figma.variables) return { error: (figma.editorType === "figjam" ? "This is a FigJam file" : figma.editorType === "slides" ? "This is a Slides file" : "This editor has no variables API") + ", and it has no variables or collections. Run this in a Figma Design file." };
+${NO_VARIABLES_GUARD}
 const ext = await figma.variables.getVariableCollectionByIdAsync(CID);
 if (!ext) return { error: "No collection with that id in this file." };
 if (!ext.isExtension) return { error: '"' + ext.name + '" isn\\'t an extended collection, so its values aren\\'t overrides. Change them with figma_update_variable.' };
@@ -84,6 +90,9 @@ try {
 return { reset: { variable: variable.name, collection: ext.name, modes: names(toReset) }, remainingOverrides: remaining() };`;
 }
 
+const WRONG_EDITOR_FILEKEY_HINT =
+	"Run this in a Figma Design file: in Local Mode, pass a Design file's fileKey (figma_list_open_files shows each file's editorType) or switch with figma_navigate.";
+
 const unwrap = (res: any) => (res && typeof res === "object" && "result" in res ? res.result : res);
 
 export function registerExtendedCollectionTools(server: McpServer, getDesktopConnector: () => Promise<any>): void {
@@ -108,6 +117,7 @@ export function registerExtendedCollectionTools(server: McpServer, getDesktopCon
 				const res = await connector.executeCodeViaUI(buildExtendCode(collectionKey, name, collectionId), 60000, fileKey);
 				const raw = unwrap(res);
 				if (!raw) return fail(res?.error ?? "The plugin didn't return a result.");
+				if (raw.wrongEditor) return fail(raw.error, { hint: WRONG_EDITOR_FILEKEY_HINT });
 				if (raw.error) return fail(raw.error, { ...(raw.available ? { available: raw.available } : {}), ...(raw.local ? { local: raw.local } : {}) });
 				if (raw.available && raw.available.length === 0 && (!raw.local || raw.local.length === 0)) {
 					return fail("This file has no collections to extend: no library collections are enabled and it has none of its own.", { fix: "Enable a library in Figma (Assets → Libraries), or create a collection, and try again." });
@@ -138,6 +148,7 @@ export function registerExtendedCollectionTools(server: McpServer, getDesktopCon
 				const res = await connector.executeCodeViaUI(buildResetOverrideCode(collectionId, variableId, modeId), 30000, fileKey);
 				const raw = unwrap(res);
 				if (!raw) return fail(res?.error ?? "The plugin didn't return a result.");
+				if (raw.wrongEditor) return fail(raw.error, { hint: WRONG_EDITOR_FILEKEY_HINT });
 				if (raw.error) {
 					const { error, ...extra } = raw;
 					return fail(error, extra);
