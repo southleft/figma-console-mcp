@@ -117,7 +117,7 @@ const ROLE_WORDS = new Set([
 	"shadow", "focus", "outline", "overlay", "fill", "stroke", "on", "interactive", "disabled", "hover",
 ]);
 function isTierName(name: string): boolean {
-	// "Tier 1" / "Tier-1" is the primitive tier by a common convention (Tier 1 | Primitive, Core – Tier 1).
+	// "Tier 1" / "Tier-1" names the primitive tier by a common three-tier convention.
 	return words(name).some((w) => TIER_WORDS.has(w)) || /\btier\s*[-_]?\s*1\b/i.test(name);
 }
 
