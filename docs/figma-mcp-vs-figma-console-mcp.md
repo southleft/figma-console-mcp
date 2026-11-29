@@ -1,13 +1,15 @@
 ---
 title: "Figma MCP vs. Figma Console MCP"
 sidebarTitle: "Figma MCP vs. Console MCP"
-description: "How Figma's official MCP server and Figma Console MCP differ, where they overlap, and how to use them together."
+description: "Figma's official MCP server and Figma Console MCP are complementary: one works on a design at a time, the other runs a design system ecosystem. How they differ, where they overlap, and how to use them together."
 ---
 
-Figma's official MCP server and Figma Console MCP both connect AI assistants to Figma, and both can read from and write to Figma files. They were built for different jobs, and many teams run both in the same MCP client.
+Figma's official MCP server and Figma Console MCP are complementary, not competing. Both connect AI assistants to Figma, and both can read from and write to Figma files, but they were built for different jobs. Many teams run both in the same MCP client.
 
-- **The official Figma MCP server** is Figma's hosted server. It focuses on design-to-code context and creating content in Figma: design files, FigJam diagrams, motion, and shaders.
-- **Figma Console MCP** is an open-source server focused on design-system operations: deterministic audits and design-code parity checks, token sync with round-trip IDs, Code Connect files generated from your code and checked in CI, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, importing web pages as token-bound layers, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
+- **The official Figma MCP server** is Figma's hosted, general-purpose server. It works on one design at a time: design context for turning a screen or component into code, and creating content in Figma, including design files, FigJam diagrams, motion, and shaders.
+- **Figma Console MCP** is purpose-built for managing large-scale design system ecosystems: several libraries, token collections with many modes and brands, hundreds of components, and the codebases that implement them. Its tools keep Figma and code in step and check them the same way every time: deterministic audits and design-code parity checks, token sync with round-trip IDs, Code Connect files generated from your code and checked in CI, component documentation, version-history diffs, extracting a design system from a codebase, icon import and asset export, importing web pages as token-bound layers, FigJam diagrams from Mermaid that can be redrawn in place and read back, and plugin console debugging.
+
+In short: use the official server to build with a design, and Console MCP to build, maintain and govern the system those designs come from.
 
 This page reflects both servers as of November 2026. Figma's server changes often, so check [Figma's documentation](https://developers.figma.com/docs/figma-mcp-server/) for its current capabilities.
 
@@ -27,6 +29,19 @@ This page reflects both servers as of November 2026. Figma's server changes ofte
     158 tools. Plugin API + REST API. Open source (MIT).
   </Card>
 </Columns>
+
+---
+
+## How They Work Together
+
+The two servers meet at the design system. Console MCP keeps the system itself healthy, and the official server uses that system to build designs and code. A typical loop:
+
+1. **Console MCP sets up and maintains the system.** It syncs tokens between code and Figma variables, builds component sets bound to those variables, and generates and publishes Code Connect files from your real code components.
+2. **The official server builds with it.** `get_design_context` includes all published Code Connect, including mappings Console MCP published, so generated code uses your real components. `generate_figma_design` binds matching library variables, so the tokens Console MCP synced are what new designs pick up.
+3. **Console MCP checks the result.** Parity, adherence and accessibility audits compare what was built with the system, and Code Connect audits catch mappings that have drifted, in CI if you want them to gate a merge.
+4. **Console MCP records what changed.** Component docs, changelogs and version-history diffs keep the system's documentation current for the teams that consume it.
+
+Neither server needs the other, but each is stronger with the other alongside it: the official server's output is only as good as the system it draws on, and Console MCP's system is most useful when designs and code are actually being built from it.
 
 ---
 
@@ -79,7 +94,15 @@ Code Connect tells the AI which code component corresponds to each Figma compone
 
 ## What Figma Console MCP Is Built For
 
-Console MCP concentrates on operating a design system across Figma and code. Each of these has dedicated tools:
+Console MCP concentrates on operating a design system across Figma and code, at the scale of many libraries, files, brands and teams. Each of these has dedicated tools:
+
+### Across libraries, files and teams
+
+- **Library-wide checks**: `figma_check_library_parity` pairs a Figma component library with its code library and lists what exists on only one side; `figma_audit_code_connect` reports Code Connect coverage and drift for a whole library.
+- **Adherence**: `figma_audit_adherence` scores designs for real components versus hand-built look-alikes and tokens versus hardcoded values; `figma_audit_code_adherence` does the same for code.
+- **Adoption**: `figma_get_library_analytics` shows how libraries are used across the organization: instances, unused assets and detach rates (Enterprise).
+- **Brands and sub-brands**: `figma_extend_library_collection` creates extended collections from a library collection (Enterprise).
+- **Many files at once**: multi-file targeting and `figma_execute_across_files` run the same code in several connected files at once (Local Mode).
 
 ### Deterministic checks
 
@@ -199,12 +222,14 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
     - You want diagrams from Mermaid on a board the team already uses, redrawn in place as they change and read back as Mermaid
   </Tab>
   <Tab title="Using Both">
-    Both servers can be configured in the same MCP client. One workflow:
+    Both servers can be configured in the same MCP client, and most design system teams will want both: Console MCP for the system, the official server for the work built from it. One workflow:
 
-    1. **Set up the system** with Console MCP: token collections and modes, component sets with variable bindings, and a health audit.
-    2. **Generate code** with the official server's `get_design_context` and either server's Code Connect.
-    3. **Check the result** with Console MCP's parity and accessibility tools, then fix discrepancies with either server.
-    4. **Document** components with `figma_generate_component_doc`.
+    1. **Set up the system** with Console MCP: token collections and modes, component sets with variable bindings, Code Connect from your code, and a health audit.
+    2. **Build with it** using the official server: `get_design_context` for code that uses your real components, and `generate_figma_design` for designs bound to your variables.
+    3. **Check the result** with Console MCP's parity, adherence and accessibility tools, then fix discrepancies with either server.
+    4. **Document** components with `figma_generate_component_doc`, with a changelog from Figma version history and `git log`.
+
+    See [How They Work Together](#how-they-work-together).
   </Tab>
 </Tabs>
 
@@ -231,7 +256,7 @@ For Figma's current plan requirements and usage limits, see [Figma's documentati
 
 ## How This Page Has Changed
 
-When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too, and Code Connect from your repo (generate, map, audit and publish), so only mappings stored in Figma (reading them, or writing them without repo files) remain official-only. Web page and HTML import (`figma_import_html`) followed, the counterpart of `generate_figma_design` and `html_to_figma`.
+When this comparison was first written, the official Figma MCP was read-only and focused on design-to-code, and write access was the main difference between the two servers. That is no longer true. The official server now writes to Figma, creates files, and covers motion, shaders, and diagrams. Console MCP's focus has narrowed to design-system operations. This page was rewritten in September 2026 to reflect both. In November 2026 Console MCP added SVG and image import and asset export, so uploading and downloading assets moved from the official-only list to shared ground. It then added FigJam diagrams from Mermaid or JSON, with replace-in-place and read-back, so diagrams moved to shared ground too, and Code Connect from your repo (generate, map, audit and publish), so only mappings stored in Figma (reading them, or writing them without repo files) remain official-only. Web page and HTML import (`figma_import_html`) followed, the counterpart of `generate_figma_design` and `html_to_figma`. Later in November 2026 the page was reframed around how the two servers complement each other, with Console MCP positioned for managing design system ecosystems at scale.
 
 <Note>
 **Figma Console MCP** is an open-source project built by [Southleft](https://southleft.com). It is not a Figma product and is not supported by Figma. The official **Figma MCP server** is built and maintained by Figma.

@@ -177,3 +177,34 @@ describe("figma_enable_toolsets names the tools figma_call refuses", () => {
 		expect(res.note).toContain("figma_export_tokens can delete or overwrite, so it can't run through figma_call. Call it by name; if your client doesn't list it,");
 	});
 });
+
+describe("MCP Apps launchers", () => {
+	const saved = process.env.ENABLE_MCP_APPS;
+	afterEach(() => {
+		if (saved === undefined) delete process.env.ENABLE_MCP_APPS;
+		else process.env.ENABLE_MCP_APPS = saved;
+		resetEnabledToolsets();
+	});
+	const serverWith = (names: string[]) => {
+		const reg: Record<string, any> = {};
+		for (const n of names) reg[n] = { enabled: true, enable() { this.enabled = true; }, disable() { this.enabled = false; } };
+		return { _registeredTools: reg } as any;
+	};
+
+	it("stay on with the default toolsets when ENABLE_MCP_APPS=true, so hosts can render the apps", () => {
+		process.env.ENABLE_MCP_APPS = "true";
+		const server = serverWith(["figma_browse_tokens", "figma_audit_design_system", "token_browser_refresh", "ds_dashboard_refresh", "figma_audit_design_system_report"]);
+		applyToolsets(server, new Set(["core"]));
+		expect(server._registeredTools.figma_browse_tokens.enabled).toBe(true);
+		expect(server._registeredTools.figma_audit_design_system.enabled).toBe(true);
+		expect(server._registeredTools.token_browser_refresh.enabled).toBe(true);
+		expect(server._registeredTools.ds_dashboard_refresh.enabled).toBe(true);
+		// The plain-data report is not an app launcher; it stays in parity.
+		expect(server._registeredTools.figma_audit_design_system_report.enabled).toBe(false);
+	});
+	it("keep their toolsets when apps are off", () => {
+		delete process.env.ENABLE_MCP_APPS;
+		expect(toolsetOf("figma_browse_tokens")).toBe("inspect");
+		expect(toolsetOf("figma_audit_design_system")).toBe("parity");
+	});
+});

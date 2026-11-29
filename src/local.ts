@@ -3756,7 +3756,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					collections: formatted.collections,
 					fileInfo,
 				};
-			});
+			}, () => this.getCurrentFileUrl());
 
 			logger.info("MCP Apps registered (ENABLE_MCP_APPS=true)");
 		}
@@ -3935,12 +3935,15 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 			try {
 				const connector = await this.getDesktopConnector();
-				// The bridge crawls the ACTIVE file. If it reports a different
-				// fileKey than the one requested, we must NOT score it — fall
-				// through to REST rather than silently auditing the wrong file.
+				// Route the crawl to the requested file when it's connected, so an
+				// audit of a file that isn't the active one still counts its
+				// components. If it reports a different fileKey than the one
+				// requested, we must NOT score it — fall through to REST rather
+				// than silently auditing the wrong file.
 				const fileCheck = await connector.executeCodeViaUI(
 					"return { fileKey: figma.fileKey || null, fileName: figma.root.name }",
 					10000,
+					fileKey,
 				);
 				const activeKey = fileCheck?.result?.fileKey;
 				const activeName = fileCheck?.result?.fileName;
@@ -3953,6 +3956,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					const pageListRes = await connector.executeCodeViaUI(
 						"await figma.loadAllPagesAsync(); return figma.root.children.map(function(p){ return p.id; })",
 						60000,
+						fileKey,
 					);
 					const pageIds: string[] = pageListRes?.result || [];
 					let failedPages = 0;
@@ -3997,6 +4001,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										return { sets, comps };
 										`,
 								30000,
+								fileKey,
 							);
 							const pageData = crawl?.result;
 							if (!crawl?.success || !pageData) {

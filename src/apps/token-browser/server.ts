@@ -33,6 +33,8 @@ const __dirname = dirname(__filename);
  *
  * @param server - The MCP server instance
  * @param getVariablesHandler - Function to fetch variables data
+ * @param getCurrentUrl - The active file's URL, remembered at launch so the
+ *   app's refresh shows the same file even if another file becomes active
  */
 export function registerTokenBrowserApp(
 	server: McpServer,
@@ -41,6 +43,7 @@ export function registerTokenBrowserApp(
 		collections: any[];
 		[key: string]: any;
 	}>,
+	getCurrentUrl?: () => string | null,
 ): void {
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
@@ -68,7 +71,7 @@ export function registerTokenBrowserApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				lastFileUrl = fileUrl;
+				lastFileUrl = fileUrl || getCurrentUrl?.() || undefined;
 				const result = await getVariablesHandler(fileUrl);
 
 				const varCount = result.variables?.length || 0;

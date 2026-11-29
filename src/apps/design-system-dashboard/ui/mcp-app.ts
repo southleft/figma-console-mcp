@@ -3,6 +3,7 @@ import {
 	applyDocumentTheme,
 	applyHostFonts,
 	applyHostStyleVariables,
+	type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
 
 // ---------------------------------------------------------------------------
@@ -89,11 +90,15 @@ app.ontoolresult = () => {
 	fetchData();
 };
 
-app.onhostcontextchanged = (ctx) => {
-	applyDocumentTheme(ctx);
-	applyHostStyleVariables(ctx);
-	applyHostFonts(ctx);
-};
+// The SDK helpers each take one part of the host context. onhostcontextchanged
+// carries only the fields that changed, so apply whichever are present.
+function applyHostContext(ctx: McpUiHostContext): void {
+	if (ctx.theme) applyDocumentTheme(ctx.theme);
+	if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+	if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
+}
+
+app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
 
 app.onteardown = async () => ({});
 
@@ -106,9 +111,7 @@ app
 	.then(async () => {
 		const ctx = await app.getHostContext();
 		if (ctx) {
-			applyDocumentTheme(ctx);
-			applyHostStyleVariables(ctx);
-			applyHostFonts(ctx);
+			applyHostContext(ctx);
 		}
 		await fetchData();
 	})

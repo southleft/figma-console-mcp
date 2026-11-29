@@ -6,7 +6,7 @@ description: "Interactive UI experiences powered by the MCP Apps protocol extens
 MCP Apps are rich, interactive UI panels that render directly inside your AI assistant. Instead of receiving plain text responses, you get fully interactive applications — with search, filtering, click-to-copy, and real-time data refresh.
 
 <Note>
-**Experimental** — MCP Apps use the [ext-apps protocol extension](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps) and require an MCP client with ext-apps support. The protocol may evolve.
+MCP Apps is an [official MCP extension](https://modelcontextprotocol.io/extensions/apps/overview) (launched January 2026). The apps render only in MCP clients that support it, such as Claude, ChatGPT, VS Code and Goose; see the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) for current support. In other clients, the same tools still return a text summary.
 </Note>
 
 ---
@@ -111,7 +111,7 @@ MCP Apps are gated behind an environment variable and only available in Local Mo
 }
 ```
 
-When `ENABLE_MCP_APPS` is not set or set to `"false"`, no app tools are registered and existing functionality is completely unaffected.
+When `ENABLE_MCP_APPS` is `"true"`, `figma_browse_tokens` and `figma_audit_design_system` are always in the tool list, alongside the core tools, so your client can render the apps without enabling a toolset first. When `ENABLE_MCP_APPS` is not set or set to `"false"`, no app tools are registered and existing functionality is completely unaffected.
 
 ---
 
@@ -171,6 +171,7 @@ Planned MCP Apps:
 
 ## Learn More
 
-- [MCP Apps Protocol Extension](https://github.com/anthropics/anthropic-cookbook/tree/main/misc/model_context_protocol/ext-apps) — Official specification
+- [MCP Apps overview](https://modelcontextprotocol.io/extensions/apps/overview) and [specification (SEP-1865)](https://modelcontextprotocol.io/seps/1865-mcp-apps-interactive-user-interfaces-for-mcp)
+- [`modelcontextprotocol/ext-apps`](https://github.com/modelcontextprotocol/ext-apps) — SDK source and examples
 - [`@modelcontextprotocol/ext-apps` on npm](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) — Client and server SDK
 - [Architecture](/architecture) — How Figma Console MCP works under the hood
