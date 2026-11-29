@@ -8,33 +8,10 @@
 
 import type { CategoryScore, DesignSystemRawData, Finding } from "./types.js";
 import { buildCollectionNameMap, clamp, getSeverity } from "./types.js";
+import { aliasTargetId, detectPrimitiveTiers, isAlias } from "./tiers.js";
 
 /** Maximum examples to include in a finding. */
 const MAX_EXAMPLES = 5;
-
-/**
- * Check if a value entry is a variable alias reference.
- */
-function isAlias(value: unknown): boolean {
-	return aliasTargetId(value) !== null;
-}
-
-/**
- * The variable a value points at: a plain alias's target, or for a composed
- * color ({ color, opacity } — "grey/900 at 50%") the color's target, else the
- * opacity's. A composed color that references a primitive IS alias usage.
- */
-function aliasTargetId(value: unknown): string | null {
-	if (typeof value !== "object" || value === null) return null;
-	const v = value as Record<string, any>;
-	if (v.type === "VARIABLE_ALIAS" && typeof v.id === "string") return v.id;
-	if ("color" in v && "opacity" in v) {
-		for (const part of [v.color, v.opacity]) {
-			if (part && part.type === "VARIABLE_ALIAS" && typeof part.id === "string") return part.id;
-		}
-	}
-	return null;
-}
 
 /** Check if variable data was unavailable (vs. genuinely empty). */
 function variableDataUnavailable(data: DesignSystemRawData): boolean {
@@ -164,23 +141,28 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 
 	const collectionNames = buildCollectionNameMap(data.collections);
 
-	let aliasCount = 0;
+	// Calibration: primitives hold raw values BY DEFINITION — they are the
+	// alias TARGETS — so a raw all-values ratio punishes systems for having a
+	// primitive tier at all. What layering actually demands is that values
+	// OUTSIDE the primitive tier alias into it instead of duplicating raw
+	// values, so measure alias density over the values outside it (see
+	// detectPrimitiveTiers for how the tier is recognized). Collections with
+	// nothing to alias into (sources) are left out too.
+	const tiers = detectPrimitiveTiers(data);
+	const outside = (v: any) => !tiers.isPrimitive(v) && !tiers.sources.has(v.variableCollectionId ?? "?");
 	let totalValues = 0;
+	let aliasCount = 0;
+	let rawCount = 0;
+	// Examples: the tokens to fix, outside the primitive tier, with no alias in any mode.
 	const rawValueVars: any[] = [];
-
-	for (const variable of data.variables) {
-		if (!variable.valuesByMode) continue;
-		let hasAnyAlias = false;
-		for (const modeValues of Object.values(variable.valuesByMode)) {
-			totalValues++;
-			if (isAlias(modeValues)) {
-				aliasCount++;
-				hasAnyAlias = true;
-			}
-		}
-		if (!hasAnyAlias) {
-			rawValueVars.push(variable);
-		}
+	for (const v of data.variables) {
+		const values = Object.values(v.valuesByMode ?? {});
+		const aliases = values.filter((value) => isAlias(value)).length;
+		totalValues += values.length;
+		if (!outside(v)) continue;
+		aliasCount += aliases;
+		rawCount += values.length - aliases;
+		if (values.length > 0 && aliases === 0) rawValueVars.push(v);
 	}
 
 	if (totalValues === 0) {
@@ -195,68 +177,33 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 		};
 	}
 
-	const ratio = aliasCount / totalValues;
-	// Calibration: primitives hold raw values BY DEFINITION — they are the
-	// alias TARGETS — so a raw all-values ratio punishes systems for having a
-	// primitive tier at all. What layering actually demands is that values
-	// OUTSIDE the primitive tier alias into it instead of duplicating raw
-	// values. Treat the collection contributing the most raw values as the
-	// primitive tier and measure alias density over the remaining values.
-	const rawByCollection = new Map<string, number>();
-	for (const variable of data.variables) {
-		if (!variable.valuesByMode) continue;
-		for (const value of Object.values(variable.valuesByMode)) {
-			if (!isAlias(value)) {
-				const key = variable.variableCollectionId ?? "?";
-				rawByCollection.set(key, (rawByCollection.get(key) ?? 0) + 1);
-			}
-		}
+	const judged = aliasCount + rawCount;
+	if (judged === 0 && tiers.ids.size === 0) {
+		// Only collections with nothing to alias into (e.g. motion timing).
+		return {
+			id: "token-alias-usage",
+			label: "Alias usage",
+			score: 0,
+			severity: "fail",
+			tooltip:
+				"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
+			details: `None of the ${totalValues} values are aliases, and there's no primitive tier for them to alias into.`,
+		};
 	}
-	// The primitive tier = the collection contributing the most raw values.
-	// Additionally, any collection containing ZERO aliases is an alias SOURCE
-	// (a self-contained primitive set, e.g. a motion-timing collection) — it
-	// cannot be expected to alias into anything, so its raw values are also
-	// excluded from the layering denominator.
-	const aliasByCollection = new Map<string, number>();
-	for (const variable of data.variables) {
-		if (!variable.valuesByMode) continue;
-		for (const value of Object.values(variable.valuesByMode)) {
-			if (isAlias(value)) {
-				const key = variable.variableCollectionId ?? "?";
-				aliasByCollection.set(key, (aliasByCollection.get(key) ?? 0) + 1);
-			}
-		}
+	if (judged === 0) {
+		// A primitives-only library: layering is measured in the files whose
+		// semantic tokens alias into it.
+		return {
+			id: "token-alias-usage",
+			label: "Alias usage",
+			score: 100,
+			severity: "info",
+			tooltip:
+				"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
+			details: "All values are in primitive collections, which hold raw values by design. Alias usage applies to semantic tokens, in the files that alias into this library.",
+		};
 	}
-	let primitiveKey: string | null = null;
-	let primitiveRaw = 0;
-	for (const [key, count] of rawByCollection) {
-		if (count > primitiveRaw) {
-			primitiveRaw = count;
-			primitiveKey = key;
-		}
-	}
-	// A system can have MULTIPLE primitive roots (e.g. a Brand tier plus a
-	// Primitive tier that aliases brand colors but roots its own neutrals) —
-	// recognize primitive tiers by the strongest signals available: zero
-	// aliases (pure source), the largest raw contributor, or a tier-naming
-	// convention (primitive/core/base/palette/brand/foundation).
-	const tierNames = new Map<string, string>();
-	for (const col of data.collections) {
-		if (col.id) tierNames.set(col.id, col.name ?? "");
-	}
-	const PRIMITIVE_NAME_RE = /primitive|core|base|palette|brand|foundation/i;
-	let excludedRaw = 0;
-	for (const [key, count] of rawByCollection) {
-		const isZeroAlias = !(aliasByCollection.get(key) ?? 0);
-		const isMaxRaw = key === primitiveKey;
-		const isPrimitiveNamed = PRIMITIVE_NAME_RE.test(tierNames.get(key) ?? "");
-		if (isZeroAlias || isMaxRaw || isPrimitiveNamed) {
-			excludedRaw += count;
-		}
-	}
-	const nonPrimitiveValues = Math.max(1, totalValues - excludedRaw);
-	const layeredRatio = aliasCount / nonPrimitiveValues;
-	const score = clamp(layeredRatio * 100);
+	const score = clamp((aliasCount / judged) * 100);
 
 	return {
 		id: "token-alias-usage",
@@ -265,7 +212,7 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 		severity: getSeverity(score),
 		tooltip:
 			"Semantic tokens should reference primitive tokens via aliases rather than hard-coding values. Aliases enable single-source-of-truth updates.",
-		details: `${aliasCount} of ${totalValues} values are aliases (${Math.round(ratio * 100)}%). Higher alias usage indicates better token layering.`,
+		details: `${aliasCount} of ${judged} values outside the primitive tier are aliases (${Math.round((aliasCount / judged) * 100)}%). Higher alias usage indicates better token layering.`,
 		examples:
 			rawValueVars.length > 0 ? rawValueVars.slice(0, MAX_EXAMPLES).map((v: any) => v.name) : undefined,
 		locations:
