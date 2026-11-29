@@ -108,4 +108,6 @@ export {
   withoutLibrarySets,
   inlineLibraryReferences,
   adoptLibraryAliases,
+  canonicalizeLibraryReferences,
+  resolveLibraryAliases,
 } from "./library-variables.js";

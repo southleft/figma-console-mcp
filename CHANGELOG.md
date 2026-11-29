@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Token exports resolve variables from other libraries.** When a file's variables alias another library (a theme on top of a shared primitives library), `figma_export_tokens` and the Token Browser's downloads now read those library variables through the Desktop Bridge, following chains, without importing anything into the file. Each library collection keeps its own modes, so a theme's Light value comes from the light library and Dark from the dark one.
   - **DTCG** includes the library collections as their own sets, flagged in `$extensions["figma-console-mcp"].library`, and its references point into them. Same-named collections from different libraries get a short tag from their key.
-  - **CSS, SCSS, Tailwind, TypeScript, JSON, Style Dictionary and Tokens Studio** write the referenced value per mode instead of skipping the token. Primer's CSS export went from 3,425 skipped tokens to none, Carbon's from 2,007.
+  - **CSS, SCSS, Tailwind, TypeScript, JSON, Style Dictionary and Tokens Studio** write the referenced value per mode instead of skipping the token. Primer's CSS export went from 3,425 skipped tokens to none, Carbon's from 2,007. That also removes broken `var()` references: a token that aliased a skipped token pointed at a variable the file never defined (166 in Carbon's CSS).
   - **`figma_import_tokens`** never creates or changes library sets, maps references into them back to the library variables, and keeps a library alias when the file holds the value it resolves to. Re-importing an unchanged export plans no changes.
+  - A library collection with several modes resolves in its default mode, as Figma does when nothing sets one. A reference that still can't be resolved is skipped with a comment, as before, never left as a broken `var()`. A `modes` filter doesn't apply to library collections.
+  - Import compares references into libraries by the library variable they point at, so exports from before this change, `libraryTokens: "skip"` exports and exports scoped with `collectionIds` all plan no changes. If the library can't be read during an import of a value-only format, the Figma alias is kept rather than overwritten.
   - `libraryTokens: "skip"` keeps the previous behavior.
 
 ### Fixed

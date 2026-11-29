@@ -207,8 +207,10 @@ function convertCollection(
 ): TokenSet {
   // Mode filter: keep only modes the caller wants, intersected with what
   // the collection actually has.
+  // A library collection keeps all its modes: its modes ("default") aren't
+  // the export's ("Light"), and references into it must still resolve.
   const wantedModes =
-    !opts.modes || opts.modes === "all"
+    !opts.modes || opts.modes === "all" || collection.library
       ? collection.modes
       : collection.modes.filter((m) => (opts.modes as string[]).includes(m.name));
 

@@ -65,9 +65,17 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 	const mode = appsMode(opts.enableMcpApps ?? "");
 	if (mode === "off") return false;
 	// Cloud's connector can't route by file key; it reads the paired file.
-	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser, async (ids) =>
-		fetchLibraryVariables(await opts.getDesktopConnector(), ids),
-	);
+	// Library variable IDs are only meaningful in the file that references
+	// them, so read them only when the paired file is the one being browsed.
+	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser, async (ids, fileKey) => {
+		const connector = await opts.getDesktopConnector();
+		const check = await connector.executeCodeViaUI("return figma.fileKey || null", 10000);
+		const paired = check?.result;
+		if (!fileKey || !paired || paired !== fileKey) {
+			throw new Error("the paired plugin has a different file open than the one being browsed");
+		}
+		return fetchLibraryVariables(connector, ids);
+	});
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);
 	return true;

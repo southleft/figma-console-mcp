@@ -26,7 +26,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
-import { type LibraryVariables, unknownAliasIds } from "../../core/tokens/library-variables.js";
+import { type LibraryVariables, resolveLibraryAliases } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -192,18 +192,12 @@ export function registerTokenBrowserApp(
 				const data = await getVariablesHandler(lastFileUrl);
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
 				const key = fileKeyOf(url);
-				const ids = getLibraryVariables ? unknownAliasIds({ variables: data.variables ?? [], collections: data.collections ?? [] }) : [];
-				let library: LibraryVariables | undefined;
-				let libraryError: string | undefined;
-				if (ids.length > 0) {
-					try {
-						library = await getLibraryVariables!(ids, key);
-					} catch (err) {
-						libraryError = `References to ${ids.length} variable${ids.length === 1 ? "" : "s"} in other libraries stayed unresolved: ${err instanceof Error ? err.message : String(err)}`;
-					}
-				}
-				const out = exportTokenBrowserData(data, format, key, library);
-				if (libraryError) out.warnings.unshift(libraryError);
+				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
+				const lib = getLibraryVariables
+					? await resolveLibraryAliases(base, (ids) => getLibraryVariables(ids, key))
+					: { payload: base, warnings: [] as string[] };
+				const out = exportTokenBrowserData({ ...data, ...lib.payload }, format, key);
+				out.warnings.unshift(...lib.warnings);
 				return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error);

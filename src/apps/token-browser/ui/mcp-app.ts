@@ -172,14 +172,19 @@ async function download(formatId: string): Promise<void> {
 			showToast("Download was cancelled or blocked");
 			return;
 		}
-		// Say what happened to values from other libraries rather than show a bare count.
+		// Say what happened to variables from other libraries, from the export's
+		// summary lines (per-token warnings repeat them per mode, so don't count those).
 		const warnings: string[] = out.warnings ?? [];
-		const included = warnings.map((w) => w.match(/^Included (\d+) variables? from (\d+) library collections?/)).find(Boolean);
-		const unresolved = warnings.filter((w) => /cross-library|other libraries stayed unresolved|couldn't be read/.test(w)).length;
-		const other = warnings.length - unresolved - (included ? 1 : 0);
+		const included = warnings.map((w) => w.match(/^Included (\d+) variables? from/)).find(Boolean);
+		const missing = warnings
+			.map((w) => w.match(/^(\d+) referenced library variables? couldn't be read|^(\d+) references? to variables in other libraries stayed unresolved/))
+			.find(Boolean);
+		const perToken = (w: string) => /cross-library|__library|Alias to unknown variable/.test(w);
+		const summary = (w: string) => /^Included \d|couldn't be read|stayed unresolved|Stopped reading library/.test(w);
+		const other = warnings.filter((w) => !perToken(w) && !summary(w)).length;
 		const notes = [
 			included ? `resolved references to ${included[1]} library variables` : "",
-			unresolved ? `${unresolved} reference${unresolved === 1 ? "" : "s"} to other libraries unresolved` : "",
+			missing ? `${missing[1] ?? missing[2]} library variable${(missing[1] ?? missing[2]) === "1" ? "" : "s"} unresolved` : "",
 			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
 		].filter(Boolean);
 		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);

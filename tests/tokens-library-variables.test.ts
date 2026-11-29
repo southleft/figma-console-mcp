@@ -5,9 +5,10 @@
  * formats must get the mode-correct value, and import must never plan library
  * sets while still mapping references back to the library variables.
  */
-import { computeDiffPlan, makeAliasIdResolver } from "../src/core/tokens-tools";
+import { computeDiffPlan, findUnmanagedTokenLoss, makeAliasIdResolver } from "../src/core/tokens-tools";
 import {
 	adoptLibraryAliases,
+	canonicalizeLibraryReferences,
 	convertFigmaVariablesToDocument,
 	fetchLibraryVariables,
 	format,
@@ -169,5 +170,77 @@ describe("fetchLibraryVariables", () => {
 		expect((await fetchLibraryVariables(never as any, [])).variables).toEqual([]);
 		const failing = { executeCodeViaUI: async () => ({ success: false, error: "timeout" }) };
 		await expect(fetchLibraryVariables(failing as any, ["x"])).rejects.toThrow("timeout");
+	});
+});
+
+// From code review of the first version.
+describe("review fixes", () => {
+	it("a modes filter doesn't strip the library sets' own modes", () => {
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(local, library), { modes: ["Light"] }).document;
+		const lib = d.sets.filter((s) => s.meta?.library);
+		expect(lib.every((s) => s.modes.length === 1 && s.tokens.every((t) => Object.keys(t.values).length === 1))).toBe(true);
+		const css = format(inlineLibraryReferences(d).doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--fg-accent: #7E2011;/);
+		expect(css).not.toMatch(/var\(--coral/);
+	});
+
+	it("a multi-mode library resolves to its default mode, and an unresolvable reference is skipped with a comment, not a dangling var()", () => {
+		const twoModeLib: LibraryVariables = {
+			...library,
+			collections: [{ ...library.collections[0], modes: [{ modeId: "2:0", name: "Default" }, { modeId: "2:1", name: "Compact" }] }, library.collections[1]],
+			variables: [
+				{ ...library.variables[0], valuesByMode: { "2:0": hex(0.4941, 0.1255, 0.0667), "2:1": hex(0, 0, 1) } },
+				// gray/5's chain target (gray/base) wasn't returned
+				library.variables[1],
+				library.variables[3],
+			],
+		};
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(local, twoModeLib), {}).document;
+		const { doc: inlined, unresolved } = inlineLibraryReferences(d);
+		expect(unresolved).toBe(1);
+		const css = format(inlined, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--fg-accent: #7E2011;/); // Light → the library's Default mode
+		expect(css).toMatch(/fg-muted: skipped — cross-library alias to VariableID:aaa\/1:2/);
+		expect(css).not.toMatch(/var\(--gray/);
+	});
+
+	it("import compares library references by variable, however the file wrote them", () => {
+		const figmaDoc = doc();
+		// An export from before this change (or libraryTokens: "skip"): opaque references, no library sets.
+		const old = convertFigmaVariablesToDocument(local, {}).document;
+		const diffOld = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(old)));
+		expect(diffOld.toUpdate).toEqual([]);
+		// A scoped export that only saw one of the two same-named libraries (untagged set name).
+		const scoped = convertFigmaVariablesToDocument(
+			withLibraryVariables(local, { ...library, collections: [library.collections[0]], variables: library.variables.slice(0, 3) }),
+			{},
+		).document;
+		const diffScoped = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(scoped)));
+		expect(diffScoped.toUpdate.map((u: any) => u.path)).toEqual([]);
+	});
+
+	it("re-exporting without library sets isn't refused as losing tokens", () => {
+		const withLib = format(doc(), { target: { format: "dtcg" } }).files[0].content;
+		const withoutLib = format(convertFigmaVariablesToDocument(local, {}).document, { target: { format: "dtcg" } }).files[0].content;
+		const ids = new Set(["VariableCollectionId:1:0", "VariableCollectionId:9:0"]);
+		expect(findUnmanagedTokenLoss(withLib, withoutLib, ids)).toBeNull();
+	});
+
+	it("value-only files keep an alias they can't verify; matching is never applied to DTCG", () => {
+		const figmaUnfetched = convertFigmaVariablesToDocument(local, {}).document; // library read failed
+		const theme = figmaUnfetched.sets.find((s) => s.name === "theme")!;
+		const code = { ...figmaUnfetched, sets: [{ ...theme, tokens: theme.tokens.map((t) => ({ ...t, values: { Light: { literal: "#000000" }, Dark: t.values.Dark } })) }] };
+		const kept = adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true });
+		expect(kept.unverified).toBe(3);
+		expect(kept.doc.sets[0].tokens[0].values.Light.reference).toMatch(/^\{__library:/);
+		const notKept = adoptLibraryAliases(code, figmaUnfetched);
+		expect(notKept.unverified).toBe(0);
+		expect(notKept.doc.sets[0].tokens[0].values.Light).toEqual({ literal: "#000000" });
+	});
+
+	it("reads each level of the library walk in parallel", async () => {
+		let code = "";
+		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
+		expect(code).toMatch(/Promise\.all\(level\.map/);
 	});
 });
