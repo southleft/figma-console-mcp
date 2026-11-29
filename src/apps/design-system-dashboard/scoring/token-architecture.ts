@@ -149,27 +149,21 @@ function scoreAliasUsage(data: DesignSystemRawData): Finding {
 	// detectPrimitiveTiers for how the tier is recognized). Collections with
 	// nothing to alias into (sources) are left out too.
 	const tiers = detectPrimitiveTiers(data);
-	const outside = (collectionId: string | undefined) => {
-		const key = collectionId ?? "?";
-		return !tiers.ids.has(key) && !tiers.sources.has(key);
-	};
+	const outside = (v: any) => !tiers.isPrimitive(v) && !tiers.sources.has(v.variableCollectionId ?? "?");
 	let totalValues = 0;
 	let aliasCount = 0;
 	let rawCount = 0;
-	for (const [key, st] of tiers.stats) {
-		totalValues += st.raw + st.alias;
-		if (outside(key)) {
-			aliasCount += st.alias;
-			rawCount += st.raw;
-		}
-	}
 	// Examples: the tokens to fix, outside the primitive tier, with no alias in any mode.
-	const rawValueVars = data.variables.filter(
-		(v: any) =>
-			outside(v.variableCollectionId) &&
-			v.valuesByMode &&
-			!Object.values(v.valuesByMode).some((value) => isAlias(value)),
-	);
+	const rawValueVars: any[] = [];
+	for (const v of data.variables) {
+		const values = Object.values(v.valuesByMode ?? {});
+		const aliases = values.filter((value) => isAlias(value)).length;
+		totalValues += values.length;
+		if (!outside(v)) continue;
+		aliasCount += aliases;
+		rawCount += values.length - aliases;
+		if (values.length > 0 && aliases === 0) rawValueVars.push(v);
+	}
 
 	if (totalValues === 0) {
 		return {

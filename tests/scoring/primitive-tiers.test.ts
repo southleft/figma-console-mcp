@@ -346,4 +346,35 @@ describe("primitive tiers", () => {
 		for (const n of ["text/onWhite", "bg/neutralSubtle", "label/coral/fgColor/active"]) expect(isVisualColorName(n)).toBe(false);
 		for (const n of ["lightblue/500", "darkgray", "neutral/900", "lightBlue/500", "cyan-bright"]) expect(isVisualColorName(n)).toBe(true);
 	});
+
+	// From the before/after comparison on real systems.
+	it("treats multi-mode primitives named under primitive/… in a 'Tier 1 | Theme' collection as primitives", () => {
+		const nine = Array.from({ length: 9 }, (_, i) => ({ modeId: `b${i}`, name: `brand ${i}` }));
+		const vals = (r: number) => Object.fromEntries(nine.map((m, i) => [m.modeId, i < r ? raw : alias("x0")]));
+		const data = {
+			...base,
+			collections: [{ id: "t1", name: "Tier 1 | Theme", modes: nine }, { id: "x", name: "Tier 1 | Primitive", modes: one }, { id: "s", name: "Tier 2 | Semantic", modes: one }],
+			variables: [
+				{ id: "x0", name: "primitive/color/gray/100", resolvedType: "COLOR", variableCollectionId: "x", valuesByMode: { m: raw } },
+				...[0, 100, 200, 300].map((n, i) => ({ id: `t${i}`, name: `primitive/color/brand/primary/${n}`, resolvedType: "COLOR", variableCollectionId: "t1", valuesByMode: vals(5) })),
+				{ id: "s1", name: "semantic/color/background/primary", resolvedType: "COLOR", variableCollectionId: "s", valuesByMode: { m: alias("t0") } },
+			],
+		};
+		const usage = scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!;
+		expect(usage.score).toBe(100);
+		expect(usage.examples).toBeUndefined();
+	});
+
+	it("keeps primitive/… tokens out of the checks even in a semantic-named collection", () => {
+		const data = {
+			...base,
+			collections: [{ id: "m", name: "Tokens", modes: two }],
+			variables: [
+				{ id: "a", name: "primitive/blue/500", resolvedType: "COLOR", variableCollectionId: "m", valuesByMode: { l: raw, d: raw } },
+				{ id: "b", name: "bg/accent", resolvedType: "COLOR", variableCollectionId: "m", valuesByMode: { l: alias("a"), d: alias("a") } },
+			],
+		};
+		expect(scoreNamingSemantics(data).findings.find((x) => x.id === "naming-variable-semantic")!.details).toMatch(/All 1 color variables use semantic names/);
+		expect(scoreTokenArchitecture(data).findings.find((x) => x.id === "token-alias-usage")!.score).toBe(100);
+	});
 });

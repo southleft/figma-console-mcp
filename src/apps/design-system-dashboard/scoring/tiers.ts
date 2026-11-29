@@ -117,7 +117,14 @@ const ROLE_WORDS = new Set([
 	"shadow", "focus", "outline", "overlay", "fill", "stroke", "on", "interactive", "disabled", "hover",
 ]);
 function isTierName(name: string): boolean {
-	return words(name).some((w) => TIER_WORDS.has(w));
+	// "Tier 1" / "Tier-1" is the primitive tier by a common convention (Tier 1 | Primitive, Core – Tier 1).
+	return words(name).some((w) => TIER_WORDS.has(w)) || /\btier\s*[-_]?\s*1\b/i.test(name);
+}
+
+/** A variable whose path starts with a tier word (primitive/color/…, core/…) is a primitive wherever it lives. */
+function isTierPath(name: string): boolean {
+	const first = nameSegments(name)[0];
+	return !!first && words(first).some((w) => TIER_WORDS.has(w));
 }
 
 /** Share of a collection's values that must be raw for it to be a primitive tier. */
@@ -149,18 +156,24 @@ export interface PrimitiveTiers {
 	 */
 	sources: Set<string>;
 	stats: Map<string, CollectionTierStats>;
+	/** Whether a variable is a primitive: in a primitive-tier collection, or named under a tier path (primitive/…). */
+	isPrimitive(variable: { name?: string; variableCollectionId?: string }): boolean;
 }
 
 /**
  * Which collections are the primitive tier (palettes and scales):
  *   - Named as a tier (Primitives, _Primitives, DSPrimitives, Core, Base,
- *     Globals, …): yes, unless it's mostly aliases across several modes. A
+ *     Globals, Tier 1, …): yes, unless it's mostly aliases across several modes. A
  *     Primitives collection may alias a brand root and still be primitives.
  *   - Otherwise, only if at least 80% of its values are raw, it has ONE mode
  *     (themes have modes; palettes don't), and either most names end in a
  *     scale step (blue/500, primary/100, A100, size/m) or other collections
  *     alias into it and its names aren't role names (blue/light, white — not
  *     bg/accent, which is a hard-coded semantic layer).
+ *
+ * Variables named under a tier path (primitive/color/…, core/…) are
+ * primitives too, wherever they live: some systems keep primitives in a
+ * multi-mode collection alongside other tokens.
  *
  * Not by size: a large multi-mode theme collection can hold the most raw
  * values in a file while being mostly aliases into a primitive library;
@@ -229,5 +242,10 @@ export function detectPrimitiveTiers(data: DesignSystemRawData): PrimitiveTiers 
 		const roleLike = s.roleNamed / s.variables >= 0.5;
 		if (scale || (s.referencedBy > 0 && !roleLike)) ids.add(key);
 	}
-	return { ids, sources, stats };
+	return {
+		ids,
+		sources,
+		stats,
+		isPrimitive: (v) => ids.has(v.variableCollectionId ?? "?") || isTierPath(v.name ?? ""),
+	};
 }

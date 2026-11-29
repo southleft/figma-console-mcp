@@ -79,7 +79,7 @@ function scoreVariableNaming(data: DesignSystemRawData): Finding {
 	// changes") only applies to the tokens a theme swap re-points.
 	const tiers = detectPrimitiveTiers(data);
 	const allColorVars = data.variables.filter((v) => v.resolvedType === "COLOR");
-	const colorVars = allColorVars.filter((v) => !tiers.ids.has(v.variableCollectionId ?? "?"));
+	const colorVars = allColorVars.filter((v) => !tiers.isPrimitive(v));
 
 	const collectionNames = buildCollectionNameMap(data.collections);
 	if (colorVars.length === 0) {
