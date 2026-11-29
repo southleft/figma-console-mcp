@@ -17,6 +17,7 @@ const logger = createChildLogger({ component: "extended-collection-tools" });
 
 export function buildExtendCode(collectionKey: string | undefined, name: string | undefined, collectionId?: string): string {
 	return `const KEY = ${JSON.stringify(collectionKey ?? null)}, NAME = ${JSON.stringify(name ?? null)}, LOCAL_ID = ${JSON.stringify(collectionId ?? null)};
+if (!figma.variables) return { error: (figma.editorType === "figjam" ? "This is a FigJam file" : figma.editorType === "slides" ? "This is a Slides file" : "This editor has no variables API") + ", and it has no variables or collections. Run this in a Figma Design file." };
 // Library lookups can stall while the file's window isn't focused: bound them.
 const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 const listLocal = async () => (await figma.variables.getLocalVariableCollectionsAsync()).map(c => ({ collectionId: c.id, name: c.name, ...(c.isExtension ? { isExtension: true } : {}) }));
@@ -54,6 +55,7 @@ return { created: { id: ext.id, name: ext.name, extends: { key: KEY, name: src.n
  */
 export function buildResetOverrideCode(collectionId: string, variableId: string, modeId: string | undefined): string {
 	return `const CID = ${JSON.stringify(collectionId)}, VID = ${JSON.stringify(variableId)}, MODE = ${JSON.stringify(modeId ?? null)};
+if (!figma.variables) return { error: (figma.editorType === "figjam" ? "This is a FigJam file" : figma.editorType === "slides" ? "This is a Slides file" : "This editor has no variables API") + ", and it has no variables or collections. Run this in a Figma Design file." };
 const ext = await figma.variables.getVariableCollectionByIdAsync(CID);
 if (!ext) return { error: "No collection with that id in this file." };
 if (!ext.isExtension) return { error: '"' + ext.name + '" isn\\'t an extended collection, so its values aren\\'t overrides. Change them with figma_update_variable.' };

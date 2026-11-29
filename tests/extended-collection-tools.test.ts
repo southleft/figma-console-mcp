@@ -125,3 +125,16 @@ describe("listing when the library lookup fails", () => {
 		expect(r.warning).toMatch(/library service unavailable/);
 	});
 });
+
+// FigJam and Slides have no figma.variables (checked live 2026-11-28): a clear error, not a TypeError.
+describe("outside a Design file", () => {
+	it.each([
+		["figjam", "This is a FigJam file"],
+		["slides", "This is a Slides file"],
+	])("extend and reset in a %s file say to use a Design file", async (editorType, start) => {
+		for (const code of [buildExtendCode(undefined, undefined), buildExtendCode("K1", "X"), buildExtendCode(undefined, undefined, "VC:local"), buildResetOverrideCode("VC:ext", "V:1", undefined)]) {
+			const r = await run(code, { editorType });
+			expect(r.error).toBe(`${start}, and it has no variables or collections. Run this in a Figma Design file.`);
+		}
+	});
+});

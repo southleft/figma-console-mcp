@@ -36,6 +36,7 @@ import {
 	FigmaAPI,
 	extractFileKey,
 	extractFigmaUrlInfo,
+	figmaFileUrl,
 	formatVariables,
 } from "./core/figma-api.js";
 import { registerFigmaAPITools } from "./core/figma-tools.js";
@@ -2014,9 +2015,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										currentPage: f.currentPage,
 										isActive: f.isActive,
 										connectedAt: f.connectedAt,
-										url: f.fileKey
-											? `https://www.figma.com/design/${f.fileKey}/${encodeURIComponent(f.fileName || "Untitled")}`
-											: undefined,
+										// "figma" (Design), "figjam", "slides" or "dev": tools for
+										// variables and libraries only work in Design files.
+										editorType: f.editorType ?? "figma",
+										url: f.fileKey ? figmaFileUrl(f.fileKey, f.fileName, f.editorType) : undefined,
 									})),
 									totalFiles: connectedFiles.length,
 									message:

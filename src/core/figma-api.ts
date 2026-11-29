@@ -43,6 +43,16 @@ export function extractFileKey(url: string): string | null {
 }
 
 /**
+ * The browser URL of a file the Desktop Bridge reported. FigJam boards live
+ * under /board/ and Slides under /slides/; Design and Dev Mode files under
+ * /design/. extractFileKey() reads all of them back.
+ */
+export function figmaFileUrl(fileKey: string, fileName: string | undefined, editorType?: string): string {
+  const kind = editorType === 'figjam' ? 'board' : editorType === 'slides' ? 'slides' : 'design';
+  return `https://www.figma.com/${kind}/${fileKey}/${encodeURIComponent(fileName || 'Untitled')}`;
+}
+
+/**
  * Normalize a node ID to Figma's canonical colon form.
  * URLs use dashes ("695-313") but the REST API keys response maps by colon
  * form ("695:313") — indexing a response with a dashed ID silently returns

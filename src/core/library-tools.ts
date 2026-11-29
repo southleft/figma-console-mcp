@@ -480,6 +480,9 @@ export const LIBRARY_LOOKUP_LIMITS = {
 	importMs: 15_000,
 };
 const LIST_BRIDGE_TIMEOUT_MS = 30_000;
+/** For a library tool run in a FigJam or Slides file. */
+const WRONG_EDITOR_HINT =
+	"figma_list_open_files shows each connected file's editorType; switch to a Design file (\"figma\") with figma_navigate.";
 const IMPORT_BRIDGE_TIMEOUT_MS = 20_000;
 
 /**
@@ -518,6 +521,9 @@ export function buildLibraryVariablesScript(
 						);
 					}
 					if (!figma.teamLibrary || typeof figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync !== 'function') {
+						if (figma.editorType === 'figjam' || figma.editorType === 'slides') {
+							return { __error: 'This is a ' + (figma.editorType === 'figjam' ? 'FigJam' : 'Slides') + ' file, and those have no library variables. Run this in a Figma Design file.', __wrongEditor: figma.editorType };
+						}
 						return { __error: 'figma.teamLibrary API not available. Requires a recent Figma Desktop build.' };
 					}
 					let collections;
@@ -577,6 +583,9 @@ export function buildImportLibraryVariableScript(
 	return `
 					const TIMEOUT = 'figma-console-mcp: no answer';
 					if (!figma.variables || typeof figma.variables.importVariableByKeyAsync !== 'function') {
+						if (figma.editorType === 'figjam' || figma.editorType === 'slides') {
+							return { __error: 'This is a ' + (figma.editorType === 'figjam' ? 'FigJam' : 'Slides') + ' file, and those have no variables, so library variables can\\'t be imported here. Run this in a Figma Design file.', __wrongEditor: figma.editorType };
+						}
 						return { __error: 'figma.variables.importVariableByKeyAsync not available.' };
 					}
 					let timer;
@@ -673,7 +682,7 @@ export function registerLibraryVariableTools(
 								text: JSON.stringify({
 									_mcp: "figma-console-mcp",
 									error: payload.__error,
-									hint: "Plugin sandbox could not access the team library API. Ensure Figma Desktop is recent and the Desktop Bridge is connected.",
+									hint: payload.__wrongEditor ? WRONG_EDITOR_HINT : "Plugin sandbox could not access the team library API. Ensure Figma Desktop is recent and the Desktop Bridge is connected.",
 								}),
 							},
 						],
@@ -838,7 +847,9 @@ After import, the variable becomes locally addressable by its returned 'id' and 
 					const errMsg = imported.__error as string;
 					let hint =
 						"Verify the variableKey was returned by figma_get_library_variables and that the source library is subscribed by the current file.";
-					if (imported.__timedOut === true) {
+					if (imported.__wrongEditor) {
+						hint = WRONG_EDITOR_HINT;
+					} else if (imported.__timedOut === true) {
 						hint =
 							"Figma's team library didn't answer. The import may still finish in the background; importing is idempotent, so run this tool again in a moment to get the variable's id. The file's own variables are unaffected.";
 					} else if (/not subscribed|not enabled|access/i.test(errMsg)) {
