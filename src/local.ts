@@ -69,6 +69,7 @@ import {
 import { WebSocketConnector } from "./core/websocket-connector.js";
 import {
 	DEFAULT_WS_PORT,
+	formatPortRange,
 	getPortRange,
 	advertisePort,
 	unadvertisePort,
@@ -418,6 +419,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		};
 	}
 
+	/** The WebSocket port range this server scans, e.g. "9223-9232" (its size follows FIGMA_WS_PORT_RANGE). */
+	private wsRangeLabel(): string {
+		return formatPortRange(this.wsPreferredPort);
+	}
+
 	/**
 	 * Build a structured connectionError object for bridge-dependent tool failures.
 	 * Added alongside existing error/message/hint fields for backward compatibility.
@@ -455,7 +461,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				canRetry: true,
 				recoverySteps: [
 					"Ensure your AI client is running with figma-console-mcp configured",
-					"Check for port conflicts: lsof -i :9223-9232 | grep LISTEN",
+					`Check for port conflicts: lsof -i :${this.wsRangeLabel()} | grep LISTEN`,
 					"Restart your AI client — the MCP server starts automatically",
 				],
 			};
@@ -1404,7 +1410,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						: failureLayer === 1
 							? [
 									"Ensure your AI client (Claude Code, Cursor, etc.) is running with figma-console-mcp configured",
-									"Check if all ports 9223-9232 are occupied: lsof -i :9223-9232 | grep LISTEN",
+									`Check if all ports ${this.wsRangeLabel()} are occupied: lsof -i :${this.wsRangeLabel()} | grep LISTEN`,
 									"Kill stale processes if needed: pkill -f figma-console-mcp",
 									"Restart your AI client — the MCP server will start automatically on the next tool call",
 								]
@@ -1461,7 +1467,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 												? {
 														code: this.wsStartupError.code,
 														port: this.wsStartupError.port,
-														message: `All ports in range ${this.wsPreferredPort}-${this.wsPreferredPort + 9} are in use`,
+														message: `All ports in range ${this.wsRangeLabel()} are in use`,
 													}
 												: undefined,
 											otherInstances: (() => {
@@ -1541,7 +1547,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 													? `✅ Connected to Figma Desktop via WebSocket Bridge (port ${this.wsActualPort}, fallback from ${this.wsPreferredPort})`
 													: "✅ Connected to Figma Desktop via WebSocket Bridge"
 												: this.wsStartupError?.code === "EADDRINUSE"
-													? `❌ All WebSocket ports ${this.wsPreferredPort}-${this.wsPreferredPort + 9} are in use`
+													? `❌ All WebSocket ports ${this.wsRangeLabel()} are in use`
 													: this.wsActualPort !== null &&
 															this.wsActualPort !== this.wsPreferredPort
 														? `❌ WebSocket server running on port ${this.wsActualPort} (fallback) but no plugin connected. Restart the Desktop Bridge plugin in Figma to reconnect.`
@@ -1549,7 +1555,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										setupInstructions: !setupValid
 											? this.wsStartupError?.code === "EADDRINUSE"
 												? {
-														cause: `All ports in range ${this.wsPreferredPort}-${this.wsPreferredPort + 9} are in use by other MCP server instances.`,
+														cause: `All ports in range ${this.wsRangeLabel()} are in use by other MCP server instances.`,
 														fix: "Close some of the other Claude Desktop tabs or terminal sessions running the MCP server, then restart this one.",
 													}
 												: {
@@ -1558,7 +1564,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											: undefined,
 										ai_instruction: !setupValid
 											? this.wsStartupError?.code === "EADDRINUSE"
-												? `All WebSocket ports in range ${this.wsPreferredPort}-${this.wsPreferredPort + 9} are in use — most likely multiple Claude Desktop tabs or terminal sessions are running the Figma Console MCP server. Ask the user to close some sessions and restart.`
+												? `All WebSocket ports in range ${this.wsRangeLabel()} are in use, most likely multiple Claude Desktop tabs or terminal sessions are running the Figma Console MCP server. Ask the user to close some sessions and restart.`
 												: this.wsActualPort !== null &&
 														this.wsActualPort !== this.wsPreferredPort
 													? `Server is running on fallback port ${this.wsActualPort} (port ${this.wsPreferredPort} was taken by another instance). The Desktop Bridge plugin is not connected. TELL THE USER: Close and reopen the Desktop Bridge plugin in Figma to reconnect. The plugin scans the whole port range (9223–9232) on launch and will pick up this server automatically.`
@@ -4212,7 +4218,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 			// Start WebSocket bridge server with port range fallback.
 			// If the preferred port is taken (e.g., Claude Desktop Chat tab already bound it),
-			// try subsequent ports in the range (9223-9232) so multiple instances can coexist.
+			// try subsequent ports in the range (9223-9232 by default) so multiple instances can coexist.
 			const wsHost = process.env.FIGMA_WS_HOST || "localhost";
 			this.wsPreferredPort = parseInt(
 				process.env.FIGMA_WS_PORT || String(DEFAULT_WS_PORT),

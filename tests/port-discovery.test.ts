@@ -12,6 +12,10 @@ import { WebSocketServer as WSServer } from 'ws';
 import {
   DEFAULT_WS_PORT,
   PORT_RANGE_SIZE,
+  DEFAULT_PORT_RANGE_SIZE,
+  MAX_PORT_RANGE_SIZE,
+  parsePortRangeSize,
+  formatPortRange,
   MAX_PORT_FILE_AGE_MS,
   HEARTBEAT_STALE_MS,
   HEARTBEAT_INTERVAL_MS,
@@ -77,6 +81,74 @@ describe('Port Discovery Module', () => {
       const range = getPortRange(5000);
       expect(range).toHaveLength(PORT_RANGE_SIZE);
       expect(range).toEqual(expect.arrayContaining([5000, 5001, 5002]));
+    });
+  });
+
+  describe('FIGMA_WS_PORT_RANGE', () => {
+    /** The size is read once at module load, so load a fresh copy with the variable set. */
+    function loadWithRange(value: string | undefined): typeof import('../src/core/port-discovery.js') {
+      const saved = process.env.FIGMA_WS_PORT_RANGE;
+      if (value === undefined) delete process.env.FIGMA_WS_PORT_RANGE;
+      else process.env.FIGMA_WS_PORT_RANGE = value;
+      try {
+        let mod: typeof import('../src/core/port-discovery.js') | undefined;
+        jest.isolateModules(() => {
+          mod = require('../src/core/port-discovery.js');
+        });
+        return mod!;
+      } finally {
+        if (saved === undefined) delete process.env.FIGMA_WS_PORT_RANGE;
+        else process.env.FIGMA_WS_PORT_RANGE = saved;
+      }
+    }
+
+    it('keeps the 10-port range when the variable is unset', () => {
+      const mod = loadWithRange(undefined);
+      expect(mod.PORT_RANGE_SIZE).toBe(10);
+      expect(mod.getPortRange(9223)).toEqual([
+        9223, 9224, 9225, 9226, 9227, 9228, 9229, 9230, 9231, 9232,
+      ]);
+    });
+
+    it('sizes the range from the variable', () => {
+      const mod = loadWithRange('40');
+      expect(mod.PORT_RANGE_SIZE).toBe(40);
+      const range = mod.getPortRange(9300);
+      expect(range).toHaveLength(40);
+      expect(range[0]).toBe(9300);
+      expect(range[39]).toBe(9339);
+    });
+
+    it('lets the range be smaller than 10', () => {
+      expect(loadWithRange('3').getPortRange(9300)).toEqual([9300, 9301, 9302]);
+    });
+
+    it('accepts surrounding whitespace', () => {
+      expect(loadWithRange(' 12 ').PORT_RANGE_SIZE).toBe(12);
+    });
+
+    it.each(['', '0', '-3', 'abc', '2.5', '40ports', '101'])(
+      'falls back to 10 ports for the invalid value %p',
+      (value) => {
+        expect(parsePortRangeSize(value)).toBe(DEFAULT_PORT_RANGE_SIZE);
+        expect(loadWithRange(value).PORT_RANGE_SIZE).toBe(10);
+      },
+    );
+
+    it('accepts the largest allowed size', () => {
+      expect(parsePortRangeSize(String(MAX_PORT_RANGE_SIZE))).toBe(MAX_PORT_RANGE_SIZE);
+    });
+
+    it('writes the range as text for messages', () => {
+      expect(formatPortRange(9223, 10)).toBe('9223-9232');
+      expect(formatPortRange(9300, 40)).toBe('9300-9339');
+      expect(loadWithRange('40').formatPortRange(9300)).toBe('9300-9339');
+      expect(formatPortRange()).toBe(`9223-${9223 + PORT_RANGE_SIZE - 1}`);
+    });
+
+    it('formats the busy-ports message with the effective range', () => {
+      const msg = formatPortsBusyMessage([], 9300, 40);
+      expect(msg).toContain('all 40 ports (9300-9339)');
     });
   });
 

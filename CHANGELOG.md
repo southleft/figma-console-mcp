@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`FIGMA_WS_PORT_RANGE` sets how many bridge ports the server tries.** The range was fixed at 10 ports (`FIGMA_WS_PORT` could move its start but not its size). The size now comes from this variable (a whole number from 1 to 100); unset or invalid keeps 10, and an invalid value logs a warning. The messages that name the range (`figma_get_status`, the recovery steps) show the real range. The Desktop Bridge plugin still scans and allows only 9223 to 9232, so a range larger than 10 needs a plugin built to scan those ports.
+
 ### Fixed
 
 - **Library tools say when a file isn't a Design file.** In a FigJam or Slides file, `figma_get_library_variables` said the Figma Desktop build was too old, `figma_import_library_variable` said an API was missing, and `figma_extend_library_collection` / `figma_reset_variable_override` returned a raw `TypeError`. Those files have no variables or team libraries, and the tools now say so and point to a Design file. `figma_list_open_files` now reports each file's `editorType` and gives FigJam boards and Slides decks their real `/board/` and `/slides/` URLs instead of a `/design/` one, and `figma_get_status` builds the active file's URL the same way, so a board can't be mistaken for a Design file.
