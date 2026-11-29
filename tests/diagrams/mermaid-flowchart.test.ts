@@ -204,9 +204,9 @@ describe("links", () => {
 		expect(e.crossMarker).toBe(cross);
 	});
 
-	it("filled arrowheads use TRIANGLE_FILLED", () => {
+	it("filled arrowheads use ARROW_EQUILATERAL (FigJam's TRIANGLE_FILLED points backward)", () => {
 		const g = graph("flowchart LR\nA --> B", LOCAL_LIMITS, { arrowhead: "filled" });
-		expect(g.edges[0].endCap).toBe("TRIANGLE_FILLED");
+		expect(g.edges[0].endCap).toBe("ARROW_EQUILATERAL");
 	});
 
 	it.each([1, 2, 3, 4, 5, 6])("length %i for each family", (n) => {

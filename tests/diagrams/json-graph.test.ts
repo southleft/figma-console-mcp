@@ -74,8 +74,8 @@ describe("graphFromJson", () => {
 			{ arrowhead: "filled" },
 		);
 		expect(gr.edges.map((e) => [e.startCap, e.endCap])).toEqual([
-			["TRIANGLE_FILLED", "NONE"],
-			["TRIANGLE_FILLED", "TRIANGLE_FILLED"],
+			["ARROW_EQUILATERAL", "NONE"],
+			["ARROW_EQUILATERAL", "ARROW_EQUILATERAL"],
 			["NONE", "NONE"],
 			["NONE", "DIAMOND_FILLED"],
 		]);

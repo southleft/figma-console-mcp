@@ -544,6 +544,8 @@ export interface BuildChunkPayload extends FilePin {
 	svgs: Record<string, string>;
 	fonts: Array<{ family: string; style: string }>;
 	fallbackFont: { family: string; style: string };
+	/** Per font (`family|style`), the fallback font of the same weight and italic, used when that font fails to load. */
+	fallbackFonts?: Record<string, { family: string; style: string }>;
 	/** Per-font load limit in ms (default 8000; tests shorten it). */
 	fontLoadTimeoutMs?: number;
 	vars: string[];
@@ -656,8 +658,25 @@ for (var fbi = 0; fbi < fbList.length && !fb; fbi++) {
   if (deadFonts[c0.family + "|" + c0.style]) continue;
   try { await fontWithin(figma.loadFontAsync(c0)); fontOk[c0.family + "|" + c0.style] = true; fb = c0; } catch (e) {}
 }
+// A font that failed falls back to the fallback family in the same weight and italic (planned
+// host-side), so "SF Pro Bold" becomes "Inter Bold", not "Inter Regular". Those loads are bounded too.
+var FBF = P.fallbackFonts || {};
+var altNeeded = {};
+for (var afi = 0; afi < P.fonts.length; afi++) {
+  var af = P.fonts[afi], afk = af.family + "|" + af.style, alt = FBF[afk];
+  if (fontOk[afk] || !alt) continue;
+  var altk = alt.family + "|" + alt.style;
+  if (!fontOk[altk] && !deadFonts[altk]) altNeeded[altk] = alt;
+}
+await Promise.all(Object.keys(altNeeded).map(function (k) {
+  return fontWithin(figma.loadFontAsync(altNeeded[k])).then(function () { fontOk[k] = true; }, function (e) {
+    if (fhMsg(e) === "FONT_LOAD_TIMEOUT") deadFonts[k] = true;
+  });
+}));
 function runFont(r) {
   if (r && r.font && fontOk[r.font.family + "|" + r.font.style]) return r.font;
+  var alt = r && r.font && FBF[r.font.family + "|" + r.font.style];
+  if (alt && fontOk[alt.family + "|" + alt.style]) return alt;
   return fb;
 }
 var V = {};

@@ -75,7 +75,7 @@ class NameProblems {
 export function graphFromJson(input: GraphInput, limits: DiagramLimits = LOCAL_LIMITS, opts: JsonGraphOptions = {}): DiagramModel {
 	const warnings = new WarningSink();
 	const markdown = input.markdown === true;
-	const arrowCap: Cap = opts.arrowhead === "filled" ? "TRIANGLE_FILLED" : "ARROW_LINES";
+	const arrowCap: Cap = opts.arrowhead === "filled" ? "ARROW_EQUILATERAL" : "ARROW_LINES";
 	const problems = new NameProblems();
 	const b = new GraphBuilder("graph", limits);
 

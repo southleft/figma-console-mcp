@@ -1051,6 +1051,7 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 			svgs: chunk.svgs,
 			fonts: chunk.fonts,
 			fallbackFont: fontPlan.fallback,
+			fallbackFonts: chunkFallbacks(fontPlan, chunk.fonts),
 			vars: chunk.vars,
 			collections: chunk.collections,
 			svgColorBindings: hasSvg(chunk.ops) ? plan.svgColorBindings : {},
@@ -1322,7 +1323,7 @@ async function runStages(c: Ctx, s: RunState): Promise<unknown> {
 		fontPlan,
 		loadFailed: [...loadFailed.entries()].map(([requested, count]) => ({
 			requested,
-			used: `${fontPlan.fallback.family} ${fontPlan.fallback.style}`,
+			used: fallbackNameFor(fontPlan, requested),
 			count: Math.max(1, count),
 		})),
 		...(tokens ? { tokens } : {}),
@@ -1427,3 +1428,24 @@ function containerResult(
 }
 
 export type { BackendKind };
+
+/** The font the builder used for a font that failed to load ("SF Pro Bold" → "Inter Bold"). */
+function fallbackNameFor(plan: FontPlan, failed: string): string {
+	for (const [k, f] of Object.entries(plan.fallbackFor ?? {}))
+		if (k.replace("|", " ") === failed) return `${f.family} ${f.style}`;
+	return `${plan.fallback.family} ${plan.fallback.style}`;
+}
+
+/** The per-font fallbacks for the fonts one build chunk uses. */
+function chunkFallbacks(
+	plan: FontPlan,
+	fonts: ReadonlyArray<{ family: string; style: string }>,
+): Record<string, { family: string; style: string }> {
+	const out: Record<string, { family: string; style: string }> = {};
+	for (const f of fonts) {
+		const k = `${f.family}|${f.style}`;
+		const alt = plan.fallbackFor?.[k];
+		if (alt) out[k] = alt;
+	}
+	return out;
+}

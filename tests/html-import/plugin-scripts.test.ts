@@ -836,6 +836,60 @@ describe("BUILD_CHUNK_SCRIPT", () => {
 		expect(figma.log.filter((l) => l === "loadFont:SF Pro|Regular")).toHaveLength(before);
 	});
 
+	// Found live: with SF Pro timing out, every weight fell back to Inter Regular, so headings and
+	// buttons lost their weight. The planned per-font fallback keeps it.
+	it("a font that fails falls back in its own weight and italic when the plan gives one", async () => {
+		const { figma, host } = setup({ hangingFonts: ["SF Pro|Bold"], failingFonts: ["SF Pro|Semibold Italic"] });
+		const bold = { family: "SF Pro", style: "Bold" };
+		const semi = { family: "SF Pro", style: "Semibold Italic" };
+		const r = await exec(
+			host,
+			BUILD_CHUNK_SCRIPT(
+				chunkPayload(
+					figma,
+					[
+						section(),
+						frame("root", "@c", box(0, 0, 800, 600), { root: true }),
+						text("h", "root", "Title", [run(0, 5, { font: bold })]),
+						text("s", "root", "Note", [run(0, 4, { font: semi })]),
+					],
+					{
+						fonts: [INTER, bold, semi],
+						fontLoadTimeoutMs: 20,
+						fallbackFonts: {
+							"SF Pro|Bold": { family: "Inter", style: "Bold" },
+							"SF Pro|Semibold Italic": { family: "Inter", style: "Semi Bold Italic" },
+						},
+					},
+				),
+			),
+		);
+		expect(r.errors).toEqual([]);
+		const fontsOf = (name: string) =>
+			(figma.byName(name) as MockNode).ranges.filter((x) => x.method === "fontName").map((x) => `${x.v.family} ${x.v.style}`);
+		expect(fontsOf("h")).toEqual(["Inter Bold"]);
+		expect(fontsOf("s")).toEqual(["Inter Semi Bold Italic"]);
+		expect(r.fontsFailed).toHaveProperty(["SF Pro Bold"]);
+	});
+
+	it("a planned fallback that also fails drops to the general fallback font", async () => {
+		const { figma, host } = setup({ failingFonts: ["SF Pro|Bold", "Inter|Bold"] });
+		const bold = { family: "SF Pro", style: "Bold" };
+		const r = await exec(
+			host,
+			BUILD_CHUNK_SCRIPT(
+				chunkPayload(
+					figma,
+					[section(), frame("root", "@c", box(0, 0, 800, 600), { root: true }), text("h", "root", "Title", [run(0, 5, { font: bold })])],
+					{ fonts: [INTER, bold], fallbackFonts: { "SF Pro|Bold": { family: "Inter", style: "Bold" } } },
+				),
+			),
+		);
+		expect(r.errors).toEqual([]);
+		const h = figma.byName("h") as MockNode;
+		expect(h.ranges.filter((x) => x.method === "fontName").map((x) => x.v.style)).toEqual(["Regular"]);
+	});
+
 	it("never sends DASHED, and a throwing effect setter leaves the text node in place with PROP_FAILED:effects", async () => {
 		const { figma, host } = setup({
 			throwOnSet: [{ prop: "effects", name: "shadowed" }],

@@ -62,6 +62,12 @@ export interface FontPlan {
 	used: Array<{ family: string; style: string; count: number }>;
 	/** The fallback font the builder loads when a font fails (spec §9 step 6). */
 	fallback: { family: string; style: string };
+	/**
+	 * Per planned font (`family|style`), the fallback family's style nearest in weight and
+	 * italic, so a font that fails to load in Figma keeps its weight instead of dropping to
+	 * the fallback's Regular. Missing when the fallback family isn't installed.
+	 */
+	fallbackFor: Record<string, { family: string; style: string }>;
 }
 
 export interface FontPlanOptions {
@@ -519,6 +525,13 @@ export function planFonts(
 	const fbStyles = index.byKey.get(familyKey(fallbackFamily))?.styles ?? [];
 	const fbStyle =
 		pickStyle(fbStyles, { weight: 400, italic: false })?.style ?? "Regular";
+	const fallbackFor: Record<string, { family: string; style: string }> = {};
+	for (const c of byKey.values()) {
+		const k = `${c.family}|${c.style}`;
+		if (fallbackFor[k] || familyKey(c.family) === familyKey(fallbackFamily)) continue;
+		const picked = pickStyle(fbStyles, parseStyleName(c.style));
+		if (picked) fallbackFor[k] = { family: fallbackFamily, style: picked.style };
+	}
 	return {
 		byKey,
 		substitutions: [...subs.values()]
@@ -528,6 +541,7 @@ export function planFonts(
 			.sort((a, b) => b.count - a.count)
 			.slice(0, LIST_MAX),
 		fallback: { family: fallbackFamily, style: fbStyle },
+		fallbackFor,
 	};
 }
 

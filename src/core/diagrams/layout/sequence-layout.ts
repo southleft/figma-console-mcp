@@ -182,7 +182,8 @@ export interface SequenceLayout extends Drawing {
 
 const CAP_OF: Readonly<Record<"none" | "filled" | "open" | "cross", Cap>> = {
 	none: "NONE",
-	filled: "TRIANGLE_FILLED",
+	// ARROW_EQUILATERAL is FigJam's forward filled arrowhead; TRIANGLE_FILLED draws pointing back at the line.
+	filled: "ARROW_EQUILATERAL",
 	open: "ARROW_LINES",
 	cross: "NONE",
 };
