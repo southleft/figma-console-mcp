@@ -151,7 +151,7 @@ src/apps/shared/
 
 1. **TypeScript** compiles `server.ts` to `dist/apps/<app-name>/server.js`
 2. **Vite** bundles the UI into a single self-contained `dist/apps/<app-name>/mcp-app.html`
-3. Local Mode reads that file from disk; Cloud Mode bundles it into the Worker as text (`npm run deploy` builds the apps first)
+3. Local Mode reads that file from disk; Cloud Mode bundles it into the Worker as text (`wrangler.jsonc` runs `build:apps` before every bundle)
 4. The client renders the HTML when the launcher tool is called
 
 Apps use the official [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps) SDK for lifecycle, host theming and communication with the server and the client.
