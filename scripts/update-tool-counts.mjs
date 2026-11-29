@@ -101,7 +101,8 @@ function detectCloud() {
   }
   const block = src.slice(blockStart, blockEnd);
   const importOf = new Map();
-  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*"\.\/(core\/[^"]+)\.js"/g)) {
+  // ./core modules, and ./apps for the MCP Apps' Cloud registration.
+  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*"\.\/((?:core|apps)\/[^"]+)\.js"/g)) {
     for (const name of m[1].split(",").map((x) => x.trim()).filter(Boolean)) {
       importOf.set(name, join(ROOT, "src", m[2] + ".ts"));
     }
@@ -110,7 +111,7 @@ function detectCloud() {
   const files = new Set();
   for (const fn of called) {
     const f = importOf.get(fn);
-    if (!f) throw new Error(`detectCloud: ${fn}() is called in /mcp but not imported from ./core — update the parser`);
+    if (!f) throw new Error(`detectCloud: ${fn}() is called in /mcp but not imported from ./core or ./apps — update the parser`);
     files.add(f);
   }
   // Step 3. A registered module may register more tools through register*()

@@ -181,7 +181,7 @@ Neither approach is universally better. A script is flexible and handles one-off
 | **Runs where** | Hosted by Figma | Your machine (`npx` or a git clone), Southleft's hosted Cloud Mode, or your own Cloudflare deployment |
 | **Connection to Figma** | Figma's service | Desktop Bridge plugin over WebSocket, plus the Figma REST API |
 | **Authentication** | OAuth | Personal access token; OAuth for the hosted remote endpoints |
-| **Web AI clients** | Any client that supports remote MCP servers | Cloud Mode: Yes (124 tools) after pairing the Desktop Bridge plugin |
+| **Web AI clients** | Any client that supports remote MCP servers | Cloud Mode: Yes (127 tools) after pairing the Desktop Bridge plugin |
 | **Source code** | Operated by Figma | Open source (MIT), self-hostable |
 
 For Figma's current plan requirements and usage limits, see [Figma's documentation](https://developers.figma.com/docs/figma-mcp-server/). Figma Console MCP is free. It calls the Figma REST API with your own token, so Figma's REST API rate limits apply.

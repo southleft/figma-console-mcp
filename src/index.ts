@@ -139,7 +139,7 @@ async function serveSSEWithToken(request: Request, env: Env, ctx: ExecutionConte
  */
 // Server version reported by figma_diagnose in both cloud endpoints.
 // scripts/release.sh keeps this current (it rewrites every `version: "x.y.z"` here).
-const cloudBuild = { version: "2.3.3" };
+const cloudBuild = { version: "2.4.0" };
 
 /**
  * v1 McpServer whose registerTool/tool stamp every tool's response and thrown
@@ -158,7 +158,7 @@ export class FigmaConsoleMCPv3 extends McpAgent {
 	server = (() => {
 		return new McpServer({
 			name: "Figma Console MCP",
-			version: "2.3.3",
+			version: "2.4.0",
 		});
 	})();
 
@@ -1306,7 +1306,7 @@ export default {
 
 			const statelessServer = new McpServer({
 				name: "Figma Console MCP",
-				version: "2.3.3",
+				version: "2.4.0",
 			});
 
 			// ================================================================
@@ -2306,7 +2306,7 @@ export default {
 				JSON.stringify({
 					status: "healthy",
 					service: "Figma Console MCP",
-					version: "2.3.3",
+					version: "2.4.0",
 					endpoints: {
 						mcp: ["/sse", "/mcp"],
 						oauth_mcp_spec: ["/.well-known/oauth-authorization-server", "/authorize", "/token", "/oauth/register"],
@@ -2351,7 +2351,7 @@ export default {
 	// Local count and the data-mode="cloud" Cloud count). Remote has no count:
 	// it is the same hosted endpoint before pairing, so it is described, not counted.
 	if (url.pathname === "/") {
-		const landing = { version: "2.3.3" };
+		const landing = { version: "2.4.0" };
 		return new Response(
 			`<!DOCTYPE html>
 <html lang="en">
@@ -3439,7 +3439,7 @@ All values are bound to space/* tokens.</code></pre>
 					</div>
 					<div class="mode">
 						<h3>Cloud</h3>
-						<p class="count"><span data-mode="cloud">124</span><span class="unit">tools</span></p>
+						<p class="count"><span data-mode="cloud">127</span><span class="unit">tools</span></p>
 						<p><strong>For web AI clients</strong> such as Claude.ai. Pair the Desktop Bridge plugin with a code and keep write access.</p>
 					</div>
 					<div class="mode">

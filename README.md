@@ -8,7 +8,7 @@
 
 > **Your design system as an API.** A design-system-focused Model Context Protocol server for Figma. It works in both directions (Figma ⇄ code), **writes to Figma**, and runs **deterministic checks** for design-code parity, accessibility, and design-system health. It hands the AI exact tokens, variants, bindings, and states as structured data rather than prescribing a framework or house style, so generated code follows your team's own stack and conventions.
 
-> **🆕 v2.3: FigJam diagrams, Code Connect and web page import (latest v2.3.3):** Draw flowchart, sequence, state, ER, gantt and architecture diagrams from Mermaid as native FigJam shapes, redraw them in place and read them back. Generate Code Connect from your repo's real component props, map instances to code and audit drift in CI. Import web pages and HTML as editable layers bound to your tokens. No plugin re-import. [See what's new →](CHANGELOG.md#233---2026-11-29)
+> **🆕 v2.4: MCP Apps you can act on:** Browse and download your design tokens, and audit design system health with one-click Ask to fix and Open in Figma, inside the chat, in your client's light or dark theme. Share tokens or findings with the AI, and use the apps in Cloud Mode too. On by default for clients that can render apps. No plugin re-import. [See what's new →](CHANGELOG.md#240---2026-11-29)
 
 ## What is this?
 
@@ -66,9 +66,9 @@ Figma Console MCP connects AI assistants (like Claude) to Figma, enabling:
 | Code Connect: publish through your repo's CLI | ✅ | ❌ (generate, map and audit from files you pass) | ❌ |
 | Desktop Bridge plugin | ✅ | ✅ | ❌ |
 | Requires Node.js | Yes | **No** | No |
-| **Total tools available** | **158** | **124** after pairing | Read-only subset |
+| **Total tools available** | **158** | **127** after pairing | Read-only subset |
 
-> **Bottom line:** Remote SSE is **read-only** until you pair the plugin. **Cloud Mode** unlocks write access (124 tools) from web AI clients without Node.js. NPX/Local Git gives the full 158 tools with real-time monitoring.
+> **Bottom line:** Remote SSE is **read-only** until you pair the plugin. **Cloud Mode** unlocks write access (127 tools) from web AI clients without Node.js. NPX/Local Git gives the full 158 tools with real-time monitoring.
 
 ---
 
@@ -280,7 +280,7 @@ Ready for design creation? Follow the [NPX Setup](#-npx-setup-recommended) guide
 
 **Best for:** Using Claude.ai, v0, Replit, or Lovable to create and modify Figma designs — no Node.js required.
 
-**What you get:** 124 tools including full write access — design creation, variable management, component instantiation, and all REST API tools. Only real-time monitoring (console logs, selection tracking, document changes) requires Local Mode.
+**What you get:** 127 tools including full write access — design creation, variable management, component instantiation, and all REST API tools. Only real-time monitoring (console logs, selection tracking, document changes) requires Local Mode.
 
 #### Prerequisites
 
@@ -337,7 +337,7 @@ AI Client → Cloud MCP Server → Durable Object Relay → Desktop Bridge Plugi
 | Feature | NPX (Recommended) | Cloud Mode | Local Git | Remote SSE |
 |---------|-------------------|------------|-----------|------------|
 | **Setup time** | ~10 minutes | ~5 minutes | ~15 minutes | ~2 minutes |
-| **Total tools** | **158** | **124** after pairing | **158** (Local Git) | Read-only subset |
+| **Total tools** | **158** | **127** after pairing | **158** (Local Git) | Read-only subset |
 | **Design creation** | ✅ | ✅ | ✅ | ❌ |
 | **Variable management** | ✅ | ✅ | ✅ | ❌ |
 | **Component instantiation** | ✅ | ✅ | ✅ | ❌ |
@@ -992,9 +992,10 @@ The two servers are complementary, and both can run in the same MCP client.
 
 ## 🛤️ Roadmap
 
-**Current Status:** v2.3.3 (Stable). v2.3.1 made every Figma team-library call give up with a clear message instead of hanging; v2.3.2 makes the library tools say when a file is a FigJam board or Slides deck, and `figma_list_open_files` report each file's type; v2.3.3 fixes what live testing found in diagrams, web page import and Code Connect, and keeps a pinned file's commands from running in another file. v2.3 adds FigJam diagrams from Mermaid or JSON (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`), Code Connect from your repo's real components (generate, map, audit, and CLI preview/publish/unpublish), and web page and HTML import as token-bound layers (`figma_import_html`). v2.2 added icons, images and assets for design systems: `figma_import_svg` (icon components, variant sets from file names, token binding, updates in place that keep instance overrides), `figma_import_image`, and `figma_export_assets` (renders, code-ready icon SVGs, original images). v2.1 completed extended collections, made write tools report refusals as errors, and made library analytics actionable. Built on v2.0: MCP SDK v2 (protocol 2026-07-28) with Skills, Tasks and confirmation prompts; toolsets (~9k tokens of tool definitions per message instead of ~60k); design-system adherence tools. **158 tools** (Local) / **124 tools** (Cloud) / read-only subset (Remote). Earlier releases are listed below and in the [CHANGELOG](CHANGELOG.md).
+**Current Status:** v2.4.0 (Stable). v2.4 brings the MCP Apps up to date: the Token Browser and Design System Dashboard open again, follow the chat's theme, offer Ask to fix, Open in Figma, sharing with the chat and token downloads, and work in Cloud Mode. v2.3.1 made every Figma team-library call give up with a clear message instead of hanging; v2.3.2 makes the library tools say when a file is a FigJam board or Slides deck, and `figma_list_open_files` report each file's type; v2.3.3 fixes what live testing found in diagrams, web page import and Code Connect, and keeps a pinned file's commands from running in another file. v2.3 adds FigJam diagrams from Mermaid or JSON (`figjam_generate_diagram`, `figjam_replace_diagram`, `figjam_read_diagram`), Code Connect from your repo's real components (generate, map, audit, and CLI preview/publish/unpublish), and web page and HTML import as token-bound layers (`figma_import_html`). v2.2 added icons, images and assets for design systems: `figma_import_svg` (icon components, variant sets from file names, token binding, updates in place that keep instance overrides), `figma_import_image`, and `figma_export_assets` (renders, code-ready icon SVGs, original images). v2.1 completed extended collections, made write tools report refusals as errors, and made library analytics actionable. Built on v2.0: MCP SDK v2 (protocol 2026-07-28) with Skills, Tasks and confirmation prompts; toolsets (~9k tokens of tool definitions per message instead of ~60k); design-system adherence tools. **158 tools** (Local) / **127 tools** (Cloud) / read-only subset (Remote). Earlier releases are listed below and in the [CHANGELOG](CHANGELOG.md).
 
 **Recent Releases:**
+- [x] **v2.4.0** - MCP Apps catch up with the MCP Apps extension. The apps open again (their tools were hidden by toolsets since 2.0) and are on by default for clients that can render them. The dashboard adds Ask to fix and Open in Figma; both apps share selections with the chat, follow light and dark themes, and go full screen; the Token Browser downloads DTCG, CSS, Tailwind, SCSS, TypeScript or JSON. Both apps and `figma_audit_design_system_report` now run in Cloud Mode. Audits of a non-active file count its components. No plugin re-import.
 - [x] **v2.3.3** - A pinned file that disconnects holds its commands instead of sending them to another file, and `figma_navigate` to an unconnected file is an error. Diagram builds no longer stall, parallel diagrams don't overlap, and filled arrowheads point forward. Web page import no longer hangs on SF Pro and keeps font weights when a font fails. Code Connect maps `titleText` → `title` and renders unmapped instances as valid JSX. No plugin re-import.
 - [x] **v2.3.2** - Library tools in FigJam or Slides files say to use a Design file instead of blaming the Figma build or crashing; `figma_list_open_files` reports each file's `editorType` with real `/board/` and `/slides/` URLs. No plugin re-import.
 - [x] **v2.3.1** - Team-library calls (`figma_get_library_variables`, `figma_import_library_variable`, `figma_import_svg` color variables, `figma_import_html` library tokens) time out with a clear message instead of hanging when Figma's library service stops answering. No plugin re-import.
