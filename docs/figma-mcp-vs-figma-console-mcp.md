@@ -118,7 +118,7 @@ Rule-based checks that return the same result for the same input, so they can ga
 - `figma_export_tokens` writes Figma variables to 10 formats: DTCG JSON (legacy or 2025.10 dialect), CSS custom properties, Tailwind v4 and v3, SCSS, TypeScript, flat and nested JSON, Style Dictionary v3, and Tokens Studio.
 - `figma_import_tokens` applies DTCG JSON back to Figma: value updates, new collections and variables, renames matched by the Figma variable ID stored in `$extensions`, alias writes, and deletes only under `strategy: "replace"`.
 - Export refuses to overwrite a token file generated from a different Figma file, or one that would lose tokens the export doesn't manage.
-- Tokens that alias another library (a theme on a shared primitives library) export with their references resolved, per mode: DTCG includes the library tokens as flagged sets, and CSS, Tailwind and the other formats get the values. Import never creates library tokens.
+- Tokens that alias another library (a theme on a shared primitives library) export with their references resolved through the Desktop Bridge, per mode: DTCG includes the library tokens as flagged sets, and CSS, Tailwind and the other formats get the values. Import never creates or changes library tokens.
 
 ### Variables on any Figma plan
 

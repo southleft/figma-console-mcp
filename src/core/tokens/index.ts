@@ -107,7 +107,6 @@ export {
   isLibrarySet,
   withoutLibrarySets,
   inlineLibraryReferences,
-  adoptLibraryAliases,
   canonicalizeLibraryReferences,
   resolveLibraryAliases,
   documentForFormat,

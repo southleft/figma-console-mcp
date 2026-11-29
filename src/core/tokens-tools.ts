@@ -52,7 +52,6 @@ import {
 	countOverrides,
 } from "./extended-collections.js";
 import {
-	adoptLibraryAliases,
 	canonicalizeLibraryReferences,
 	documentForFormat,
 	fetchLibraryVariables,
@@ -403,8 +402,9 @@ async function handleExport(
 		...libraryWarnings,
 		...warnings,
 	];
-	// DTCG carries library collections as flagged sets; every other format
-	// (and DTCG split per mode) gets the referenced values written in place.
+	// Single-file DTCG carries library collections as flagged sets, DTCG split
+	// per mode keeps opaque library references, and every other format gets
+	// the referenced values written in place (library-variables.ts).
 	const documentFor = (format: string, splitByMode?: boolean): typeof document =>
 		documentForFormat(document, format, { splitByMode });
 	if (
@@ -677,18 +677,12 @@ async function handleImport(
 	// 3. Parse each input file to a TokenDocument.
 	const documents: TokenDocument[] = [];
 	const parseWarnings: string[] = [];
-	const detectedFormats = new Set<string>();
-	// Sets that came from value-only files (CSS, SCSS, Tailwind, plain JSON).
-	const valueOnlySets = new Set<string>();
+
 	for (const file of inputFiles) {
 		const parseResult = parseTokenPayload(args.format ?? "auto", {
 			payload: file.content,
 			sourcePath: file.path,
 		});
-		detectedFormats.add(parseResult.detectedFormat);
-		if (parseResult.detectedFormat !== "dtcg" && parseResult.detectedFormat !== "tokens-studio") {
-			for (const set of parseResult.document.sets) valueOnlySets.add(set.name);
-		}
 		documents.push(parseResult.document);
 		parseWarnings.push(...parseResult.warnings);
 	}
@@ -737,38 +731,26 @@ async function handleImport(
 		figmaFileKey: fileKey,
 		mcpVersion: MCP_VERSION,
 	});
-	// Value-only formats (CSS, SCSS, Tailwind, plain JSON) hold a library's
-	// value where Figma holds the alias: keep the alias when the value matches
-	// (or can't be checked). DTCG and Tokens Studio carry references, so a
-	// hard-coded value there is a deliberate change and is applied.
 	let codeDoc = merged;
-	if (valueOnlySets.size > 0) {
-		const adoption = adoptLibraryAliases(merged, figmaDoc, { keepUnverifiable: true, onlySets: valueOnlySets });
-		codeDoc = adoption.doc;
-		if (adoption.adopted > 0) {
-			parseWarnings.push(
-				`${adoption.adopted} value${adoption.adopted === 1 ? "" : "s"} in the token file match${adoption.adopted === 1 ? "es" : ""} what Figma's alias${adoption.adopted === 1 ? "" : "es"} into another library resolve${adoption.adopted === 1 ? "s" : ""} to, so ${adoption.adopted === 1 ? "that alias is" : "those aliases are"} kept.`,
-			);
-		}
-		if (adoption.unverified > 0) {
-			parseWarnings.push(
-				`${adoption.unverified} Figma alias${adoption.unverified === 1 ? "" : "es"} into another library ${adoption.unverified === 1 ? "was" : "were"} kept unchanged: the library couldn't be read, so the file's value couldn't be checked against ${adoption.unverified === 1 ? "it" : "them"}.`,
-			);
-		}
-	}
 	// Compare references into libraries by the library variable they point
 	// at, however the file wrote them (a library set path, a differently
 	// tagged path from a scoped export, or the opaque form older exports use).
 	codeDoc = canonicalizeLibraryReferences(codeDoc, figmaDoc);
-	const figmaPlanDoc = canonicalizeLibraryReferences(figmaDoc);
+	// Everything after this point works on LOCAL sets only. References into
+	// libraries are in the {__library:<id>} form, which the alias resolver
+	// maps straight to the library variable; keeping library sets in its
+	// lookups would let a new local collection named like a library one
+	// (primitives brought in-house) resolve to the library's variables.
+	const figmaPlanDoc = withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc));
 
 	// 6. Compute the diff plan. Library sets are references, never import targets.
-	const diff = computeDiffPlan(withoutLibrarySets(figmaPlanDoc), withoutLibrarySets(codeDoc));
+	const codeLocal = withoutLibrarySets(codeDoc);
+	const diff = computeDiffPlan(figmaPlanDoc, codeLocal);
 
 	// Scope deletes to collections the token files actually contain (#122).
 	// A token file that only covers "Colors" says nothing about "Spacing", so
 	// replace must not read it as "delete every Spacing variable".
-	const inputSetNames = new Set(withoutLibrarySets(codeDoc).sets.map((set) => set.name));
+	const inputSetNames = new Set(codeLocal.sets.map((set) => set.name));
 	const outOfScopeDeletes = diff.toDelete.filter(
 		(e) => !inputSetNames.has(e.path.split("::")[0]),
 	);
@@ -863,8 +845,8 @@ async function handleImport(
 		// phase so later alias resolutions see freshly-created variable IDs.
 		const createdIdByKey = new Map<string, string>();
 		const resolveAliasId = makeAliasIdResolver(
-			figmaDoc,
-			codeDoc,
+			figmaPlanDoc,
+			codeLocal,
 			toCreateKeys,
 			createdIdByKey,
 		);
@@ -876,7 +858,7 @@ async function handleImport(
 		if (diff.toCreate.length > 0) {
 			const createPlan = buildCreatePlan(
 				diff.toCreate,
-				codeDoc,
+				codeLocal,
 				figmaPayload,
 				resolveAliasId,
 				parseWarnings,
@@ -912,8 +894,8 @@ async function handleImport(
 			}));
 			const updates = buildUpdatePayloads(
 				[...renameEntries, ...diff.toUpdate],
-				figmaDoc,
-				codeDoc,
+				figmaPlanDoc,
+				codeLocal,
 				collectionModeMap,
 				parseWarnings,
 				resolveAliasId,
@@ -947,7 +929,7 @@ async function handleImport(
 			const deleteResult = await applyDeletes(
 				connector,
 				diff.toDelete,
-				figmaDoc,
+				figmaPlanDoc,
 			);
 			acc.deleted += deleteResult.deleted;
 			acc.failed += deleteResult.failed;
@@ -1039,7 +1021,7 @@ async function handleImport(
 										: `${diff.toDelete.length} Figma-only token(s) preserved (merge strategy). Use strategy: "replace" to delete them, or figma_delete_variable manually.`
 								: undefined,
 						inputFileCount: inputFiles.length,
-						parsedSetCount: withoutLibrarySets(codeDoc).sets.length,
+						parsedSetCount: codeLocal.sets.length,
 						parsedTokenCount,
 						diff: slimDiff,
 						applyResult: applyResult

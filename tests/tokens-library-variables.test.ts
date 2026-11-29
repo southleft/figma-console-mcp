@@ -7,7 +7,6 @@
  */
 import { computeDiffPlan, findUnmanagedTokenLoss, makeAliasIdResolver } from "../src/core/tokens-tools";
 import {
-	adoptLibraryAliases,
 	canonicalizeLibraryReferences,
 	convertFigmaVariablesToDocument,
 	documentForFormat,
@@ -134,21 +133,6 @@ describe("import", () => {
 		expect(resolve("{base-color-bbbbbb.coral.8}")).toEqual({ id: "VariableID:bbb/1:1" });
 	});
 
-	it("keeps Figma's library alias when the file has the same value, and keeps a real edit", () => {
-		const { doc: inlined } = inlineLibraryReferences(doc());
-		const theme = inlined.sets.find((s) => s.name === "theme")!;
-		const edited = {
-			...inlined,
-			sets: [{ ...theme, tokens: theme.tokens.map((t) => (t.path.join("/") === "fg/muted" ? { ...t, values: { ...t.values, Light: { literal: "#123456" } } } : t)) }],
-		};
-		const { doc: adopted, adopted: n } = adoptLibraryAliases(edited, figmaDoc);
-		const tok = (p: string) => adopted.sets[0].tokens.find((t) => t.path.join("/") === p)!;
-		// Adopted in the canonical form import compares by.
-		expect(tok("fg/accent").values.Light.reference).toBe("{__library:VariableID:aaa/1:1}");
-		expect(tok("fg/accent").values.Dark.reference).toBe("{__library:VariableID:bbb/1:1}");
-		expect(tok("fg/muted").values.Light).toEqual({ literal: "#123456" });
-		expect(n).toBe(2);
-	});
 });
 
 describe("fetchLibraryVariables", () => {
@@ -228,18 +212,6 @@ describe("review fixes", () => {
 		expect(findUnmanagedTokenLoss(withLib, withoutLib, ids)).toBeNull();
 	});
 
-	it("value-only files keep an alias they can't verify; matching is never applied to DTCG", () => {
-		const figmaUnfetched = convertFigmaVariablesToDocument(local, {}).document; // library read failed
-		const theme = figmaUnfetched.sets.find((s) => s.name === "theme")!;
-		const code = { ...figmaUnfetched, sets: [{ ...theme, tokens: theme.tokens.map((t) => ({ ...t, values: { Light: { literal: "#000000" }, Dark: t.values.Dark } })) }] };
-		const kept = adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true });
-		expect(kept.unverified).toBe(3);
-		expect(kept.doc.sets[0].tokens[0].values.Light.reference).toMatch(/^\{__library:/);
-		const notKept = adoptLibraryAliases(code, figmaUnfetched);
-		expect(notKept.unverified).toBe(0);
-		expect(notKept.doc.sets[0].tokens[0].values.Light).toEqual({ literal: "#000000" });
-	});
-
 	it("reads each level of the library walk in parallel", async () => {
 		let code = "";
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
@@ -276,46 +248,115 @@ describe("second review fixes", () => {
 		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
 	});
 
-	it("a value-only re-import with matched library values plans no updates", () => {
-		const figmaDoc = doc();
-		// What a value-only file holds: plain values (a composed color as the color it renders).
-		const inlined = inlineLibraryReferences(figmaDoc).doc;
-		const css = {
-			...inlined,
-			sets: inlined.sets.map((s) => ({
-				...s,
-				tokens: s.tokens.map((t) => ({
-					...t,
-					values: Object.fromEntries(Object.entries(t.values).map(([m, v]) => [m, v.composed ? { literal: v.literal } : v])),
-				})),
-			})),
-		};
-		const { doc: adopted } = adoptLibraryAliases(css, figmaDoc, { keepUnverifiable: true });
-		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(adopted)));
-		expect(diff.toUpdate).toEqual([]);
-	});
-
-	it("matches a composed library color by what it renders as", () => {
-		const figmaDoc = doc();
-		const css = inlineLibraryReferences(figmaDoc).doc;
-		const theme = css.sets.find((s) => s.name === "theme")!;
-		const flat = { ...css, sets: [{ ...theme, tokens: theme.tokens.map((t) => (t.path.join("/") === "bg/overlay" ? { ...t, values: { ...t.values, Light: { literal: t.values.Light.literal } } } : t)) }] };
-		const { doc: adopted } = adoptLibraryAliases(flat, figmaDoc);
-		const overlay = adopted.sets[0].tokens.find((t) => t.path.join("/") === "bg/overlay")!;
-		expect(overlay.values.Light.composed?.color).toEqual({ reference: "{__library:VariableID:aaa/1:1}" });
-	});
-
-	it("applies matching only to the sets a value-only file supplied", () => {
-		const figmaUnfetched = convertFigmaVariablesToDocument(local, {}).document;
-		const theme = figmaUnfetched.sets.find((s) => s.name === "theme")!;
-		const code = { ...figmaUnfetched, sets: [{ ...theme, tokens: theme.tokens.map((t) => ({ ...t, values: { Light: { literal: "#000000" }, Dark: t.values.Dark } })) }] };
-		expect(adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true, onlySets: new Set(["other"]) }).unverified).toBe(0);
-		expect(adoptLibraryAliases(code, figmaUnfetched, { keepUnverifiable: true, onlySets: new Set(["theme"]) }).unverified).toBe(3);
-	});
-
 	it("reports variables whose collection couldn't be read as missing", async () => {
 		let code = "";
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
 		expect(code).toMatch(/readCollections\.has\(v\.variableCollectionId\)\) missing\.push/);
+	});
+});
+
+// From the independent reviews (import safety, export correctness).
+describe("independent review fixes", () => {
+	// Figma side as import sees it: local variables plus the library, read live.
+	const figmaWithLib = () => doc();
+
+	it("a new local collection named like a library collection gets its own aliases, not the library's", () => {
+		// Untagged library collection "Primitives" in Figma; the file brings primitives in-house.
+		const lib: LibraryVariables = {
+			collections: [{ ...library.collections[0], name: "Primitives" }],
+			variables: library.variables.slice(0, 3),
+			missing: [],
+			truncated: false,
+		};
+		const figmaDoc = convertFigmaVariablesToDocument(withLibraryVariables(local, lib), {}).document;
+		const fileDoc = parseDtcg({
+			payload: JSON.stringify({
+				primitives: { $extensions: { "figma-console-mcp": { originalName: "Primitives" } }, coral: { "8": { $type: "color", $value: "#7E2011" } } },
+				brand: { $extensions: { "figma-console-mcp": { originalName: "Brand" } }, accent: { $type: "color", $value: "{primitives.coral.8}" } },
+			}),
+		}).document;
+		const code = canonicalizeLibraryReferences(fileDoc, figmaDoc);
+		const resolve = makeAliasIdResolver(
+			withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)),
+			withoutLibrarySets(code),
+			new Set(["Primitives::coral.8"]),
+			new Map(),
+		);
+		expect(resolve("{primitives.coral.8}")).toEqual({ pending: "Primitives::coral.8" });
+	});
+
+	const splitExport = () => {
+		const files = format(documentForFormat(figmaWithLib(), "dtcg", { splitByMode: true }), { target: { format: "dtcg", splitByMode: true } }).files;
+		const parsed = files.map((f) => parseDtcg({ payload: f.content, sourcePath: f.path }).document);
+		const byName = new Map<string, any>();
+		for (const set of parsed.flatMap((p) => p.sets)) {
+			const prev = byName.get(set.name);
+			byName.set(set.name, prev ? { ...prev, modes: [...prev.modes, ...set.modes], tokens: prev.tokens.map((t: any) => ({ ...t, values: { ...t.values, ...set.tokens.find((u: any) => u.path.join(".") === t.path.join("."))?.values } })) } : set);
+		}
+		return { files, code: { ...parsed[0], sets: [...byName.values()] } };
+	};
+
+	it("split-by-mode DTCG has no library set paths anywhere, $extensions included", () => {
+		const all = splitExport().files.map((f) => f.content).join("\n");
+		expect(all).not.toMatch(/\{base-color-/);
+		expect(all).toMatch(/__library:VariableID:aaa\/1:1/);
+	});
+
+	it("re-importing a split export plans nothing even when the library can't be read", () => {
+		const figmaNoLib = convertFigmaVariablesToDocument(local, {}).document; // library read failed
+		const { code } = splitExport();
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaNoLib)), withoutLibrarySets(canonicalizeLibraryReferences(code, figmaNoLib)));
+		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
+	});
+
+	it("a split export doesn't retarget to a local collection that later took the library's set name", () => {
+		const { code } = splitExport();
+		// Later: the file gained a local "base/color (aaaaaa)"-slug collection with the same path.
+		const laterLocal = {
+			...local,
+			collections: [...local.collections, { id: "VariableCollectionId:7:0", name: "base/color (aaaaaa)", modes: [{ modeId: "7:0", name: "Default" }], variableIds: ["VariableID:7:1"] }],
+			variables: [...local.variables, { id: "VariableID:7:1", name: "coral/8", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:7:0", valuesByMode: { "7:0": hex(0, 0, 0) } }],
+		};
+		const figmaLater = convertFigmaVariablesToDocument(withLibraryVariables(laterLocal, library), {}).document;
+		const codeLocal = withoutLibrarySets(canonicalizeLibraryReferences(code, figmaLater));
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaLater)), codeLocal);
+		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
+		const resolve = makeAliasIdResolver(withoutLibrarySets(canonicalizeLibraryReferences(figmaLater)), codeLocal, new Set(), new Map());
+		const overlay = codeLocal.sets.find((s) => s.name === "theme")!.tokens.find((t) => t.path.join(".") === "bg.overlay")!;
+		const colorRef = (overlay.values.Light.composed!.color as { reference: string }).reference;
+		expect(resolve(colorRef)).toEqual({ id: "VariableID:aaa/1:1" });
+	});
+
+	const withComposed = (opacityId: string) => ({
+		...local,
+		variables: [
+			...local.variables.filter((v) => v.name !== "bg/overlay"),
+			{ id: "VariableID:1:3", name: "bg/overlay", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:1:0", valuesByMode: { "1:0": { color: alias("VariableID:aaa/1:1"), opacity: alias(opacityId) }, "1:1": hex(0, 0, 0) } },
+		],
+	});
+
+	it("a composed color whose opacity can't be read is skipped, not written as the opaque color", () => {
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(withComposed("VariableID:gone/9:9"), library), {}).document;
+		const css = format(inlineLibraryReferences(d).doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).not.toMatch(/--bg-overlay: #7E2011;/);
+		expect(css).toMatch(/bg-overlay: skipped/);
+	});
+
+	it("a library variable that is itself an unresolvable composed color is skipped too", () => {
+		const scrimLib: LibraryVariables = {
+			...library,
+			variables: [
+				...library.variables,
+				{ id: "VariableID:aaa/1:9", name: "scrim", key: "k9", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:aaa/1:0", valuesByMode: { "2:0": { color: alias("VariableID:aaa/1:1"), opacity: alias("VariableID:gone/9:9") } }, remote: true },
+			],
+		};
+		const withScrim = {
+			...local,
+			variables: [...local.variables, { id: "VariableID:1:4", name: "bg/scrim", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:1:0", valuesByMode: { "1:0": alias("VariableID:aaa/1:9"), "1:1": hex(0, 0, 0) } }],
+		};
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(withScrim, scrimLib), {}).document;
+		const css = format(inlineLibraryReferences(d).doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).not.toMatch(/--bg-scrim: #7E2011;/);
+		expect(css).toMatch(/bg-scrim: skipped/);
 	});
 });

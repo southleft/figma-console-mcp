@@ -109,7 +109,7 @@ export const ExportTokensInputSchema = z.object({
     .enum(["include", "skip"])
     .optional()
     .describe(
-      "Variables from other libraries that this file's variables alias into (e.g. a primitives library behind a theme). 'include' (default): read them through the Desktop Bridge so references resolve — DTCG output carries them as library-flagged sets (never created on import); other formats write the referenced value per mode. 'skip': leave them unresolved (DTCG keeps an opaque library reference; other formats skip those tokens).",
+      "Variables from other libraries that this file's variables alias into (e.g. a primitives library behind a theme). 'include' (default): read them through the Desktop Bridge so references resolve — single-file DTCG carries them as library-flagged sets (never created on import), DTCG with splitByMode keeps opaque library references, and other formats write the referenced value per mode. 'skip': leave them unresolved (DTCG keeps an opaque library reference; other formats skip those tokens). If the read fails, the export behaves as 'skip' and says so in warnings.",
     ),
   splitByMode: z
     .boolean()

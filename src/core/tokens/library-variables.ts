@@ -18,8 +18,7 @@
 import type { IFigmaConnector } from "../figma-connector.js";
 import { buildTokenLookup, slugifySetName } from "./alias-resolver.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
-import { canonicalizeTokenValueForComparison } from "./dialect.js";
-import type { TokenDocument, TokenSet, TokenValue } from "./types.js";
+import type { Token, TokenDocument, TokenSet, TokenValue } from "./types.js";
 
 /** Stop following chains past this many library variables (a guard, not a limit real files reach). */
 export const LIBRARY_VARIABLE_LIMIT = 10000;
@@ -221,24 +220,40 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 			const values: Record<string, TokenValue> = {};
 			for (const [mode, value] of Object.entries(token.values)) {
 				let next = value;
-				if (value.reference && lib.isLibraryRef(value.reference)) {
-					next = replace(value.reference, mode);
-				} else if (value.composed) {
+				if (value.composed) {
+					// Composed first: a composed value may also carry a top-level
+					// reference (the converter's fallback when it couldn't resolve).
 					const c = value.composed;
 					const colorRef = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? c.color.reference : null;
 					const opacityRef = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? c.opacity.reference : null;
-					if (colorRef || opacityRef) {
-						const color = colorRef ? replace(colorRef, mode) : null;
-						const opacity = opacityRef ? replace(opacityRef, mode) : null;
-						next = {
-							...value,
-							composed: {
-								...c,
-								...(color ? { color: color.literal !== undefined ? { literal: String(color.literal) } : { reference: color.reference! } } : {}),
-								...(opacity ? { opacity: typeof opacity.literal === "number" ? { literal: opacity.literal } : { reference: opacity.reference ?? lib.sentinel(opacityRef!) } } : {}),
-							},
-						};
+					// A part already in the opaque form points at a library variable
+					// that couldn't be read: the color can't be written correctly.
+					const opaquePart = [c.color, c.opacity].map((p) => ("reference" in p ? p.reference : "")).find((r) => /^\{?(__library:|unknown)/.test(r));
+					if (opaquePart && (colorRef || opacityRef)) {
+						unresolved++;
+						next = { reference: opaquePart.startsWith("{") ? opaquePart : `{${opaquePart}}` };
+					} else if (colorRef || opacityRef) {
+						const color = colorRef ? lib.resolve(colorRef, mode) : null;
+						const opacity = opacityRef ? lib.resolve(opacityRef, mode) : null;
+						if ((colorRef && !color) || (opacityRef && typeof opacity?.literal !== "number")) {
+							// Writing the color without its opacity would be wrong: skip it.
+							unresolved++;
+							next = { reference: lib.sentinel(colorRef && !color ? colorRef : opacityRef!) };
+						} else {
+							inlined++;
+							const { reference: _fallbackRef, ...rest } = value;
+							next = {
+								...rest,
+								composed: {
+									...c,
+									...(colorRef ? { color: { literal: String(color!.literal) } } : {}),
+									...(opacityRef ? { opacity: { literal: opacity!.literal as number } } : {}),
+								},
+							};
+						}
 					}
+				} else if (value.reference && lib.isLibraryRef(value.reference)) {
+					next = replace(value.reference, mode);
 				}
 				if (next !== value) changed = true;
 				values[mode] = next;
@@ -280,6 +295,10 @@ function libraryContext(doc: TokenDocument) {
 			const modes = setModes.get(e.setName) ?? [];
 			const v = e.token.values[mode] ?? (modes[0] !== undefined ? e.token.values[modes[0]] : undefined) ?? Object.values(e.token.values)[0];
 			if (!v) return null;
+			// A composed color (color at an opacity) renders as its literal; one
+			// the converter couldn't resolve carries no literal and a reference
+			// to just its color part, which would drop the opacity.
+			if (v.composed) return v.literal === undefined ? null : { literal: v.literal, ...(v.rawColor ? { rawColor: v.rawColor } : {}) };
 			if (v.reference) {
 				ref = v.reference;
 				continue;
@@ -311,6 +330,47 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 	if (!doc.sets.some(isLibrarySet) && extra.length === 0) return doc;
 	const lib = libraryContext(extra.length ? { ...doc, sets: [...doc.sets, ...extra] } : doc);
 	const canon = (reference: string): string => (lib.isLibraryRef(reference) ? lib.sentinel(reference) : reference);
+	const canonValue = (value: TokenValue): TokenValue => {
+		if (value.reference && lib.isLibraryRef(value.reference)) return { ...value, reference: canon(value.reference) };
+		if (value.composed) {
+			const c = value.composed;
+			const color = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? { reference: canon(c.color.reference) } : c.color;
+			const opacity = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? { reference: canon(c.opacity.reference) } : c.opacity;
+			const reference = value.reference && lib.isLibraryRef(value.reference) ? canon(value.reference) : value.reference;
+			if (color !== c.color || opacity !== c.opacity || reference !== value.reference) {
+				return { ...value, ...(reference !== undefined ? { reference } : {}), composed: { ...c, color, opacity } };
+			}
+		}
+		return value;
+	};
+	// $extensions records that hold references too: the composed-color record
+	// (the DTCG parser rebuilds composed values from it) and lastSyncedValue.
+	const canonExtensions = (ext: Token["extensions"]): Token["extensions"] => {
+		const mcp = ext?.["figma-console-mcp"] as Record<string, any> | undefined;
+		if (!mcp) return ext;
+		let changed = false;
+		const out: Record<string, any> = { ...mcp };
+		if (mcp.composedColor && typeof mcp.composedColor === "object") {
+			const cc: Record<string, any> = {};
+			for (const [mode, part] of Object.entries(mcp.composedColor as Record<string, any>)) {
+				const color = typeof part?.color === "string" ? canon(part.color) : part?.color;
+				const opacity = typeof part?.opacity === "string" ? canon(part.opacity) : part?.opacity;
+				if (color !== part?.color || opacity !== part?.opacity) changed = true;
+				cc[mode] = { ...part, color, opacity };
+			}
+			out.composedColor = cc;
+		}
+		if (mcp.lastSyncedValue && typeof mcp.lastSyncedValue === "object") {
+			const ls: Record<string, any> = {};
+			for (const [mode, v] of Object.entries(mcp.lastSyncedValue as Record<string, TokenValue>)) {
+				const nv = v && typeof v === "object" ? canonValue(v) : v;
+				if (nv !== v) changed = true;
+				ls[mode] = nv;
+			}
+			out.lastSyncedValue = ls;
+		}
+		return changed ? { ...ext, "figma-console-mcp": out } : ext;
+	};
 	return {
 		...doc,
 		sets: doc.sets.map((set) =>
@@ -322,104 +382,17 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 							let changed = false;
 							const values: Record<string, TokenValue> = {};
 							for (const [mode, value] of Object.entries(token.values)) {
-								let next = value;
-								if (value.reference && lib.isLibraryRef(value.reference)) {
-									next = { ...value, reference: canon(value.reference) };
-								} else if (value.composed) {
-									const c = value.composed;
-									const color = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? { reference: canon(c.color.reference) } : c.color;
-									const opacity = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? { reference: canon(c.opacity.reference) } : c.opacity;
-									if (color !== c.color || opacity !== c.opacity) next = { ...value, composed: { ...c, color, opacity } };
-								}
+								const next = canonValue(value);
 								if (next !== value) changed = true;
 								values[mode] = next;
 							}
-							return changed ? { ...token, values } : token;
+							const extensions = canonExtensions(token.extensions);
+							if (extensions !== token.extensions) changed = true;
+							return changed ? { ...token, values, extensions } : token;
 						}),
 					},
 		),
 	};
-}
-
-/**
- * Import side of inlineLibraryReferences, for VALUE-ONLY token files (CSS,
- * SCSS, Tailwind, plain JSON — formats that write a library value where
- * Figma holds an alias into the library). When the value equals what
- * Figma's alias resolves to, the file's token adopts Figma's reference, so
- * re-importing the file changes nothing instead of replacing a live library
- * alias with a hard-coded value. A different value is a real edit and stays.
- * Not for DTCG: there a hard-coded value where an alias was is deliberate.
- *
- * When the library couldn't be read (Figma's side holds the opaque
- * `{__library:…}` form), the value can't be checked; with `keepUnverifiable`
- * Figma's alias is kept rather than overwritten.
- */
-export function adoptLibraryAliases(
-	codeDoc: TokenDocument,
-	figmaDoc: TokenDocument,
-	opts: { keepUnverifiable?: boolean; onlySets?: Set<string> } = {},
-): { doc: TokenDocument; adopted: number; unverified: number } {
-	const lib = libraryContext(figmaDoc);
-	// Adopted values take the canonical {__library:<id>} form, which is how
-	// import compares references (canonicalizeLibraryReferences): the file
-	// has no library sets to canonicalize them later.
-	const canonicalFigma = canonicalizeLibraryReferences(figmaDoc);
-	const figmaByKey = new Map<string, { raw: TokenSet["tokens"][number]; canon: TokenSet["tokens"][number] }>();
-	const canonSets = new Map(canonicalFigma.sets.map((s) => [s.name, s]));
-	for (const set of figmaDoc.sets) {
-		if (isLibrarySet(set)) continue;
-		const canonSet = canonSets.get(set.name)!;
-		set.tokens.forEach((t, i) => figmaByKey.set(`${set.name}::${t.path.join(".")}`, { raw: t, canon: canonSet.tokens[i] }));
-	}
-	const same = (a: unknown, b: unknown) =>
-		JSON.stringify(canonicalizeTokenValueForComparison({ literal: a })) ===
-		JSON.stringify(canonicalizeTokenValueForComparison({ literal: b }));
-	const opaque = (reference: string | undefined) => !!reference && /^\{?__library:/.test(reference);
-	const composedIntoLibrary = (v: TokenValue | undefined) =>
-		!!v?.composed &&
-		(("reference" in v.composed.color && lib.isLibraryRef(v.composed.color.reference)) ||
-			("reference" in v.composed.opacity && lib.isLibraryRef(v.composed.opacity.reference)));
-	let adopted = 0;
-	let unverified = 0;
-	const sets = codeDoc.sets.map((set) => {
-		if (isLibrarySet(set) || (opts.onlySets && !opts.onlySets.has(set.name))) return set;
-		return {
-			...set,
-			tokens: set.tokens.map((token) => {
-				const figmaToken = figmaByKey.get(`${set.name}::${token.path.join(".")}`);
-				if (!figmaToken) return token;
-				let changed = false;
-				const values: Record<string, TokenValue> = {};
-				for (const [mode, value] of Object.entries(token.values)) {
-					const figmaValue = figmaToken.raw.values[mode];
-					const canonValue = figmaToken.canon.values[mode];
-					let next = value;
-					if (value.literal !== undefined && !value.reference && !value.composed && figmaValue) {
-						if (figmaValue.reference && lib.isLibraryRef(figmaValue.reference)) {
-							const resolved = lib.resolve(figmaValue.reference, mode);
-							if (resolved && same(value.literal, resolved.literal)) {
-								next = { reference: canonValue.reference };
-								adopted++;
-							}
-						} else if (composedIntoLibrary(figmaValue)) {
-							// A library color at an opacity: the file holds what it renders as.
-							if (figmaValue.literal !== undefined && same(value.literal, figmaValue.literal)) {
-								next = canonValue;
-								adopted++;
-							}
-						} else if (opts.keepUnverifiable && opaque(figmaValue.reference)) {
-							next = { reference: figmaValue.reference };
-							unverified++;
-						}
-					}
-					if (next !== value) changed = true;
-					values[mode] = next;
-				}
-				return changed ? { ...token, values } : token;
-			}),
-		};
-	});
-	return { doc: { ...codeDoc, sets }, adopted, unverified };
 }
 
 /**
