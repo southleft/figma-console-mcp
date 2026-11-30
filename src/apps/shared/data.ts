@@ -108,7 +108,8 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 
 		// Check cache first (works for both Desktop Bridge and REST API data)
 		const cached = readVariablesCache(deps, fileKey);
-		if (cached) return { ...cached, fileInfo };
+		// sourceFileKey: the file actually read, for reads that must use the same file.
+		if (cached) return { ...cached, fileInfo, sourceFileKey: fileKey };
 
 		// Priority 1: Try Desktop Bridge via transport-agnostic connector
 		try {
@@ -132,6 +133,7 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 					variables: desktopResult.variables,
 					collections: desktopResult.variableCollections || [],
 					fileInfo,
+					sourceFileKey: fileKey,
 				};
 			}
 		} catch (desktopErr) {
@@ -167,6 +169,7 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 			variables: formatted.variables,
 			collections: formatted.collections,
 			fileInfo,
+			sourceFileKey: fileKey,
 		};
 	};
 }

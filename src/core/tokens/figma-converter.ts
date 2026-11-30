@@ -153,6 +153,7 @@ export function convertFigmaVariablesToDocument(
     modeNames.set(c.id, new Map((c.modes ?? []).map((m) => [m.modeId, m.name])));
   }
   modeNameRegistry.set(variableById, modeNames);
+  libraryCollectionRegistry.set(variableById, new Set(payload.collections.filter((c) => c.library).map((c) => c.id)));
   // Number variables used as a composed color's opacity are percents, never
   // dimensions — typing them "dimension" emitted "50px" and broke the
   // color-mix/rgba expressions that reference them.
@@ -609,6 +610,8 @@ function convertValue(
 const defaultModeRegistry = new WeakMap<Map<string, FigmaVariable>, Map<string, string>>();
 /** collectionId → (modeId → mode name), per conversion run. */
 const modeNameRegistry = new WeakMap<Map<string, FigmaVariable>, Map<string, Map<string, string>>>();
+/** Collections read from other libraries, whose modes are matched ignoring case (as library-variables.ts does). */
+const libraryCollectionRegistry = new WeakMap<Map<string, FigmaVariable>, Set<string>>();
 /** Ids of FLOAT variables some composed color uses as its opacity. */
 const opacityVarRegistry = new WeakMap<Map<string, FigmaVariable>, Set<string>>();
 
@@ -643,8 +646,13 @@ function resolveFigmaValue(
       // formatters resolve aliases), else that collection's default mode.
       const names = modeNameRegistry.get(variableById);
       const ownerModeName = names?.get(owner.variableCollectionId)?.get(modeId);
+      const targetModes = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
+      // A library collection's modes match ignoring case ("dark" for "Dark"),
+      // as library values written in place do; local collections stay exact.
+      const ignoreCase = libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
       const sameName = ownerModeName
-        ? [...(names?.get(target.variableCollectionId)?.entries() ?? [])].find(([, n]) => n === ownerModeName)?.[0]
+        ? (targetModes.find(([, n]) => n === ownerModeName) ??
+            (ignoreCase ? targetModes.find(([, n]) => n.toLowerCase() === ownerModeName.toLowerCase()) : undefined))?.[0]
         : undefined;
       const defaults = defaultModeRegistry.get(variableById);
       targetMode =

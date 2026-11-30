@@ -41,7 +41,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, pickPrimaryMode, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatStyleDictionaryV3(
@@ -186,9 +186,6 @@ function renderSdJson(
   return JSON.stringify(sortKeys(tree), null, 2) + "\n";
 }
 
-function pickPrimaryMode(modes: string[]): string {
-  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
-}
 
 function sdValueFor(
   value: TokenValue,

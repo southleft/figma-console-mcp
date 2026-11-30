@@ -15,6 +15,8 @@ export interface TokenBrowserData {
 	variables: any[];
 	collections: any[];
 	fileInfo?: { name: string };
+	/** The file the variables were read from, when the fetcher knows it. */
+	sourceFileKey?: string;
 	[key: string]: any;
 }
 

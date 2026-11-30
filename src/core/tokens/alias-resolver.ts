@@ -222,6 +222,24 @@ export function resolveReference(
 }
 
 /**
+ * The mode a single-value format writes for a set: the first mode named
+ * default, light or value (ignoring case), else the first mode.
+ */
+export function pickPrimaryMode(modes: string[]): string {
+  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
+}
+
+/**
+ * The library variable ID in an opaque reference (`{__library:<id>}`), or
+ * "unknown" for `{unknown}`; null if the reference isn't opaque.
+ */
+export function opaqueLibraryId(reference: string | undefined): string | null {
+  if (!isOpaqueLibraryRef(reference)) return null;
+  const bare = reference!.replace(/^\{|\}$/g, "");
+  return bare === "unknown" ? "unknown" : bare.slice("__library:".length);
+}
+
+/**
  * The opaque forms a reference takes when its target is a library variable
  * that wasn't read: `{__library:<variableId>}`, or `{unknown}` without an ID.
  */

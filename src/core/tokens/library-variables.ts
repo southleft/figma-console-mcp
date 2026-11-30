@@ -16,7 +16,7 @@
  *     without the library tokens themselves.
  */
 import type { IFigmaConnector } from "../figma-connector.js";
-import { buildTokenLookup, isOpaqueLibraryRef, slugifySetName } from "./alias-resolver.js";
+import { buildTokenLookup, isOpaqueLibraryRef, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
 import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "./types.js";
@@ -341,8 +341,12 @@ function libraryContext(doc: TokenDocument) {
 		const e = entry(reference);
 		return !!e && librarySetNames.has(e.setName);
 	};
-	const resolve = (reference: string, mode: string): TokenValue | null => {
+	const resolve = (reference: string, startMode: string): TokenValue | null => {
 		let ref = reference;
+		// Each hop continues in the mode chosen for the previous one, as the
+		// converter resolves composed colors (figma-converter.ts), so a plain
+		// alias and a composed color over the same chain agree.
+		let mode = startMode;
 		const seen = new Set<string>();
 		for (let hop = 0; hop < 64; hop++) {
 			const key = ref.replace(/^\{|\}$/g, "");
@@ -351,9 +355,14 @@ function libraryContext(doc: TokenDocument) {
 			const e = lookup.get(key);
 			if (!e) return null;
 			const modes = setModes.get(e.setName) ?? [];
-			const sameName = e.token.values[mode] ?? modes.filter((m) => m.toLowerCase() === mode.toLowerCase()).map((m) => e.token.values[m]).find(Boolean);
-			const v = sameName ?? (modes[0] !== undefined ? e.token.values[modes[0]] : undefined) ?? Object.values(e.token.values)[0];
+			const picked =
+				(e.token.values[mode] !== undefined ? mode : undefined) ??
+				modes.find((m) => m.toLowerCase() === mode.toLowerCase() && e.token.values[m] !== undefined) ??
+				(modes[0] !== undefined && e.token.values[modes[0]] !== undefined ? modes[0] : undefined) ??
+				Object.keys(e.token.values)[0];
+			const v = picked !== undefined ? e.token.values[picked] : undefined;
 			if (!v) return null;
+			mode = picked!;
 			// A composed color (color at an opacity) renders as its literal; one
 			// the converter couldn't resolve carries no literal and a reference
 			// to just its color part, which would drop the opacity.
@@ -502,11 +511,10 @@ export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?:
  *     its own (a theme file imported alone, or a per-mode file that can't hold
  *     a library's own modes), so references take the {__library:<id>} form.
  *   - "values:mode": values in place, a reference needing only its target's
- *     value in the same mode (CSS and Tailwind v4 define each mode in its own
- *     block).
+ *     value in the same mode (most formats, and split DTCG with resolveAliases).
  *   - "values:primary": values in place, a reference needing its target's
- *     primary-mode value too (every other format, and split DTCG with
- *     resolveAliases).
+ *     primary-mode value too (SCSS and Style Dictionary; see
+ *     primaryModeMatters).
  */
 export function formatDocumentKind(
 	format: string,
@@ -521,11 +529,14 @@ export function formatDocumentKind(
 
 /**
  * Whether a format's references point at the target's primary-mode value
- * from every mode (SCSS's $token, Style Dictionary's {token}), rather than at
- * the same mode's value (CSS and Tailwind v4 define each mode in its own block).
+ * from every mode: SCSS's $token (one variable per token, with other modes in
+ * a map) and Style Dictionary's {token} (primary mode only). Other formats
+ * resolve or reference each mode's own value: CSS and Tailwind v4 define each
+ * mode in its own block, Tokens Studio and split DTCG write a file per mode,
+ * and JSON, TypeScript and Tailwind v3 resolve each mode's chain.
  */
 export function primaryModeMatters(format: string): boolean {
-	return format !== "css-vars" && format !== "tailwind-v4";
+	return format === "scss" || format === "style-dictionary-v3";
 }
 
 /**
@@ -556,7 +567,9 @@ export function skipReferencesToUnresolved(
 			// $token, Style Dictionary's {token}) reference that value from every
 			// mode: if it's skipped, so is the reference.
 			if (opts.primaryModeMatters) {
-				const primary = setModes.get(e.setName)?.[0];
+				// The mode the format writes as the token itself (pickPrimaryMode).
+				const modes = setModes.get(e.setName);
+				const primary = modes?.length ? pickPrimaryMode(modes) : undefined;
 				const pv = primary !== undefined ? e.token.values[primary] : undefined;
 				if (pv && primary !== undefined && primary !== mode) {
 					const r = opaqueRefOf(pv);
@@ -727,7 +740,7 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
  * to the messages it matches, so callers can count or group them.
  */
 export function isLibraryWarning(warning: string): boolean {
-	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable/.test(
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
 }

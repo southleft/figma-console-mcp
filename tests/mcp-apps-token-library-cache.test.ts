@@ -32,7 +32,7 @@ function setup(cacheMs?: number) {
 	const tools: Record<string, (args: any) => Promise<any>> = {};
 	const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
 	const reads = jest.fn(async () => library);
-	registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", async () => "", reads as any, cacheMs);
+	registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "", getLibraryVariables: reads as any, libraryCacheMs: cacheMs });
 	const download = async (format: string) => JSON.parse((await tools.token_browser_export({ format })).content[0].text);
 	return { tools, reads, download };
 }
@@ -71,17 +71,29 @@ describe("Token Browser library cache", () => {
 });
 
 describe("Token Browser library read targets the browsed file", () => {
-	it("uses one URL for the variables and the library read, even if the active file changes", async () => {
+	it("reads the library in the file the variables came from, even if the active file changed", async () => {
 		const tools: Record<string, (args: any) => Promise<any>> = {};
 		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
-		const urls = ["https://www.figma.com/design/FIRST/x", "https://www.figma.com/design/SECOND/x"];
-		const getCurrentUrl = jest.fn(() => urls.shift() ?? null);
-		const getVariables = jest.fn(async () => data as any);
+		// The fetcher read FIRST (it looks up the file itself, as Cloud Mode's
+		// paired-file lookup does); by the time it returns, SECOND is active.
+		const getVariables = jest.fn(async () => ({ ...data, sourceFileKey: "FIRST" }) as any);
 		const reads = jest.fn(async () => library);
-		registerTokenBrowserApp(server, getVariables, getCurrentUrl, async () => "", reads as any);
+		registerTokenBrowserApp(server, getVariables, () => "https://www.figma.com/design/SECOND/x", { loadHtml: async () => "", getLibraryVariables: reads as any });
 		await tools.token_browser_export({ format: "css-vars" });
-		expect(getVariables).toHaveBeenCalledWith("https://www.figma.com/design/FIRST/x");
+		// No remembered URL: the fetcher is left to find the file.
+		expect(getVariables).toHaveBeenCalledWith(undefined);
 		expect(reads).toHaveBeenCalledWith(expect.any(Array), "FIRST");
+	});
+
+	it("shares a read in progress even with no cache (Cloud Mode)", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		const reads = jest.fn(async () => library);
+		registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "", getLibraryVariables: reads as any, libraryCacheMs: 0 });
+		await Promise.all([tools.token_browser_export({ format: "css-vars" }), tools.token_browser_export({ format: "scss" })]);
+		expect(reads).toHaveBeenCalledTimes(1);
+		await tools.token_browser_export({ format: "css-vars" });
+		expect(reads).toHaveBeenCalledTimes(2); // finished reads aren't kept
 	});
 });
 

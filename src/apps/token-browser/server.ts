@@ -39,39 +39,55 @@ const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
  * @param getVariablesHandler - Function to fetch variables data
  * @param getCurrentUrl - The active file's URL, remembered at launch so the
  *   app's refresh shows the same file even if another file becomes active
- * @param loadHtml - Returns the app's HTML (defaults to the built file on disk)
- * @param getLibraryVariables - Reads variables from other libraries that the
- *   tokens alias into, so downloads resolve them (as figma_export_tokens does)
- * @param libraryCacheMs - How long a library read is reused across downloads
+ * @param options.loadHtml - Returns the app's HTML (defaults to the built file on disk)
+ * @param options.getLibraryVariables - Reads variables from other libraries
+ *   that the tokens alias into, so downloads resolve them (as
+ *   figma_export_tokens does)
+ * @param options.libraryCacheMs - How long a finished library read is reused
+ *   across downloads (default 5 minutes)
  */
 export function registerTokenBrowserApp(
 	server: McpServer,
 	getVariablesHandler: (fileUrl?: string) => Promise<TokenBrowserData>,
 	getCurrentUrl?: () => string | null,
-	loadHtml: AppHtmlLoader = builtAppHtml("token-browser"),
-	getLibraryVariables?: (ids: string[], fileKey?: string) => Promise<LibraryVariables>,
-	libraryCacheMs = 5 * 60 * 1000,
+	options: {
+		loadHtml?: AppHtmlLoader;
+		getLibraryVariables?: (ids: string[], fileKey?: string) => Promise<LibraryVariables>;
+		libraryCacheMs?: number;
+	} = {},
 ): void {
+	const { loadHtml = builtAppHtml("token-browser"), getLibraryVariables, libraryCacheMs = 5 * 60 * 1000 } = options;
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
 	// The library read for downloads: one slot, holding the read in progress
-	// or its result, so downloading several formats (even at once) reads the
-	// library once. A result lasts libraryCacheMs (5 minutes locally; 0 in
-	// Cloud Mode, which doesn't cache variables either); a failure 30 seconds,
-	// so opening the plugin or switching to the right file is picked up
-	// quickly. Refreshing the browser clears it.
-	let librarySlot: { key: string; at: number; read: Promise<LibraryVariables>; failed: boolean } | null = null;
+	// or its result. A read in progress is always shared, so downloading
+	// several formats at once reads the library once. A result then lasts
+	// libraryCacheMs (5 minutes locally; 0 in Cloud Mode, which doesn't cache
+	// variables either); a failure at most 30 seconds, so opening the plugin
+	// or switching to the right file is picked up quickly. Refreshing the
+	// browser clears it.
+	let librarySlot: { key: string; at: number; read: Promise<LibraryVariables>; settled: boolean; failed: boolean } | null = null;
 	const readLibraryCached = (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const slot = librarySlot;
-		if (slot && slot.key === key && Date.now() - slot.at < (slot.failed ? 30 * 1000 : libraryCacheMs)) return slot.read;
+		if (slot && slot.key === key) {
+			const ttl = slot.failed ? Math.min(30 * 1000, libraryCacheMs) : libraryCacheMs;
+			if (!slot.settled || Date.now() - slot.at < ttl) return slot.read;
+		}
 		const read = getLibraryVariables!(ids, fileKey);
-		const entry = { key, at: Date.now(), read, failed: false };
-		librarySlot = libraryCacheMs > 0 ? entry : null;
-		read.catch(() => {
-			entry.failed = true;
-			entry.at = Date.now();
-		});
+		const entry = { key, at: Date.now(), read, settled: false, failed: false };
+		librarySlot = entry;
+		read.then(
+			() => {
+				entry.settled = true;
+				entry.at = Date.now();
+			},
+			() => {
+				entry.settled = true;
+				entry.failed = true;
+				entry.at = Date.now();
+			},
+		);
 		return read;
 	};
 
@@ -212,11 +228,11 @@ export function registerTokenBrowserApp(
 		},
 		async ({ format }) => {
 			try {
-				// One URL for both reads, so the library read runs in the file the
-				// variables came from even if the active file changes meanwhile.
+				const data = await getVariablesHandler(lastFileUrl);
+				// The library read runs in the file the variables came from (the
+				// fetcher reports it), even if the active file changed meanwhile.
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
-				const data = await getVariablesHandler(url);
-				const key = fileKeyOf(url);
+				const key = data.sourceFileKey ?? fileKeyOf(url);
 				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
 				const lib = getLibraryVariables
 					? await resolveLibraryAliases(base, (ids) => readLibraryCached(ids, key))

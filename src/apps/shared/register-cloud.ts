@@ -67,12 +67,16 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 	// Cloud's connector can't route by file key; it reads the paired file.
 	// Library variable IDs are only meaningful in the file that references
 	// them, so read them only when the paired file is the one being browsed.
-	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser, async (ids, fileKey) => {
+	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, {
+		loadHtml: opts.html.tokenBrowser,
 		// The read reports which file it ran in and is refused in the same
 		// call when that isn't the browsed file (a plugin that doesn't report
 		// its key is taken to be the browsed file, as data.ts bridgeTarget does).
-		return fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey });
-	}, 0 /* no library cache: Cloud Mode keeps no variables cache either */);
+		getLibraryVariables: async (ids, fileKey) =>
+			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey }),
+		// No cache once a read finishes: Cloud Mode keeps no variables cache either.
+		libraryCacheMs: 0,
+	});
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);
 	return true;

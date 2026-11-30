@@ -658,15 +658,126 @@ describe("seventh review fixes", () => {
 	it("one rule decides each format's document", () => {
 		expect(formatDocumentKind("dtcg")).toBe("dtcg");
 		expect(formatDocumentKind("dtcg", { splitByMode: true })).toBe("dtcg-split");
-		expect(formatDocumentKind("dtcg", { splitByCollection: true, resolveAliases: true })).toBe("values:primary");
+		expect(formatDocumentKind("dtcg", { splitByCollection: true, resolveAliases: true })).toBe("values:mode");
 		expect(formatDocumentKind("css-vars")).toBe("values:mode");
 		expect(formatDocumentKind("tailwind-v4")).toBe("values:mode");
 		expect(formatDocumentKind("scss")).toBe("values:primary");
+		expect(formatDocumentKind("style-dictionary-v3")).toBe("values:primary");
+		for (const f of ["json-flat", "ts-module", "tailwind-v3", "tokens-studio"]) expect(formatDocumentKind(f)).toBe("values:mode");
 	});
 
 	it("references into a tagged library set use the tagged path (as the docs show)", () => {
 		const content = format(doc(), { target: { format: "dtcg" } }).files[0].content;
 		expect(content).toMatch(/"\{base-color-aaaaaa\.coral\.8\}"/);
+	});
+});
+
+// From the eighth review.
+describe("eighth review fixes", () => {
+	const lib: LibraryVariables = {
+		collections: [{ id: "VariableCollectionId:p/1:0", name: "palette", key: "pppppp1", modes: [{ modeId: "p:0", name: "light" }, { modeId: "p:1", name: "dark" }], variableIds: [], library: { collectionKey: "pppppp1" } }],
+		variables: [{ id: "VariableID:p/1:1", name: "grey/900", key: "kp", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:p/1:0", valuesByMode: { "p:0": hex(1, 1, 1), "p:1": hex(0, 0, 0) }, remote: true }],
+		missing: [],
+		truncated: false,
+	};
+	const theme = (target: string) => ({
+		collections: [{ id: "VariableCollectionId:t", name: "theme", modes: [{ modeId: "t:0", name: "Light" }, { modeId: "t:1", name: "Dark" }], variableIds: ["VariableID:t:1"] }],
+		variables: [{ id: "VariableID:t:1", name: "scrim", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:t", valuesByMode: { "t:0": { color: alias(target), opacity: 50 }, "t:1": { color: alias(target), opacity: 50 } } }],
+	});
+
+	it("a composed color aliasing a library matches its modes ignoring case, like plain aliases", () => {
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(theme("VariableID:p/1:1"), lib), {}).document;
+		const out = documentForFormat(d, "json-flat").doc;
+		const scrim = out.sets.find((s: any) => s.name === "theme")!.tokens[0].values;
+		expect(String(scrim.Dark.literal).toUpperCase()).toMatch(/^#000000/);
+		expect(String(scrim.Light.literal).toUpperCase()).toMatch(/^#FFFFFF/);
+	});
+
+	it("local collections keep exact mode matching (files without libraries are unchanged)", () => {
+		const localPalette = { ...lib.collections[0], id: "VariableCollectionId:lp", library: undefined } as any;
+		const payload = theme("VariableID:lp:1");
+		payload.collections.push({ ...localPalette, variableIds: ["VariableID:lp:1"] });
+		(payload.variables as any[]).push({ ...lib.variables[0], id: "VariableID:lp:1", variableCollectionId: "VariableCollectionId:lp", remote: undefined });
+		const d = convertFigmaVariablesToDocument(payload, {}).document;
+		const scrim = d.sets.find((s: any) => s.name === "theme")!.tokens[0].values;
+		// "Dark" doesn't exactly match "dark": the default (first) mode, as before.
+		expect(String(scrim.Dark.literal).toUpperCase()).toMatch(/^#FFFFFF/);
+	});
+});
+
+// From the eighth /code-review.
+describe("eighth code-review fixes", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+	const opaque = "{__library:VariableID:gone/1:1}";
+
+	it("SCSS's primary mode is the one the writer picks (Light, even when Dark comes first)", () => {
+		const d: any = {
+			sets: [
+				{ name: "brand", modes: ["Dark", "Light"], tokens: [tok("fg", { Dark: { literal: "#000000" }, Light: { reference: opaque } })] },
+				{ name: "semantic", modes: ["Dark", "Light"], tokens: [tok("text", { Dark: { reference: "{brand.fg}" }, Light: { literal: "#FFFFFF" } })] },
+			],
+		};
+		const scss = format(documentForFormat(d, "scss").doc, { target: { format: "scss" } }).files.map((f) => f.content).join("\n");
+		const defined = new Set([...scss.matchAll(/^\s*(\$[A-Za-z0-9_-]+)\s*:/gm)].map((m) => m[1]));
+		const used = [...scss.matchAll(/"[^"]+":\s*(\$[A-Za-z0-9_-]+)|:\s(\$[A-Za-z0-9_-]+);/g)].map((m) => m[1] ?? m[2]);
+		expect(used.filter((u) => !defined.has(u))).toEqual([]);
+	});
+
+	it("formats that resolve each mode keep a value whose own mode resolves (JSON)", () => {
+		const d: any = {
+			sets: [
+				{ name: "brand", modes: ["Light", "Dark"], tokens: [tok("fg", { Light: { reference: opaque }, Dark: { literal: "#000000" } })] },
+				{ name: "semantic", modes: ["Light", "Dark"], tokens: [tok("text", { Light: { reference: "{brand.fg}" }, Dark: { reference: "{brand.fg}" } })] },
+			],
+		};
+		const json = format(documentForFormat(d, "json-flat").doc, { target: { format: "json-flat" } }).files[0].content;
+		expect(json).toMatch(/"text--dark": "#000000"/);
+	});
+
+	it("a plain alias and a composed color over the same library chain agree on the mode", () => {
+		// theme (Light/Dark) -> L1 (single "Default") -> L2 (Light/Dark).
+		const lib: LibraryVariables = {
+			collections: [
+				{ id: "VariableCollectionId:l1/1:0", name: "l1", key: "l1l1l1", modes: [{ modeId: "a:0", name: "Default" }], variableIds: [], library: { collectionKey: "l1l1l1" } },
+				{ id: "VariableCollectionId:l2/1:0", name: "l2", key: "l2l2l2", modes: [{ modeId: "b:0", name: "Light" }, { modeId: "b:1", name: "Dark" }], variableIds: [], library: { collectionKey: "l2l2l2" } },
+			],
+			variables: [
+				{ id: "VariableID:l1/1:1", name: "mid", key: "k1", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:l1/1:0", valuesByMode: { "a:0": alias("VariableID:l2/1:1") }, remote: true },
+				{ id: "VariableID:l2/1:1", name: "end", key: "k2", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:l2/1:0", valuesByMode: { "b:0": hex(1, 1, 1), "b:1": hex(0, 0, 0) }, remote: true },
+			],
+			missing: [],
+			truncated: false,
+		};
+		const theme = {
+			collections: [{ id: "VariableCollectionId:t", name: "theme", modes: [{ modeId: "t:0", name: "Light" }, { modeId: "t:1", name: "Dark" }], variableIds: ["VariableID:t:1", "VariableID:t:2"] }],
+			variables: [
+				{ id: "VariableID:t:1", name: "plain", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:t", valuesByMode: { "t:0": alias("VariableID:l1/1:1"), "t:1": alias("VariableID:l1/1:1") } },
+				{ id: "VariableID:t:2", name: "scrim", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:t", valuesByMode: { "t:0": { color: alias("VariableID:l1/1:1"), opacity: 100 }, "t:1": { color: alias("VariableID:l1/1:1"), opacity: 100 } } },
+			],
+		};
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(theme, lib), {}).document;
+		const vals = documentForFormat(d, "json-flat").doc.sets.find((s: any) => s.name === "theme")!.tokens;
+		const plain = String(vals.find((t: any) => t.path[0] === "plain")!.values.Dark.literal).toUpperCase().slice(0, 7);
+		const scrim = String(vals.find((t: any) => t.path[0] === "scrim")!.values.Dark.literal).toUpperCase().slice(0, 7);
+		expect(plain).toBe(scrim);
+	});
+
+	it("isLibraryWarning matches the converter's own library note", () => {
+		const payload = { ...local, variables: local.variables.filter((v) => v.name === "bg/overlay").map((v) => ({ ...v, valuesByMode: { "1:0": { color: alias("VariableID:gone/1:1"), opacity: 50 }, "1:1": hex(0, 0, 0) } })) };
+		const { warnings } = convertFigmaVariablesToDocument(payload, {});
+		const note = warnings.find((w) => /combines a color and an opacity/.test(w));
+		expect(note).toBeDefined();
+		expect(isLibraryWarning(note!)).toBe(true);
+	});
+
+	it("the export loss guard protects tokens added by hand inside a library set", () => {
+		const libGroup = (tokens: any) => ({ $extensions: { "figma-console-mcp": { library: { collectionKey: "k" } } }, ...tokens });
+		const stamped = { $value: "#000000", $type: "color", $extensions: { "figma-console-mcp": { variableId: "VariableID:L/1" } } };
+		const before = JSON.stringify({ "palette (k)": libGroup({ a: stamped, mine: { $value: "#123456", $type: "color" } }) });
+		const after = JSON.stringify({ "palette (k)": libGroup({ a: stamped }) });
+		expect(findUnmanagedTokenLoss(before, after, new Set())?.codeOnly).toEqual(["palette (k).mine"]);
+		// An exported library token that's no longer read isn't loss: it's regenerated.
+		expect(findUnmanagedTokenLoss(before.replace(',"mine":{"$value":"#123456","$type":"color"}', ""), JSON.stringify({}), new Set())).toBeNull();
 	});
 });
 
