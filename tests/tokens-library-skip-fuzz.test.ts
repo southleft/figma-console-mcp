@@ -33,6 +33,8 @@ function generate(seed: number, opaque: boolean) {
 		for (let i = 0; i < 4; i++) {
 			const values: Record<string, any> = {};
 			for (const m of set.modes) {
+				// Some tokens have no value in some modes (never none at all).
+				if (Object.keys(values).length > 0 && r() < 0.2) continue;
 				const roll = r();
 				const target = pick(all);
 				const ref = `{${target.set}.${target.path}}`;
@@ -42,7 +44,9 @@ function generate(seed: number, opaque: boolean) {
 				else {
 					const part = () => (r() < 0.4 ? { reference: ref } : r() < 0.5 && opaque ? { reference: OPAQUE } : { literal: "#778899" });
 					const color = part();
-					const withLiteral = r() < 0.5;
+					// As the converter writes them: a resolved color unless a part
+					// points at a library variable it couldn't read.
+					const withLiteral = !("reference" in color && color.reference === OPAQUE);
 					values[m] = { ...(withLiteral ? { literal: "#AABBCC80" } : {}), composed: { color, opacity: { literal: 50 } } };
 				}
 			}
@@ -93,3 +97,36 @@ describe("library skips match what each format writes", () => {
 		});
 	}
 });
+
+describe("skipped-value counts match what the format leaves out", () => {
+	// Style Dictionary writes one value per token per file, so a skipped
+	// value is a token missing from the file that the resolved document has.
+	const tokensIn = (content: string) => {
+		const out: string[] = [];
+		const walk = (n: any, path: string[]) => {
+			if (n && typeof n === "object" && "value" in n) out.push(path.join("."));
+			else if (n && typeof n === "object") for (const [k, v] of Object.entries(n)) walk(v, [...path, k]);
+		};
+		walk(JSON.parse(content), []);
+		return out;
+	};
+	for (const opts of [{}, { splitByMode: true }, { splitByCollection: true }]) {
+		it(`style-dictionary-v3 ${JSON.stringify(opts)}`, () => {
+			for (let seed = 1; seed <= 1000; seed++) {
+				const run = (opaque: boolean) => {
+					const r = documentForFormat(generate(seed, opaque), "style-dictionary-v3", opts);
+					return { unresolved: r.unresolved, files: format(r.doc, { target: { format: "style-dictionary-v3", ...opts } }).files };
+				};
+				const real = run(true);
+				const base = run(false);
+				let missing = 0;
+				for (let i = 0; i < base.files.length; i++) {
+					const have = new Set(real.files[i] ? tokensIn(real.files[i].content) : []);
+					missing += tokensIn(base.files[i].content).filter((t) => !have.has(t)).length;
+				}
+				if (real.unresolved !== missing) throw new Error(`seed ${seed}: counted ${real.unresolved} skipped values, the output leaves out ${missing}`);
+			}
+		});
+	}
+});
+

@@ -95,16 +95,25 @@ export function registerTokenBrowserApp(
 		const read = getLibraryVariables!(ids, fileKey, anchors);
 		const entry = { key, at: Date.now(), read, settled: false, failed: false, stale: false };
 		librarySlot = entry;
+		// Once finished, a read is kept only for its lifetime (none for a
+		// failure), so a long-running server doesn't hold the last library.
+		const settle = (failed: boolean) => {
+			entry.settled = true;
+			entry.failed = failed;
+			entry.at = Date.now();
+			const ttl = failed ? 0 : libraryCacheMs;
+			if (ttl <= 0) {
+				if (librarySlot === entry) librarySlot = null;
+				return;
+			}
+			const timer = setTimeout(() => {
+				if (librarySlot === entry) librarySlot = null;
+			}, ttl);
+			(timer as { unref?: () => void }).unref?.();
+		};
 		read.then(
-			() => {
-				entry.settled = true;
-				entry.at = Date.now();
-			},
-			() => {
-				entry.settled = true;
-				entry.failed = true;
-				entry.at = Date.now();
-			},
+			() => settle(false),
+			() => settle(true),
 		);
 		return read;
 	};

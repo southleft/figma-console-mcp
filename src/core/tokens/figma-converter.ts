@@ -208,7 +208,7 @@ export function convertFigmaVariablesToDocument(
 
 function convertCollection(
   collection: FigmaCollection,
-  allVariables: FigmaVariable[],
+  collectionVars: FigmaVariable[],
   variableById: Map<string, FigmaVariable>,
   collectionNameById: Map<string, string>,
   opts: ConvertOptions,
@@ -222,11 +222,6 @@ function convertCollection(
     !opts.modes || opts.modes === "all" || collection.library
       ? collection.modes
       : collection.modes.filter((m) => (opts.modes as string[]).includes(m.name));
-
-  // Variables in this collection.
-  const collectionVars = allVariables.filter(
-    (v) => v.variableCollectionId === collection.id,
-  );
 
   const tokens: Token[] = collectionVars.map((variable) =>
     convertVariable(

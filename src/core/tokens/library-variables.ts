@@ -123,10 +123,13 @@ function libraryScript(ids: string[], limit: number, anchors: Anchor[] = [], exp
 	// Each level of the walk is read in parallel; levels follow alias chains.
 	return `
 const anchors = ${JSON.stringify(anchors)};
+const expectedKey = ${JSON.stringify(expectFileKey ?? null)};
+// A known wrong file stops before the walk (which can take many seconds).
+if (expectedKey && figma.fileKey && figma.fileKey !== expectedKey) return { wrongFile: true, fileKey: figma.fileKey };
 // Only when the file key can't be compared (the plugin reports none, or the
 // caller doesn't know the expected one): anchors come from the caller's
 // variables, which may be a stale snapshot, so they're the fallback.
-if (anchors.length && !(${JSON.stringify(expectFileKey ?? null)} && figma.fileKey)) {
+if (anchors.length && !(expectedKey && figma.fileKey)) {
 	const found = await Promise.all(anchors.map((a) => figma.variables.getVariableByIdAsync(a.id).catch(() => null)));
 	if (!found.some((v, i) => v && !v.remote && v.name === anchors[i].name)) return { wrongFile: true, fileKey: figma.fileKey || null };
 }
@@ -226,6 +229,8 @@ export async function fetchLibraryVariables(
  * that a name is still taken.
  */
 export function withLibraryVariables<P extends { collections: any[]; variables: any[] }>(payload: P, lib: LibraryVariables): P {
+	// Nothing read: the same payload, so callers can tell nothing changed.
+	if (lib.variables.length === 0 && lib.collections.length === 0) return payload;
 	const localCollections = new Set(payload.collections.map((c) => c.id));
 	const localVariables = new Set(payload.variables.map((v) => v.id));
 	const added = lib.collections
@@ -415,7 +420,16 @@ function opaqueRefOf(v: TokenValue | undefined): string | undefined {
  * the same name (ignoring case) or else the collection's first mode, which
  * is what Figma shows when nothing sets a mode for that collection.
  */
+// libraryContext per document, built once (documents are never mutated):
+// import asks for the same Figma document's context several times.
+const libraryContexts = new WeakMap<TokenDocument, ReturnType<typeof buildLibraryContext>>();
 function libraryContext(doc: TokenDocument) {
+	let ctx = libraryContexts.get(doc);
+	if (!ctx) libraryContexts.set(doc, (ctx = buildLibraryContext(doc)));
+	return ctx;
+}
+
+function buildLibraryContext(doc: TokenDocument) {
 	// Export always tags library set names, so they don't collide with local
 	// sets. A hand-edited file can still give a library set a local set's
 	// exact name; then the local set wins, so the two don't share one lookup
@@ -613,7 +627,9 @@ export function documentForFormat(
 			if (!inlined) byKind.set("inlined", (inlined = inlineLibraryReferences(doc).doc));
 			out = skipReferencesToUnresolved(inlined, {
 				primaryModeMatters: kind !== "values:mode",
-				...(kind === "values:written" ? { primaryOf: styleDictionaryWrittenMode(inlined) } : {}),
+				...(kind === "values:written" || kind === "values:written-per-set"
+					? { primaryOf: styleDictionaryWrittenMode(inlined, kind === "values:written-per-set") }
+					: {}),
 			}).doc;
 		}
 		byKind.set(kind, out);
@@ -647,7 +663,7 @@ function writtenModeOf(
 		};
 	}
 	if (opts.splitByMode) return undefined;
-	if (format === "style-dictionary-v3" && !opts.splitByCollection) return styleDictionaryWrittenMode(doc);
+	if (format === "style-dictionary-v3") return styleDictionaryWrittenMode(doc, !!opts.splitByCollection);
 	return undefined;
 }
 
@@ -685,33 +701,36 @@ export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?:
  *   - "values:primary": values in place, a reference needing its target's
  *     primary-mode value too (SCSS, and Style Dictionary split by collection;
  *     see primaryModeMatters).
- *   - "values:written": values in place, a reference needing the target's
- *     value in the one mode the output writes for it (Style Dictionary in a
- *     single file).
+ *   - "values:written" / "values:written-per-set": values in place, a
+ *     reference needing the target's value in the one mode the output writes
+ *     for it (Style Dictionary in one file, or split by collection).
  */
 export function formatDocumentKind(
 	format: string,
 	opts: FormatDocumentOptions = {},
-): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" | "values:written" {
+): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" | "values:written" | "values:written-per-set" {
 	if (format === "dtcg") return opts.splitByMode || opts.splitByCollection ? "dtcg-split" : "dtcg";
 	// Style Dictionary in one file writes each token's value in one mode,
 	// chosen across every set's modes together (style-dictionary-v3.ts).
-	if (format === "style-dictionary-v3" && !opts.splitByMode && !opts.splitByCollection) return "values:written";
+	if (format === "style-dictionary-v3" && !opts.splitByMode) return opts.splitByCollection ? "values:written-per-set" : "values:written";
 	// Split by mode, each file holds one mode and references within it.
 	return primaryModeMatters(format) && !opts.splitByMode ? "values:primary" : "values:mode";
 }
 
 /**
- * The mode Style Dictionary's single-file output writes for each token: the
- * primary of every set's modes together, else the token's first mode in
- * that order (renderSdJson).
+ * The mode Style Dictionary writes for each token (renderSdJson): the primary
+ * of the file's modes, else the token's first mode in that order. One file
+ * holds every set's modes together; split by collection, each set's own.
  */
-function styleDictionaryWrittenMode(doc: TokenDocument): (setName: string, token: Token) => string | undefined {
+function styleDictionaryWrittenMode(doc: TokenDocument, perSet = false): (setName: string, token: Token) => string | undefined {
 	const all: string[] = [];
 	for (const set of doc.sets) for (const m of set.modes) if (!all.includes(m)) all.push(m);
-	const primary = all.length ? pickPrimaryMode(all) : undefined;
-	return (_setName, token) =>
-		primary !== undefined && token.values[primary] ? primary : all.find((m) => token.values[m]);
+	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
+	return (setName, token) => {
+		const modes = perSet ? (setModes.get(setName) ?? []) : all;
+		const primary = modes.length ? pickPrimaryMode(modes) : undefined;
+		return primary !== undefined && token.values[primary] ? primary : modes.find((m) => token.values[m]);
+	};
 }
 
 /**
@@ -751,6 +770,15 @@ export function skipReferencesToUnresolved(
 		primaryOf?: (setName: string, token: Token) => string | undefined;
 	} = {},
 ): { doc: TokenDocument; skipped: number } {
+	// Nothing opaque anywhere (most files): nothing to skip.
+	const anyOpaque = doc.sets.some((s) =>
+		s.tokens.some((t) =>
+			Object.values(t.values).some(
+				(v) => isOpaqueLibraryRef(v.reference) || (v.composed !== undefined && opaquePart(v.composed) !== undefined),
+			),
+		),
+	);
+	if (!anyOpaque) return { doc, skipped: 0 };
 	const lookup = buildTokenLookup(doc);
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
 	// token → mode → the opaque reference it's skipped for.

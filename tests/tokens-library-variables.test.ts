@@ -515,15 +515,6 @@ describe("fourth review fixes", () => {
 		await expect(fetchLibraryVariables(ran(null) as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
 	});
 
-	it("checks the file by its own variables too, for a plugin that can't report its key", async () => {
-		let code = "";
-		const wrong = { executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { wrongFile: true, fileKey: null } }) };
-		await expect(fetchLibraryVariables(wrong as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "color/bg" }] })).rejects.toThrow(/different Figma file/);
-		expect(code).toMatch(/const anchors = \[\{"id":"VariableID:1:1","name":"color\/bg"\}\]/);
-		// Local IDs are per-file counters: the name must match too.
-		expect(code).toMatch(/v && !v\.remote && v\.name === anchors\[i\]\.name\)\) return \{ wrongFile: true/);
-	});
-
 	it("resolveLibraryAliases passes some of the payload's own variables as anchors", async () => {
 		let got: any[] = [];
 		await resolveLibraryAliases(local, async (_ids, anchors) => ((got = anchors), library));
@@ -693,7 +684,7 @@ describe("seventh review fixes", () => {
 		expect(formatDocumentKind("tailwind-v4")).toBe("values:mode");
 		expect(formatDocumentKind("scss")).toBe("values:primary");
 		expect(formatDocumentKind("style-dictionary-v3")).toBe("values:written");
-		expect(formatDocumentKind("style-dictionary-v3", { splitByCollection: true })).toBe("values:primary");
+		expect(formatDocumentKind("style-dictionary-v3", { splitByCollection: true })).toBe("values:written-per-set");
 		for (const f of ["json-flat", "ts-module", "tailwind-v3", "tokens-studio"]) expect(formatDocumentKind(f)).toBe("values:mode");
 	});
 
@@ -1071,14 +1062,32 @@ describe("thirteenth review fixes", () => {
 		expect(isOpaqueLibraryRef(documentForFormat(d, "scss").doc.sets.find((s: any) => s.name === "tt")!.tokens[0].values.Dark.reference)).toBe(true);
 	});
 
-	it("the anchor check runs whenever the file key can't be compared", async () => {
-		const run = async (expectFileKey?: string) => {
-			let code = "";
-			await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "a" }], expectFileKey });
-			return code;
-		};
-		expect(await run()).toMatch(/if \(anchors\.length && !\(null && figma\.fileKey\)\)/);
-		expect(await run("KEY")).toMatch(/if \(anchors\.length && !\("KEY" && figma\.fileKey\)\)/);
+	it("the plugin script checks the file before walking, by key or (without one) by anchors", async () => {
+		// Run the real script against a fake plugin API.
+		const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+		const lookups: string[] = [];
+		const figmaWith = (fileKey: string | null, vars: Record<string, any>) => ({
+			fileKey,
+			variables: {
+				getVariableByIdAsync: async (id: string) => (lookups.push(id), vars[id] ?? null),
+				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcdef1", modes: [{ modeId: "m", name: "Default" }] }),
+			},
+		});
+		const libVar = { id: "VariableID:lib/1:1", name: "red", key: "k", remote: true, resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { m: { r: 1, g: 0, b: 0, a: 1 } } };
+		const anchor = { id: "VariableID:1:1", name: "color/bg" };
+		const run = async (opts: any, figma: any) =>
+			fetchLibraryVariables({ executeCodeViaUI: async (code: string) => ({ success: true, result: await new AsyncFunction("figma", code)(figma) }) } as any, ["VariableID:lib/1:1"], undefined, opts);
+
+		// A different file by key: refused before any variable is read.
+		lookups.length = 0;
+		await expect(run({ expectFileKey: "MINE", anchors: [anchor] }, figmaWith("OTHER", { [libVar.id]: libVar }))).rejects.toThrow(/different Figma file/);
+		expect(lookups).toEqual([]);
+		// The right file by key: anchors aren't needed (a stale one doesn't refuse it).
+		await expect(run({ expectFileKey: "MINE", anchors: [anchor] }, figmaWith("MINE", { [libVar.id]: libVar }))).resolves.toMatchObject({ variables: [{ id: libVar.id }] });
+		// No key reported: the anchor decides, by ID and name.
+		const local = { [anchor.id]: { id: anchor.id, name: "color/bg", remote: false } };
+		await expect(run({ anchors: [anchor] }, figmaWith(null, { ...local, [libVar.id]: libVar }))).resolves.toMatchObject({ variables: [{ id: libVar.id }] });
+		await expect(run({ anchors: [anchor] }, figmaWith(null, { [anchor.id]: { id: anchor.id, name: "something/else", remote: false }, [libVar.id]: libVar }))).rejects.toThrow(/different Figma file/);
 	});
 
 	it("a library chain that breaks at a later hop is skipped naming the variable it broke at", () => {
@@ -1097,3 +1106,10 @@ describe("thirteenth review fixes", () => {
 		expect(fg.reference).toBe("{__library:VariableID:gone/2:2}");
 	});
 });
+
+describe("withLibraryVariables", () => {
+	it("returns the same payload when the read added nothing", () => {
+		expect(withLibraryVariables(local, { collections: [], variables: [], missing: ["VariableID:x/1:1"], truncated: false })).toBe(local);
+	});
+});
+

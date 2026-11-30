@@ -152,3 +152,20 @@ describe("Token Browser failed library reads", () => {
 	});
 });
 
+describe("Token Browser library slot lifetime", () => {
+	it("releases a finished read once its lifetime passes", async () => {
+		jest.useFakeTimers();
+		try {
+			const { reads, download } = setup(1000);
+			await download("css-vars");
+			await download("css-vars");
+			expect(reads).toHaveBeenCalledTimes(1);
+			jest.advanceTimersByTime(1001);
+			await download("css-vars");
+			expect(reads).toHaveBeenCalledTimes(2);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+});
+

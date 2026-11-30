@@ -69,9 +69,9 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 	// them, so read them only when the paired file is the one being browsed.
 	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, {
 		loadHtml: opts.html.tokenBrowser,
-		// The read reports which file it ran in and is refused in the same
-		// call when that isn't the browsed file (a plugin that doesn't report
-		// its key is taken to be the browsed file, as data.ts bridgeTarget does).
+		// The read checks, in the same call, that it runs in the browsed file:
+		// by the file key the plugin reports, or, when it reports none, by a few
+		// of the browsed file's own variables (anchors).
 		getLibraryVariables: async (ids, fileKey, anchors) =>
 			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey, anchors }),
 		// No cache once a read finishes: Cloud Mode keeps no variables cache either.
