@@ -54,8 +54,8 @@ const local = {
 // Two library collections with the SAME name ("base/color"), light and dark.
 const library: LibraryVariables = {
 	collections: [
-		{ id: "VariableCollectionId:aaa/1:0", name: "base/color", key: "aaaaaa111", modes: [{ modeId: "2:0", name: "default" }], variableIds: [], library: { collectionKey: "aaaaaa111" } },
-		{ id: "VariableCollectionId:bbb/1:0", name: "base/color", key: "bbbbbb222", modes: [{ modeId: "3:0", name: "default" }], variableIds: [], library: { collectionKey: "bbbbbb222" } },
+		{ id: "VariableCollectionId:aaa/1:0", name: "base/color", key: "aaaaa1111", modes: [{ modeId: "2:0", name: "default" }], variableIds: [], library: { collectionKey: "aaaaa1111" } },
+		{ id: "VariableCollectionId:bbb/1:0", name: "base/color", key: "bbbbb2222", modes: [{ modeId: "3:0", name: "default" }], variableIds: [], library: { collectionKey: "bbbbb2222" } },
 	],
 	variables: [
 		{ id: "VariableID:aaa/1:1", name: "coral/8", key: "k1", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:aaa/1:0", valuesByMode: { "2:0": hex(0.4941, 0.1255, 0.0667) }, remote: true },
@@ -83,21 +83,21 @@ describe("unknownAliasIds", () => {
 describe("withLibraryVariables", () => {
 	it("gives same-named library collections distinct, stable names", () => {
 		const names = withLibraryVariables(local, library).collections.map((c) => c.name);
-		expect(names).toEqual(["theme", "other", "base/color (aaaaaa)", "base/color (bbbbbb)"]);
+		expect(names).toEqual(["theme", "other", "base/color (aaaaa1)", "base/color (bbbbb2)"]);
 		const reversed = { ...library, collections: [...library.collections].reverse() };
 		expect(withLibraryVariables(local, reversed).collections.map((c) => c.name)).toEqual(names);
 	});
 	it("tags even a unique library name, so a token's name doesn't depend on what else was read", () => {
 		const one = { ...library, collections: [library.collections[0]], variables: library.variables.slice(0, 3) };
 		const names = withLibraryVariables(local, one).collections.map((c) => c.name);
-		expect(names).toContain("base/color (aaaaaa)");
+		expect(names).toContain("base/color (aaaaa1)");
 		// Same name whether read alone or alongside its same-named sibling.
-		expect(withLibraryVariables(local, library).collections.map((c) => c.name)).toContain("base/color (aaaaaa)");
+		expect(withLibraryVariables(local, library).collections.map((c) => c.name)).toContain("base/color (aaaaa1)");
 	});
 	it("lengthens the tag when a local collection already has the tagged name", () => {
-		const taken = { ...local, collections: [...local.collections, { id: "VariableCollectionId:8:0", name: "Base/Color (AAAAAA)", modes: [{ modeId: "8:0", name: "Default" }], variableIds: [] }] };
+		const taken = { ...local, collections: [...local.collections, { id: "VariableCollectionId:8:0", name: "Base/Color (AAAAA1)", modes: [{ modeId: "8:0", name: "Default" }], variableIds: [] }] };
 		const names = withLibraryVariables(taken, library).collections.map((c) => c.name);
-		expect(names).toContain("base/color (aaaaaa111)");
+		expect(names).toContain("base/color (aaaaa1111)");
 		expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(names.length);
 	});
 });
@@ -106,9 +106,9 @@ describe("export", () => {
 	it("resolves references into library sets instead of opaque library IDs", () => {
 		const d = doc();
 		const accent = d.sets.find((s) => s.name === "theme")!.tokens.find((t) => t.path.join("/") === "fg/accent")!;
-		expect(accent.values.Light.reference).toBe("{base-color-aaaaaa.coral.8}");
-		expect(accent.values.Dark.reference).toBe("{base-color-bbbbbb.coral.8}");
-		expect(d.sets.filter((s) => s.meta?.library).map((s) => s.name)).toEqual(["base/color (aaaaaa)", "base/color (bbbbbb)"]);
+		expect(accent.values.Light.reference).toBe("{base-color-aaaaa1.coral.8}");
+		expect(accent.values.Dark.reference).toBe("{base-color-bbbbb2.coral.8}");
+		expect(d.sets.filter((s) => s.meta?.library).map((s) => s.name)).toEqual(["base/color (aaaaa1)", "base/color (bbbbb2)"]);
 	});
 
 	it("DTCG carries the library flag and parses back with it", () => {
@@ -117,7 +117,7 @@ describe("export", () => {
 		expect([...new Set(out.match(/__library:[^}"]+/g))]).toEqual(["__library:VariableID:zzz/9:9"]);
 		const parsed = parseDtcg({ payload: out }).document;
 		const libs = parsed.sets.filter((s) => s.meta?.library);
-		expect(libs.map((s) => s.meta!.library!.collectionKey).sort()).toEqual(["aaaaaa111", "bbbbbb222"]);
+		expect(libs.map((s) => s.meta!.library!.collectionKey).sort()).toEqual(["aaaaa1111", "bbbbb2222"]);
 	});
 
 	it("other formats get the mode-correct library value and no library tokens", () => {
@@ -152,7 +152,7 @@ describe("import", () => {
 
 	it("maps a reference into a library set back to the library variable's ID", () => {
 		const resolve = makeAliasIdResolver(figmaDoc, fileDoc, new Set(), new Map());
-		expect(resolve("{base-color-bbbbbb.coral.8}")).toEqual({ id: "VariableID:bbb/1:1" });
+		expect(resolve("{base-color-bbbbb2.coral.8}")).toEqual({ id: "VariableID:bbb/1:1" });
 	});
 
 });
@@ -246,7 +246,7 @@ describe("second review fixes", () => {
 	it("tags library collections whose names collide by slug, not only exactly", () => {
 		const lib: LibraryVariables = { ...library, collections: [{ ...library.collections[0], name: "Theme" }], variables: library.variables.slice(0, 3) };
 		const names = withLibraryVariables(local, lib).collections.map((c) => c.name);
-		expect(names).toContain("Theme (aaaaaa)"); // local "theme" and library "Theme" share a slug
+		expect(names).toContain("Theme (aaaaa1)"); // local "theme" and library "Theme" share a slug
 	});
 
 	it("DTCG split by mode keeps opaque library references (no sets it can't hold), and re-imports as unchanged", () => {
@@ -333,10 +333,10 @@ describe("independent review fixes", () => {
 
 	it("a split export doesn't retarget to a local collection that later took the library's set name", () => {
 		const { code } = splitExport();
-		// Later: the file gained a local "base/color (aaaaaa)"-slug collection with the same path.
+		// Later: the file gained a local "base/color (aaaaa1)"-slug collection with the same path.
 		const laterLocal = {
 			...local,
-			collections: [...local.collections, { id: "VariableCollectionId:7:0", name: "base/color (aaaaaa)", modes: [{ modeId: "7:0", name: "Default" }], variableIds: ["VariableID:7:1"] }],
+			collections: [...local.collections, { id: "VariableCollectionId:7:0", name: "base/color (aaaaa1)", modes: [{ modeId: "7:0", name: "Default" }], variableIds: ["VariableID:7:1"] }],
 			variables: [...local.variables, { id: "VariableID:7:1", name: "coral/8", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:7:0", valuesByMode: { "7:0": hex(0, 0, 0) } }],
 		};
 		const figmaLater = convertFigmaVariablesToDocument(withLibraryVariables(laterLocal, library), {}).document;
@@ -506,7 +506,7 @@ describe("fourth review fixes", () => {
 	});
 
 	it("a library collection named exactly like an earlier tag still gets a unique name", () => {
-		const third = { ...library.collections[0], id: "VariableCollectionId:ccc/1:0", key: "cccccc333", name: "base/color (aaaaaa)" };
+		const third = { ...library.collections[0], id: "VariableCollectionId:ccc/1:0", key: "cccccc333", name: "base/color (aaaaa1)" };
 		const lib: LibraryVariables = { ...library, collections: [...library.collections, third] };
 		const names = withLibraryVariables(local, lib).collections.map((c) => c.name);
 		expect(new Set(names).size).toBe(names.length);
@@ -596,12 +596,12 @@ describe("fifth review fixes", () => {
 		const edited = {
 			...exported,
 			sets: exported.sets.map((s) =>
-				s.meta?.library && s.name.endsWith("(aaaaaa)")
+				s.meta?.library && s.name.endsWith("(aaaaa1)")
 					? { ...s, tokens: [...s.tokens.map((t) => (t.path.join(".") === "coral.8" ? { ...t, values: { default: { literal: "#123456" } } } : t)), { path: ["new"], type: "color", values: { default: { literal: "#000000" } } } as any] }
 					: s,
 			),
 		};
-		expect(libraryTokenEdits(edited).sort()).toEqual(["base/color (aaaaaa)/coral/8", "base/color (aaaaaa)/new"]);
+		expect(libraryTokenEdits(edited).sort()).toEqual(["base/color (aaaaa1)/coral/8", "base/color (aaaaa1)/new"]);
 	});
 
 	it("the library walk reports non-remote and truncated variables as missing", async () => {
@@ -618,7 +618,7 @@ describe("fifth review fixes", () => {
 			fileKey: null,
 			variables: {
 				getVariableByIdAsync: async (id: string) => ({ id, name: id, key: id, remote: true, resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { m: { r: 0, g: 0, b: 0, a: 1 } } }),
-				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcdef1", modes: [{ modeId: "m", name: "Default" }] }),
+				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcde11", modes: [{ modeId: "m", name: "Default" }] }),
 			},
 		};
 		const lib = await fetchLibraryVariables({ executeCodeViaUI: async (code: string) => ({ success: true, result: await new AsyncFunction("figma", code)(figma) }) } as any, ids);
@@ -706,7 +706,7 @@ describe("seventh review fixes", () => {
 
 	it("references into a tagged library set use the tagged path (as the docs show)", () => {
 		const content = format(doc(), { target: { format: "dtcg" } }).files[0].content;
-		expect(content).toMatch(/"\{base-color-aaaaaa\.coral\.8\}"/);
+		expect(content).toMatch(/"\{base-color-aaaaa1\.coral\.8\}"/);
 	});
 });
 
@@ -849,7 +849,7 @@ describe("ninth review fixes", () => {
 		const payload = {
 			collections: [
 				{ id: "C:theme", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
-				{ id: "C:lib", name: "palette", key: "abcdef123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
+				{ id: "C:lib", name: "palette", key: "abcde1123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
 			],
 			variables: [
 				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:theme", valuesByMode: { t: alias("V:p") } },
@@ -858,7 +858,7 @@ describe("ninth review fixes", () => {
 		};
 		const d = convertFigmaVariablesToDocument(withRemoteAsLibrary(payload), {}).document;
 		const libSet = d.sets.find((s: any) => s.meta?.library)!;
-		expect(libSet.name).toBe("palette (abcdef)");
+		expect(libSet.name).toBe("palette (abcde1)");
 		expect(withoutLibrarySets(d).sets.map((s: any) => s.name)).toEqual(["theme"]);
 		expect(withRemoteAsLibrary(local)).toBe(local); // no remote collections: unchanged
 	});
@@ -1086,7 +1086,7 @@ describe("thirteenth review fixes", () => {
 			fileKey,
 			variables: {
 				getVariableByIdAsync: async (id: string) => (lookups.push(id), vars[id] ?? null),
-				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcdef1", modes: [{ modeId: "m", name: "Default" }] }),
+				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcde11", modes: [{ modeId: "m", name: "Default" }] }),
 			},
 		});
 		const libVar = { id: "VariableID:lib/1:1", name: "red", key: "k", remote: true, resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { m: { r: 1, g: 0, b: 0, a: 1 } } };
@@ -1108,7 +1108,7 @@ describe("thirteenth review fixes", () => {
 
 	it("a library chain that breaks at a later hop is skipped naming the variable it broke at", () => {
 		const lib: LibraryVariables = {
-			collections: [{ id: "VariableCollectionId:l/1:0", name: "l", key: "abcdef1", modes: [{ modeId: "a", name: "Default" }], variableIds: [], library: { collectionKey: "abcdef1" } }],
+			collections: [{ id: "VariableCollectionId:l/1:0", name: "l", key: "abcde11", modes: [{ modeId: "a", name: "Default" }], variableIds: [], library: { collectionKey: "abcde11" } }],
 			variables: [{ id: "VariableID:l/1:1", name: "mid", key: "k", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:l/1:0", valuesByMode: { a: alias("VariableID:gone/2:2") }, remote: true }],
 			missing: ["VariableID:gone/2:2"],
 			truncated: false,
@@ -1134,7 +1134,7 @@ describe("shared library pipeline", () => {
 		const payload = {
 			collections: [
 				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
-				{ id: "C:lib", name: "palette", key: "abcdef123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
+				{ id: "C:lib", name: "palette", key: "abcde1123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
 			],
 			variables: [
 				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:p") } },
@@ -1144,7 +1144,7 @@ describe("shared library pipeline", () => {
 		const read = jest.fn();
 		const out = await resolveLibraryAliases(payload, read as any);
 		expect(read).not.toHaveBeenCalled(); // nothing left to read
-		expect(out.payload.collections.find((c: any) => c.id === "C:lib")).toMatchObject({ name: "palette (abcdef)", library: { collectionKey: "abcdef123" } });
+		expect(out.payload.collections.find((c: any) => c.id === "C:lib")).toMatchObject({ name: "palette (abcde1)", library: { collectionKey: "abcde1123" } });
 		// Running it again changes nothing.
 		expect(withRemoteAsLibrary(out.payload)).toBe(out.payload);
 	});
@@ -1179,7 +1179,7 @@ describe("modes filter and library collections", () => {
 		const payload = {
 			collections: [
 				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
-				{ id: "C:lib", name: "palette", key: "abcdef1", library: { collectionKey: "abcdef1" }, modes: [{ modeId: "p", name: "default" }], variableIds: ["V:p"] },
+				{ id: "C:lib", name: "palette", key: "abcde11", library: { collectionKey: "abcde11" }, modes: [{ modeId: "p", name: "default" }], variableIds: ["V:p"] },
 			],
 			variables: [
 				// No exported token aliases it, but DTCG still writes the whole library set.
@@ -1253,8 +1253,8 @@ describe("composed colors Figma resolved", () => {
 		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
 		const d: any = {
 			sets: [
-				{ name: "lib (abcdef)", modes: ["Default"], meta: { library: { collectionKey: "abcdef" } }, tokens: [tok("c", { Default: { reference: "{__library:VariableID:gone/1:1}" } }, "VariableID:lib/1:1")] },
-				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { literal: "#FF000080", composed: { color: { reference: "{lib-abcdef.c}" }, opacity: { literal: 50 } } } })] },
+				{ name: "lib (abcde1)", modes: ["Default"], meta: { library: { collectionKey: "abcde1" } }, tokens: [tok("c", { Default: { reference: "{__library:VariableID:gone/1:1}" } }, "VariableID:lib/1:1")] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { literal: "#FF000080", composed: { color: { reference: "{lib-abcde1.c}" }, opacity: { literal: 50 } } } })] },
 			],
 		};
 		const r = documentForFormat(d, "css-vars");
@@ -1348,9 +1348,9 @@ describe("twenty-third review fixes", () => {
 		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
 		const d: any = {
 			sets: [
-				{ name: "lib (abcdef)", modes: ["Default"], meta: { library: { collectionKey: "abcdef" } }, tokens: [tok("red", { Default: { literal: "#FF0000" } }, "VariableID:lib/1:1")] },
+				{ name: "lib (abcde1)", modes: ["Default"], meta: { library: { collectionKey: "abcde1" } }, tokens: [tok("red", { Default: { literal: "#FF0000" } }, "VariableID:lib/1:1")] },
 				// No literal (the converter couldn't resolve it), a library color part at 50%.
-				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { composed: { color: { reference: "{lib-abcdef.red}" }, opacity: { literal: 50 } } } })] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { composed: { color: { reference: "{lib-abcde1.red}" }, opacity: { literal: 50 } } } })] },
 			],
 		};
 		const r = documentForFormat(d, "json-flat");
@@ -1392,6 +1392,34 @@ describe("pickAliasMode", () => {
 		expect(pickAliasMode(["Light", "Dark"], "Brand", true, () => true)).toBe("Light");
 		expect(pickAliasMode(["Light", "Dark"], "dark", true, () => true)).toBe("Dark");
 		expect(pickAliasMode(["Light", "Dark"], "dark", false, () => true)).toBe("Light");
+	});
+});
+
+describe("twenty-sixth review fixes", () => {
+	it("a key whose first 6 characters have no digit gets a longer tag import recognizes", () => {
+		const lib: LibraryVariables = {
+			collections: [{ id: "VariableCollectionId:x/1:0", name: "palette", key: "abcdef12aaaa", modes: [{ modeId: "p", name: "Default" }], variableIds: [], library: { collectionKey: "abcdef12aaaa" } }],
+			variables: [],
+			missing: [],
+			truncated: false,
+		};
+		const name = withLibraryVariables({ collections: [], variables: [] }, { ...lib, variables: [{ id: "VariableID:x/1:1", name: "a", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:x/1:0", valuesByMode: { p: hex(0, 0, 0) }, remote: true }] }).collections[0].name;
+		expect(name).toBe("palette (abcdef12aaaa)");
+		const one: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [{ path: ["fg"], type: "color", values: { Light: { reference: "{palette-abcdef12aaaa.a}" } } }] }] };
+		expect(needsLibraryContext(one)).toBe(true);
+	});
+
+	it("a composed color resolved from parts records whether its color part is opaque", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "lib (a1b2c3)", modes: ["Default"], meta: { library: { collectionKey: "a1b2c3" } }, tokens: [tok("glass", { Default: { literal: "#11223380" } }, "VariableID:lib/1:1")] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { composed: { color: { reference: "{lib-a1b2c3.glass}" }, opacity: { literal: 50 } } } })] },
+			],
+		};
+		const scrim = documentForFormat(d, "css-vars").doc.sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
+		expect(scrim.composed?.colorOpaque).toBe(false);
+		expect(String(scrim.literal).toUpperCase()).toBe("#11223380"); // the color's own alpha, as Figma renders it
 	});
 });
 

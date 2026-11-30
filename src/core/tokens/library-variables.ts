@@ -278,6 +278,9 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 		// alphanumerics, so the tag stays a word import can recognize.
 		const key = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "").replace(/[^0-9a-z]/gi, "").toLowerCase();
 		for (const len of [6, 12, key.length]) {
+			// A tag import can recognize contains a digit (LIBRARY_SET_PATH):
+			// a slice without one lengthens, like a taken name.
+			if (len < key.length && !/\d/.test(key.slice(0, len))) continue;
 			const name = `${c.name} (${key.slice(0, len)})`;
 			if (!used.has(slug(name))) {
 				used.add(slug(name));
@@ -452,7 +455,8 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 							// Every part resolved where the converter couldn't: write the
 							// color it renders too, so formats that need one value have it.
 							const { reference: _fallbackRef, ...rest } = value;
-							next = { ...rest, composed: parts, ...composedLiteral(parts) };
+							const opaque = colorPartOpaque(parts);
+							next = { ...rest, composed: opaque === undefined ? parts : { ...parts, colorOpaque: opaque }, ...composedLiteral(parts) };
 						}
 					}
 				} else if (value.reference && lib.isLibraryRef(value.reference)) {
@@ -474,6 +478,13 @@ function composedLiteral(c: NonNullable<TokenValue["composed"]>): Pick<TokenValu
 	if (!rgba) return {};
 	const a = composedAlpha(rgba.a < 1 ? rgba.a : undefined, c.opacity.literal);
 	return { literal: rgbaToHex({ ...rgba, a }), rawColor: { r: rgba.r, g: rgba.g, b: rgba.b, a } };
+}
+
+/** Whether a composed color's color part is opaque (formatters then apply the opacity), as the converter records it. */
+function colorPartOpaque(c: NonNullable<TokenValue["composed"]>): boolean | undefined {
+	if (!("literal" in c.color)) return undefined;
+	const rgba = hexToRawRgba(String(c.color.literal));
+	return rgba ? rgba.a >= 1 : undefined;
 }
 
 /** A composed color's part that's in the opaque library form, if any. */
