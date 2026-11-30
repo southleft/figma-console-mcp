@@ -329,7 +329,18 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 	const extra = context ? context.sets.filter((s) => isLibrarySet(s) && !own.has(s.name)) : [];
 	if (!doc.sets.some(isLibrarySet) && extra.length === 0) return doc;
 	const lib = libraryContext(extra.length ? { ...doc, sets: [...doc.sets, ...extra] } : doc);
-	const canon = (reference: string): string => (lib.isLibraryRef(reference) ? lib.sentinel(reference) : reference);
+	const contextLib = context ? libraryContext(context) : null;
+	// The library variable's ID: from the document's own library set, else
+	// from the context's (a hand-edited file's library token may have lost its
+	// recorded ID). Without an ID anywhere, the reference is left as written
+	// rather than turned into an unmatchable {unknown}.
+	const canon = (reference: string): string => {
+		if (!lib.isLibraryRef(reference)) return reference;
+		const own = lib.sentinel(reference);
+		if (own !== "{unknown}") return own;
+		const fromContext = contextLib?.isLibraryRef(reference) ? contextLib.sentinel(reference) : "{unknown}";
+		return fromContext !== "{unknown}" ? fromContext : reference;
+	};
 	const canonValue = (value: TokenValue): TokenValue => {
 		if (value.reference && lib.isLibraryRef(value.reference)) return { ...value, reference: canon(value.reference) };
 		if (value.composed) {

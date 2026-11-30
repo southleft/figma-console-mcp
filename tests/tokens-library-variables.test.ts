@@ -359,4 +359,23 @@ describe("independent review fixes", () => {
 		expect(css).not.toMatch(/--bg-scrim: #7E2011;/);
 		expect(css).toMatch(/bg-scrim: skipped/);
 	});
+
+	it("a library token without its recorded ID takes the ID from Figma's side, never {unknown}", () => {
+		const figmaDoc = figmaWithLib();
+		const fileDoc = parseDtcg({ payload: format(figmaDoc, { target: { format: "dtcg" } }).files[0].content }).document;
+		// Hand-edited file: the library token lost its variableId.
+		const stripped = {
+			...fileDoc,
+			sets: fileDoc.sets.map((s) =>
+				s.meta?.library
+					? { ...s, tokens: s.tokens.map((t) => ({ ...t, extensions: { ...t.extensions, "figma-console-mcp": { ...t.extensions?.["figma-console-mcp"], variableId: undefined } } })) }
+					: s,
+			),
+		};
+		const code = canonicalizeLibraryReferences(stripped as any, figmaDoc);
+		const all = JSON.stringify(code.sets.filter((s) => !s.meta?.library));
+		expect(all).not.toMatch(/\{unknown\}/);
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(code));
+		expect(diff.toUpdate).toEqual([]);
+	});
 });
