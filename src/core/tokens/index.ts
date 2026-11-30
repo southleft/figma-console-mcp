@@ -72,6 +72,7 @@ export {
   type TokenLookupEntry,
   resolveReference,
   resolveAliasChain,
+  isOpaqueLibraryRef,
   validateAliases,
   formatDtcgReference,
   parseDtcgReference,
@@ -111,8 +112,8 @@ export {
   resolveLibraryAliases,
   documentForFormat,
   needsLibraryContext,
-  isOpaqueLibraryRef,
   libraryTokenEdits,
+  isLibraryWarning,
   skipReferencesToUnresolved,
   type LibrarySummary,
 } from "./library-variables.js";

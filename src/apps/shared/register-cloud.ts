@@ -72,7 +72,7 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		// call when that isn't the browsed file (a plugin that doesn't report
 		// its key is taken to be the browsed file, as data.ts bridgeTarget does).
 		return fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey });
-	});
+	}, 0 /* no library cache: Cloud Mode keeps no variables cache either */);
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);
 	return true;

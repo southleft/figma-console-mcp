@@ -98,7 +98,8 @@ while (level.length) {
 		collectionIds.add(v.variableCollectionId);
 		variables.push({ id: v.id, name: v.name, key: v.key, resolvedType: v.resolvedType, variableCollectionId: v.variableCollectionId, description: v.description || '', scopes: v.scopes, valuesByMode, remote: true });
 	});
-	if (truncated) break;
+	// Chain targets of the variables read at the cut-off level weren't read either.
+	if (truncated) { missing.push(...next); break; }
 	level = next;
 }
 const collections = (await Promise.all([...collectionIds].map((cid) => figma.variables.getVariableCollectionByIdAsync(cid).catch(() => null)))).filter(Boolean).map((c) => ({ id: c.id, name: c.name, key: c.key, modes: c.modes, variableIds: variables.filter((v) => v.variableCollectionId === c.id).map((v) => v.id), library: { collectionKey: c.key } }));
@@ -140,11 +141,13 @@ export async function fetchLibraryVariables(
 
 /**
  * The payload plus the library collections and variables (library ones never
- * duplicate local ones). Collection names become token set names, so a
- * library collection whose name is already taken — by a local collection or
- * another library's (two libraries can both have "palette/light") — gets
- * a short tag from its key: "palette/light (a1b2c3)". Same input, same
- * names, so export and import agree.
+ * duplicate local ones). Collection names become token set names, and every
+ * library collection's name carries a short tag from its key —
+ * "palette/light (a1b2c3)" — so a set's name doesn't depend on which other
+ * collections an export happened to include (two libraries can both have
+ * "palette/light", and a scoped export might see only one), and never
+ * collides with a local collection. The tag lengthens in the unlikely case
+ * that a name is still taken.
  */
 export function withLibraryVariables<P extends { collections: any[]; variables: any[] }>(payload: P, lib: LibraryVariables): P {
 	const localCollections = new Set(payload.collections.map((c) => c.id));
@@ -155,17 +158,8 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 	// Sets are keyed by their slug ("Primitives" and "primitives" are the same
 	// key), so collisions are judged on slugs.
 	const slug = (name: string) => slugifySetName(name);
-	const nameCount = new Map<string, number>();
-	for (const c of [...payload.collections, ...added]) nameCount.set(slug(c.name), (nameCount.get(slug(c.name)) ?? 0) + 1);
-	const taken = new Set(payload.collections.map((c) => slug(c.name)));
-	const used = new Set(taken);
+	const used = new Set(payload.collections.map((c) => slug(c.name)));
 	const renamed = added.map((c) => {
-		if ((nameCount.get(slug(c.name)) ?? 0) < 2 && !taken.has(slug(c.name)) && !used.has(slug(c.name))) {
-			used.add(slug(c.name));
-			return c;
-		}
-		// Lengthen the tag until the name is free (a local collection could
-		// already be called "palette (a1b2c3)").
 		const key = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "");
 		for (const len of [6, 12, key.length]) {
 			const name = `${c.name} (${key.slice(0, len)})`;
@@ -203,8 +197,6 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 	if (lib.truncated) out.push(`Stopped reading library variables at ${LIBRARY_VARIABLE_LIMIT}; some references may stay unresolved.`);
 	return out;
 }
-
-export { isOpaqueLibraryRef };
 
 export function isLibrarySet(set: TokenSet): boolean {
 	return !!set.meta?.library;
@@ -345,7 +337,8 @@ function libraryContext(doc: TokenDocument) {
 		const id = entry(reference)?.token.extensions?.["figma-console-mcp"]?.variableId;
 		return typeof id === "string" ? `{__library:${id}}` : "{unknown}";
 	};
-	return { isLibraryRef, resolve, sentinel };
+	const exists = (reference: string): boolean => !!entry(reference);
+	return { isLibraryRef, resolve, sentinel, exists };
 }
 
 /**
@@ -466,7 +459,12 @@ export function documentForFormat(
 		return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
 	}
 	const { doc: inlined, unresolved } = inlineLibraryReferences(doc);
-	const { doc: closed, skipped } = skipReferencesToUnresolved(inlined);
+	// CSS and Tailwind v4 define each mode's value in its own block, so a
+	// reference only needs the target's value in the same mode; other formats
+	// reference the target's primary-mode value from every mode.
+	const { doc: closed, skipped } = skipReferencesToUnresolved(inlined, {
+		primaryModeMatters: format !== "css-vars" && format !== "tailwind-v4",
+	});
 	return { doc: closed, unresolved: unresolved + skipped };
 }
 
@@ -477,18 +475,38 @@ export function documentForFormat(
  * (var(--x), $x, {x}) to a token the output doesn't define. Applies to
  * files without library sets too ("skip" exports, failed reads).
  */
-export function skipReferencesToUnresolved(doc: TokenDocument): { doc: TokenDocument; skipped: number } {
+export function skipReferencesToUnresolved(
+	doc: TokenDocument,
+	opts: { primaryModeMatters?: boolean } = {},
+): { doc: TokenDocument; skipped: number } {
 	const lookup = buildTokenLookup(doc);
-	const endsOpaque = (reference: string, mode: string): string | null => {
+	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
+	// `seen` is shared across the recursion below (keyed by token and mode),
+	// so an alias loop across collections can't recurse forever.
+	const endsOpaque = (reference: string, mode: string, seen: Set<string> = new Set()): string | null => {
 		let ref = reference;
-		const seen = new Set<string>();
 		for (let hop = 0; hop < 64; hop++) {
 			if (isOpaqueLibraryRef(ref)) return ref;
 			const key = ref.replace(/^\{|\}$/g, "");
-			if (seen.has(key)) return null;
-			seen.add(key);
+			if (seen.has(`${key}|${mode}`)) return null;
+			seen.add(`${key}|${mode}`);
 			const e = lookup.get(key);
 			if (!e) return null;
+			// Formats that name a token by its primary-mode value (SCSS's
+			// $token, Style Dictionary's {token}) reference that value from every
+			// mode: if it's skipped, so is the reference.
+			if (opts.primaryModeMatters) {
+				const primary = setModes.get(e.setName)?.[0];
+				const pv = primary !== undefined ? e.token.values[primary] : undefined;
+				if (pv && primary !== undefined && primary !== mode) {
+					const r = pv.reference ?? (pv.composed && pv.literal === undefined ? [pv.composed.color, pv.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((x) => isOpaqueLibraryRef(x)) : undefined);
+					if (r && isOpaqueLibraryRef(r)) return r;
+					if (pv.reference) {
+						const deeper = endsOpaque(pv.reference, primary, seen);
+						if (deeper) return deeper;
+					}
+				}
+			}
 			const vals = Object.values(e.token.values);
 			let v = e.token.values[mode] ?? (vals.length === 1 ? vals[0] : undefined);
 			if (!v) {
@@ -499,7 +517,7 @@ export function skipReferencesToUnresolved(doc: TokenDocument): { doc: TokenDocu
 					const r = other.reference ?? (other.composed && other.literal === undefined ? [other.composed.color, other.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((x) => isOpaqueLibraryRef(x)) : undefined);
 					if (r && isOpaqueLibraryRef(r)) return r;
 					if (other.reference) {
-						const deeper = endsOpaque(other.reference, m);
+						const deeper = endsOpaque(other.reference, m, seen);
 						if (deeper) return deeper;
 					}
 				}
@@ -588,19 +606,22 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 }
 
 /**
- * Whether import needs Figma's library variables to compare this token
- * file: does any reference land in one of the file's library sets on a
- * token that lost its recorded library variable ID? Files written by export
- * carry what they need (single-file DTCG has its library sets with IDs;
- * split and "skip" exports hold the opaque form), so a typical import skips
- * the read entirely. A reference that resolves nowhere in the file is left
- * to the usual handling: reading the library can't map it.
+ * Whether import needs Figma's library variables to compare this token file:
+ * is there a reference the file can't map to a library variable ID on its
+ * own? That's a reference into one of its library sets on a token that lost
+ * its recorded ID, or a reference that resolves nowhere in the file — it may
+ * point at a library set the file doesn't contain (a split or hand-edited
+ * file). Files written by export resolve on their own (single-file DTCG
+ * carries its library sets with IDs; split and "skip" exports hold the
+ * opaque form), so a typical import skips the read.
  */
 export function needsLibraryContext(doc: TokenDocument): boolean {
-	if (!doc.sets.some(isLibrarySet)) return false;
 	const lib = libraryContext(doc);
-	const needs = (reference: string | undefined): boolean =>
-		!!reference && !isOpaqueLibraryRef(reference) && lib.isLibraryRef(reference) && lib.sentinel(reference) === "{unknown}";
+	const needs = (reference: string | undefined): boolean => {
+		if (!reference || isOpaqueLibraryRef(reference)) return false;
+		if (!lib.exists(reference)) return true;
+		return lib.isLibraryRef(reference) && lib.sentinel(reference) === "{unknown}";
+	};
 	for (const set of doc.sets) {
 		if (isLibrarySet(set)) continue;
 		for (const token of set.tokens) {
@@ -639,4 +660,16 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
 		}
 	}
 	return out;
+}
+
+/**
+ * Whether a warning is about variables from other libraries: the read's own
+ * summaries (describeLibraryFetch, resolveLibraryAliases), the converter's
+ * unresolved-alias note, and the formatters' per-token skip notes. Kept next
+ * to the messages it matches, so callers can count or group them.
+ */
+export function isLibraryWarning(warning: string): boolean {
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved/.test(
+		warning,
+	);
 }

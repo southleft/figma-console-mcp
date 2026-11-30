@@ -16,6 +16,8 @@ import {
 	libraryTokenEdits,
 	format,
 	inlineLibraryReferences,
+	isLibraryWarning,
+	skipReferencesToUnresolved,
 	unknownAliasIds,
 	withLibraryVariables,
 	withoutLibrarySets,
@@ -76,9 +78,18 @@ describe("withLibraryVariables", () => {
 		const reversed = { ...library, collections: [...library.collections].reverse() };
 		expect(withLibraryVariables(local, reversed).collections.map((c) => c.name)).toEqual(names);
 	});
-	it("keeps a unique library name as is", () => {
+	it("tags even a unique library name, so a token's name doesn't depend on what else was read", () => {
 		const one = { ...library, collections: [library.collections[0]], variables: library.variables.slice(0, 3) };
-		expect(withLibraryVariables(local, one).collections.map((c) => c.name)).toContain("base/color");
+		const names = withLibraryVariables(local, one).collections.map((c) => c.name);
+		expect(names).toContain("base/color (aaaaaa)");
+		// Same name whether read alone or alongside its same-named sibling.
+		expect(withLibraryVariables(local, library).collections.map((c) => c.name)).toContain("base/color (aaaaaa)");
+	});
+	it("lengthens the tag when a local collection already has the tagged name", () => {
+		const taken = { ...local, collections: [...local.collections, { id: "VariableCollectionId:8:0", name: "Base/Color (AAAAAA)", modes: [{ modeId: "8:0", name: "Default" }], variableIds: [] }] };
+		const names = withLibraryVariables(taken, library).collections.map((c) => c.name);
+		expect(names).toContain("base/color (aaaaaa111)");
+		expect(new Set(names.map((n) => n.toLowerCase())).size).toBe(names.length);
 	});
 });
 
@@ -418,9 +429,10 @@ describe("final review fixes", () => {
 		const exported = parseDtcg({ payload: format(doc(), { target: { format: "dtcg" } }).files[0].content }).document;
 		expect(needsLibraryContext(exported)).toBe(false); // carries its library sets with IDs
 		expect(needsLibraryContext(convertFigmaVariablesToDocument(local, {}).document)).toBe(false); // opaque form
-		// A reference that resolves nowhere in the file: reading the library can't map it.
+		// A reference that resolves nowhere in the file (a split file imported
+		// alone): only the library read can tell whether it names a library token.
 		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
-		expect(needsLibraryContext(orphan)).toBe(false);
+		expect(needsLibraryContext(orphan)).toBe(true);
 	});
 });
 
@@ -471,9 +483,11 @@ describe("fourth review fixes", () => {
 		expect(surface.Dark).toEqual({ literal: "#000000" });
 	});
 
-	it("reads the library only for references into library tokens that lost their ID, not for dangling local references", () => {
+	it("reads the library for references into library tokens that lost their ID, and for references the file can't map", () => {
+		const mapped: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}" } })] }] };
+		expect(needsLibraryContext(mapped)).toBe(false);
 		const dangling: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{colors.missing}" } })] }] };
-		expect(needsLibraryContext(dangling)).toBe(false);
+		expect(needsLibraryContext(dangling)).toBe(true);
 		const lostId: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } })]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}" } })] }] };
 		expect(needsLibraryContext(lostId)).toBe(true);
 	});
@@ -570,5 +584,48 @@ describe("fifth review fixes", () => {
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
 		expect(code).toMatch(/if \(!v \|\| !v\.remote\) \{ missing\.push/);
 		expect(code).toMatch(/missing\.push\(\.\.\.level\.slice\(keep\)\)/);
+	});
+});
+
+// From the sixth review.
+describe("sixth review fixes", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+	const opaque = "{__library:VariableID:gone/1:1}";
+
+	it("an alias loop across collections with different modes terminates", () => {
+		const d: any = {
+			sets: [
+				{ name: "a", modes: ["Light", "Dark"], tokens: [tok("x", { Light: { reference: "{b.y}" }, Dark: { literal: "#000000" } })] },
+				{ name: "b", modes: ["Default"], tokens: [tok("y", { Default: { reference: "{a.x}" } })] },
+			],
+		};
+		expect(() => skipReferencesToUnresolved(d)).not.toThrow();
+		expect(skipReferencesToUnresolved(d).skipped).toBe(0);
+	});
+
+	it("SCSS and Style Dictionary skip a reference whose target's primary-mode value is skipped; CSS doesn't", () => {
+		const d: any = {
+			sets: [
+				{ name: "theme", modes: ["Light", "Dark"], tokens: [tok("fg", { Light: { reference: opaque }, Dark: { literal: "#FFFFFF" } }), tok("link", { Light: { reference: "{theme.fg}" }, Dark: { reference: "{theme.fg}" } })] },
+			],
+		};
+		const withPrimary = skipReferencesToUnresolved(d, { primaryModeMatters: true }).doc.sets[0].tokens.find((t: any) => t.path[0] === "link")!.values;
+		expect(isOpaqueLibraryRef(withPrimary.Dark.reference)).toBe(true); // skipped, like its target
+		const css = skipReferencesToUnresolved(d).doc.sets[0].tokens.find((t: any) => t.path[0] === "link")!.values;
+		expect(css.Dark.reference).toBe("{theme.fg}");
+		const scss = format(documentForFormat(d, "scss").doc, { target: { format: "scss" } }).files[0].content;
+		expect(scss).not.toMatch(/"Dark": \$fg\b/); // would reference a skipped variable
+	});
+
+	it("isLibraryWarning knows the library messages and nothing else", () => {
+		expect(isLibraryWarning("Included 3 variables from 1 library collection (\"x\") so references to them resolve.")).toBe(true);
+		expect(isLibraryWarning("Alias to unknown variable ID VariableID:x/1")).toBe(true);
+		expect(isLibraryWarning("Token color.bg has no value for mode Dark")).toBe(false);
+	});
+
+	it("a truncated walk reports the next level's chain targets as missing", async () => {
+		let code = "";
+		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
+		expect(code).toMatch(/if \(truncated\) \{ missing\.push\(\.\.\.next\); break; \}/);
 	});
 });

@@ -27,7 +27,6 @@ export type ComposedResult =
   | { kind: "expression"; text: string }
   | { kind: "fallback"; reason: string };
 
-const isLibraryRef = isOpaqueLibraryRef;
 
 export function renderComposed(composed: ComposedColor, r: ComposedRenderer): ComposedResult {
   if (composed.colorOpaque === false) {
@@ -38,7 +37,7 @@ export function renderComposed(composed: ComposedColor, r: ComposedRenderer): Co
   }
   let color: string | null;
   if ("reference" in composed.color) {
-    if (isLibraryRef(composed.color.reference)) return { kind: "fallback", reason: "its color is a library variable" };
+    if (isOpaqueLibraryRef(composed.color.reference)) return { kind: "fallback", reason: "its color is a library variable" };
     color = r.ref(composed.color.reference);
   } else {
     color = r.colorLiteral(composed.color.literal);
@@ -47,7 +46,7 @@ export function renderComposed(composed: ComposedColor, r: ComposedRenderer): Co
 
   let opacity: ComposedOpacity;
   if ("reference" in composed.opacity) {
-    if (isLibraryRef(composed.opacity.reference)) return { kind: "fallback", reason: "its opacity is a library variable" };
+    if (isOpaqueLibraryRef(composed.opacity.reference)) return { kind: "fallback", reason: "its opacity is a library variable" };
     const name = r.ref(composed.opacity.reference);
     if (!name) return { kind: "fallback", reason: "its opacity reference could not be named in this format" };
     opacity = { ref: name };

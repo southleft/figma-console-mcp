@@ -222,6 +222,16 @@ export function resolveReference(
 }
 
 /**
+ * The opaque forms a reference takes when its target is a library variable
+ * that wasn't read: `{__library:<variableId>}`, or `{unknown}` without an ID.
+ */
+export function isOpaqueLibraryRef(reference: string | undefined): boolean {
+  if (!reference) return false;
+  const bare = reference.replace(/^\{|\}$/g, "");
+  return bare.startsWith("__library:") || bare === "unknown";
+}
+
+/**
  * Resolve an alias chain to its final literal value, walking through
  * intermediate alias hops. Returns the final TokenValue (with `literal` set
  * if resolution succeeded) or `null` if the chain ends at a cross-library
@@ -235,15 +245,6 @@ export function resolveReference(
  * (unresolvable / cycle) into `null` rather than throwing; formatters can
  * then emit a comment or skip the token instead of failing the whole export.
  */
-/**
- * The opaque forms a reference takes when its target is a library variable
- * that wasn't read: `{__library:<variableId>}`, or `{unknown}` without an ID.
- */
-export function isOpaqueLibraryRef(reference: string | undefined): boolean {
-  if (!reference) return false;
-  const bare = reference.replace(/^\{|\}$/g, "");
-  return bare.startsWith("__library:") || bare === "unknown";
-}
 
 export function resolveAliasChain(
   value: TokenValue,

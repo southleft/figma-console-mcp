@@ -1,0 +1,71 @@
+/**
+ * Token Browser downloads read other libraries through one cache slot: several
+ * downloads share a read, a refresh clears it, and a 0 cache (Cloud Mode)
+ * reads every time.
+ */
+jest.mock("@modelcontextprotocol/ext-apps/server", () => ({
+	RESOURCE_MIME_TYPE: "text/html",
+	registerAppResource: () => undefined,
+	registerAppTool: (server: any, name: string, _cfg: any, handler: any) => server.registerTool(name, _cfg, handler),
+}));
+
+jest.mock("../src/apps/shared/server.js", () => ({
+	builtAppHtml: () => async () => "",
+	...jest.requireActual("../src/apps/shared/urls"),
+}));
+
+import { registerTokenBrowserApp } from "../src/apps/token-browser/server";
+
+const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+const data = {
+	collections: [{ id: "VariableCollectionId:1:0", name: "theme", modes: [{ modeId: "1:0", name: "Light" }], variableIds: ["VariableID:1:1"] }],
+	variables: [{ id: "VariableID:1:1", name: "fg", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:1:0", valuesByMode: { "1:0": alias("VariableID:lib/1:1") } }],
+};
+const library = {
+	collections: [{ id: "VariableCollectionId:lib/1:0", name: "base", key: "libkey1", modes: [{ modeId: "2:0", name: "default" }], variableIds: [], library: { collectionKey: "libkey1" } }],
+	variables: [{ id: "VariableID:lib/1:1", name: "red", key: "k", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:lib/1:0", valuesByMode: { "2:0": { r: 1, g: 0, b: 0, a: 1 } }, remote: true }],
+	missing: [],
+	truncated: false,
+};
+
+function setup(cacheMs?: number) {
+	const tools: Record<string, (args: any) => Promise<any>> = {};
+	const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+	const reads = jest.fn(async () => library);
+	registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", async () => "", reads as any, cacheMs);
+	const download = async (format: string) => JSON.parse((await tools.token_browser_export({ format })).content[0].text);
+	return { tools, reads, download };
+}
+
+describe("Token Browser library cache", () => {
+	it("downloads share one library read, even when started at once", async () => {
+		const { reads, download } = setup();
+		const [css, dtcg] = await Promise.all([download("css-vars"), download("dtcg")]);
+		await download("scss");
+		expect(reads).toHaveBeenCalledTimes(1);
+		expect(css.files[0].content).toMatch(/#FF0000|#ff0000/i);
+		expect(dtcg.library.referenced).toBeGreaterThan(0);
+	});
+
+	it("a refresh clears the slot", async () => {
+		const { tools, reads, download } = setup();
+		await download("css-vars");
+		await tools.token_browser_refresh({});
+		await download("css-vars");
+		expect(reads).toHaveBeenCalledTimes(2);
+	});
+
+	it("reads every time with a 0 cache (Cloud Mode)", async () => {
+		const { reads, download } = setup(0);
+		await download("css-vars");
+		await download("css-vars");
+		expect(reads).toHaveBeenCalledTimes(2);
+	});
+
+	it("counts only non-library warnings as other notes", async () => {
+		const { download } = setup();
+		const out = await download("css-vars");
+		expect(out.warnings.some((w: string) => /^Included 1 variable from 1 library collection/.test(w))).toBe(true);
+		expect(out.otherNotes).toBe(0);
+	});
+});

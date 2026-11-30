@@ -26,7 +26,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
-import { type LibraryVariables, resolveLibraryAliases } from "../../core/tokens/library-variables.js";
+import { type LibraryVariables, isLibraryWarning, resolveLibraryAliases } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -42,6 +42,7 @@ const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
  * @param loadHtml - Returns the app's HTML (defaults to the built file on disk)
  * @param getLibraryVariables - Reads variables from other libraries that the
  *   tokens alias into, so downloads resolve them (as figma_export_tokens does)
+ * @param libraryCacheMs - How long a library read is reused across downloads
  */
 export function registerTokenBrowserApp(
 	server: McpServer,
@@ -49,33 +50,29 @@ export function registerTokenBrowserApp(
 	getCurrentUrl?: () => string | null,
 	loadHtml: AppHtmlLoader = builtAppHtml("token-browser"),
 	getLibraryVariables?: (ids: string[], fileKey?: string) => Promise<LibraryVariables>,
+	libraryCacheMs = 5 * 60 * 1000,
 ): void {
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
-	// Library reads for downloads, reused for 5 minutes (as the variables are),
-	// so downloading several formats reads the library once.
-	// A failed read is cached too, so each download doesn't wait out the
-	// same timeout again.
-	const libraryCache = new Map<string, { at: number; lib?: LibraryVariables; error?: Error }>();
-	const readLibraryCached = async (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
-		const cacheKey = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
-		const hit = libraryCache.get(cacheKey);
-		// Successful reads last 5 minutes; a failure only 30 seconds, so opening
-		// the plugin or switching to the right file is picked up quickly.
-		if (hit && Date.now() - hit.at < (hit.error ? 30 * 1000 : 5 * 60 * 1000)) {
-			if (hit.error) throw hit.error;
-			return hit.lib!;
-		}
-		libraryCache.clear(); // one file's library at a time
-		try {
-			const lib = await getLibraryVariables!(ids, fileKey);
-			libraryCache.set(cacheKey, { at: Date.now(), lib });
-			return lib;
-		} catch (err) {
-			const error = err instanceof Error ? err : new Error(String(err));
-			libraryCache.set(cacheKey, { at: Date.now(), error });
-			throw error;
-		}
+	// The library read for downloads: one slot, holding the read in progress
+	// or its result, so downloading several formats (even at once) reads the
+	// library once. A result lasts libraryCacheMs (5 minutes locally; 0 in
+	// Cloud Mode, which doesn't cache variables either); a failure 30 seconds,
+	// so opening the plugin or switching to the right file is picked up
+	// quickly. Refreshing the browser clears it.
+	let librarySlot: { key: string; at: number; read: Promise<LibraryVariables>; failed: boolean } | null = null;
+	const readLibraryCached = (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
+		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
+		const slot = librarySlot;
+		if (slot && slot.key === key && Date.now() - slot.at < (slot.failed ? 30 * 1000 : libraryCacheMs)) return slot.read;
+		const read = getLibraryVariables!(ids, fileKey);
+		const entry = { key, at: Date.now(), read, failed: false };
+		librarySlot = libraryCacheMs > 0 ? entry : null;
+		read.catch(() => {
+			entry.failed = true;
+			entry.at = Date.now();
+		});
+		return read;
 	};
 
 	// Tool: fetches + caches data, returns SHORT summary to LLM
@@ -164,6 +161,7 @@ export function registerTokenBrowserApp(
 		},
 		async ({ fileUrl }) => {
 			try {
+				librarySlot = null; // a refresh re-reads the library on the next download
 				const url = fileUrl || lastFileUrl;
 				const result = await getVariablesHandler(url);
 				const resolvedUrl = url || getCurrentUrl?.() || undefined;
@@ -229,6 +227,9 @@ export function registerTokenBrowserApp(
 							type: "text" as const,
 							text: JSON.stringify({
 								...out,
+								// Counts for the download message: library details come from
+								// `library`, so it only needs the number of other notes.
+								otherNotes: out.warnings.filter((w) => !isLibraryWarning(w)).length,
 								...(lib && lib.summary.referenced > 0 ? { library: { ...lib.summary, skippedValues: out.unresolvedLibraryValues } } : {}),
 							}),
 						},

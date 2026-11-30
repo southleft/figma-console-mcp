@@ -174,12 +174,9 @@ async function download(formatId: string): Promise<void> {
 		}
 		// What happened to variables from other libraries, from the export's counts.
 		const lib: { included: number; missing: number; failed: boolean; skippedValues?: number } | undefined = out.library;
-		const warnings: string[] = out.warnings ?? [];
-		// Every library-related warning is summarized by the counts above.
-		const libraryWarning = (w: string) => /librar|Alias to unknown variable/i.test(w);
-		const other = warnings.filter((w) => !libraryWarning(w)).length;
+		const other: number = typeof out.otherNotes === "number" ? out.otherNotes : (out.warnings ?? []).length;
 		const notes = [
-			lib && lib.included > 0 ? `resolved references to ${lib.included} library variables` : "",
+			lib && lib.included > 0 ? `read ${lib.included} library variables` : "",
 			lib && lib.failed ? "references to other libraries couldn't be read" : "",
 			lib && !lib.failed && lib.missing > 0 ? `${lib.missing} library variable${lib.missing === 1 ? "" : "s"} unresolved` : "",
 			lib && lib.skippedValues ? `${lib.skippedValues} value${lib.skippedValues === 1 ? "" : "s"} skipped (see the file's comments)` : "",

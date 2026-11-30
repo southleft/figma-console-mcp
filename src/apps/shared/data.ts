@@ -41,7 +41,7 @@ export interface AppDataDeps {
  * connector routes by key; undefined to run in the paired file when that's
  * the requested one; null when the bridge has a different file open.
  */
-async function bridgeTarget(deps: Pick<AppDataDeps, "routesByFileKey">, connector: IFigmaConnector, fileKey: string): Promise<string | undefined | null> {
+async function bridgeTarget(deps: AppDataDeps, connector: IFigmaConnector, fileKey: string): Promise<string | undefined | null> {
 	if (deps.routesByFileKey !== false) return fileKey;
 	const check = await connector.executeCodeViaUI("return { fileKey: figma.fileKey || null }", 10000);
 	const active = check?.result?.fileKey;

@@ -372,8 +372,9 @@ async function handleExport(
 	//     resolveAliases writes the self-contained {__library:<id>} form, which
 	//     the converter produces without reading anything.
 	const libraryWarnings: string[] = [];
-	const plannedTargets = resolveOutputTargets(loaded?.config ?? null, args.format);
-	const usesLibraryValues = plannedTargets.some(
+	// Which output formats to emit (also decides whether library values are needed).
+	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
+	const usesLibraryValues = targets.some(
 		(t) =>
 			t.format !== "dtcg" ||
 			!((args.splitByMode ?? t.splitByMode) || (args.splitByCollection ?? t.splitByCollection)) ||
@@ -402,10 +403,7 @@ async function handleExport(
 		mcpVersion: MCP_VERSION,
 	});
 
-	// 5. Resolve which output formats to emit.
-	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
-
-	// 6. Format the document for each target.
+	// 5. Format the document for each target.
 	const allFiles: Array<{
 		format: string;
 		path: string;
@@ -496,7 +494,7 @@ async function handleExport(
 		}
 	}
 
-	// 7. If outputPath is set, write to disk. Otherwise return inline.
+	// 6. If outputPath is set, write to disk. Otherwise return inline.
 	// Output routing: canonical-format files (matching config.source.canonical)
 	// go to source.dir; everything else goes to generated.dir.
 	//
