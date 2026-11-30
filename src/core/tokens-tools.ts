@@ -73,7 +73,10 @@ import {
 	hexToRawRgba,
 	loadTokensConfig,
 	parse as parseTokenPayload,
+	opaqueLibraryId,
+	bareReference,
 	resolveOutputTargets,
+	slugifySetName,
 	stripRawColorFromValues,
 	type TokenDocument,
 } from "./tokens/index.js";
@@ -369,7 +372,10 @@ async function handleExport(
 
 	// 3d. Variables from other libraries that the exported collections alias
 	//     into: read them so references resolve (library-variables.ts). After
-	//     the checks above, so a request that's about to fail doesn't wait on it.
+	//     the checks above, so a request they refuse doesn't wait on it. The
+	//     write checks further down (a target from another Figma file, an
+	//     unparsable or different-format target) need the formatted output,
+	//     so they run after it.
 	//     Skipped when no output would use them: split DTCG writes the
 	//     self-contained {__library:<id>} form, which the converter produces
 	//     without reading anything.
@@ -387,7 +393,7 @@ async function handleExport(
 			payload,
 			// The read must run in the file the variables came from: refused if the
 			// active file changed in between (fileKey routes it when the config pins one).
-			(ids) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: sourceFileKey ?? undefined }),
+			(ids, anchors) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: sourceFileKey ?? undefined, anchors }),
 			{ collectionIds: args.collectionIds, modes: args.modes },
 		);
 		payload = lib.payload;
@@ -776,8 +782,16 @@ async function handleImport(
 	let figmaDoc = convertFigma(figmaPayload);
 	if (needsLibraryContext(merged, figmaDoc)) {
 		const liveKey = (typeof variableData?.fileKey === "string" && variableData.fileKey) || fileKey;
-		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) =>
-			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined }),
+		// Only the collections the token files cover are compared, so only
+		// their aliases (and the chains they lead through) need the read.
+		const covered = new Set(withoutLibrarySets(merged).sets.map((s) => slugifySetName(s.name)));
+		const coveredIds = figmaPayload.collections
+			.filter((c: { name: string }) => covered.has(slugifySetName(c.name)))
+			.map((c: { id: string }) => c.id);
+		const figmaLib = await resolveLibraryAliases(
+			figmaPayload,
+			(ids, anchors) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined, anchors }),
+			coveredIds.length > 0 ? { collectionIds: coveredIds } : {},
 		);
 		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
 		if (figmaLib.payload !== figmaPayload) figmaDoc = convertFigma(figmaLib.payload);
@@ -2121,12 +2135,11 @@ export function makeAliasIdResolver(
 	}
 
 	return (reference: string): AliasIdResolution => {
-		const bare = reference.replace(/^\{|\}$/g, "");
+		const bare = bareReference(reference);
 		// Cross-library references preserve the original Figma variable ID —
 		// usable directly as an alias target.
-		if (bare.startsWith("__library:")) {
-			return { id: bare.slice("__library:".length) };
-		}
+		const libraryId = opaqueLibraryId(reference);
+		if (libraryId && libraryId !== "unknown") return { id: libraryId };
 		const codeEntry = codeLookup.get(bare);
 		if (codeEntry) {
 			const key = `${codeEntry.setName}::${codeEntry.token.path.join(".")}`;

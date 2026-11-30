@@ -72,8 +72,8 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		// The read reports which file it ran in and is refused in the same
 		// call when that isn't the browsed file (a plugin that doesn't report
 		// its key is taken to be the browsed file, as data.ts bridgeTarget does).
-		getLibraryVariables: async (ids, fileKey) =>
-			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey }),
+		getLibraryVariables: async (ids, fileKey, anchors) =>
+			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey, anchors }),
 		// No cache once a read finishes: Cloud Mode keeps no variables cache either.
 		libraryCacheMs: 0,
 	});

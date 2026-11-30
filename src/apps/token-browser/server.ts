@@ -52,7 +52,8 @@ export function registerTokenBrowserApp(
 	getCurrentUrl?: () => string | null,
 	options: {
 		loadHtml?: AppHtmlLoader;
-		getLibraryVariables?: (ids: string[], fileKey?: string) => Promise<LibraryVariables>;
+		/** `anchors`: variables of the browsed file, so the read can check it runs there. */
+		getLibraryVariables?: (ids: string[], fileKey?: string, anchors?: string[]) => Promise<LibraryVariables>;
 		libraryCacheMs?: number;
 	} = {},
 ): void {
@@ -82,14 +83,14 @@ export function registerTokenBrowserApp(
 		if (librarySlot && !librarySlot.settled) librarySlot.stale = true;
 		else librarySlot = null;
 	};
-	const readLibraryCached = (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
+	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: string[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const slot = librarySlot;
 		if (slot && slot.key === key) {
 			const ttl = slot.failed ? Math.min(30 * 1000, libraryCacheMs) : libraryCacheMs;
 			if (!slot.settled || (!slot.stale && Date.now() - slot.at < ttl)) return slot.read;
 		}
-		const read = getLibraryVariables!(ids, fileKey);
+		const read = getLibraryVariables!(ids, fileKey, anchors);
 		const entry = { key, at: Date.now(), read, settled: false, failed: false, stale: false };
 		librarySlot = entry;
 		read.then(
@@ -252,7 +253,7 @@ export function registerTokenBrowserApp(
 				// REST data lists the library collections a file uses next to its own.
 				const base = withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] });
 				const lib = getLibraryVariables
-					? await resolveLibraryAliases(base, (ids) => readLibraryCached(ids, key))
+					? await resolveLibraryAliases(base, (ids, anchors) => readLibraryCached(ids, key, anchors))
 					: null;
 				const out = exportTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, format, key);
 				if (lib) out.warnings.unshift(...lib.warnings);

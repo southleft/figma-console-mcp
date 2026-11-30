@@ -17,6 +17,7 @@ import {
 	format,
 	inlineLibraryReferences,
 	isLibraryWarning,
+	resolveLibraryAliases,
 	withRemoteAsLibrary,
 	describeLibraryFetch,
 	formatDocumentKind,
@@ -504,9 +505,24 @@ describe("fourth review fixes", () => {
 
 	it("refuses a library read that ran in a different file, in the same call", async () => {
 		const ran = (fileKey: string | null) => ({ executeCodeViaUI: async () => ({ success: true, result: { variables: [], collections: [], missing: [], truncated: false, fileKey } }) });
-		await expect(fetchLibraryVariables(ran("OTHER") as any, ["x"], undefined, { expectFileKey: "MINE" })).rejects.toThrow(/different file/);
+		await expect(fetchLibraryVariables(ran("OTHER") as any, ["x"], undefined, { expectFileKey: "MINE" })).rejects.toThrow(/different Figma file/);
 		await expect(fetchLibraryVariables(ran("MINE") as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
 		await expect(fetchLibraryVariables(ran(null) as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
+	});
+
+	it("checks the file by its own variables too, for a plugin that can't report its key", async () => {
+		let code = "";
+		const wrong = { executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { wrongFile: true, fileKey: null } }) };
+		await expect(fetchLibraryVariables(wrong as any, ["x"], undefined, { anchors: ["VariableID:1:1"] })).rejects.toThrow(/different Figma file/);
+		expect(code).toMatch(/const anchors = \["VariableID:1:1"\]/);
+		expect(code).toMatch(/if \(!found\.some\(\(v\) => v && !v\.remote\)\) return \{ wrongFile: true/);
+	});
+
+	it("resolveLibraryAliases passes some of the payload's own variables as anchors", async () => {
+		let got: string[] = [];
+		await resolveLibraryAliases(local, async (_ids, anchors) => ((got = anchors), library));
+		expect(got.length).toBeGreaterThan(0);
+		expect(got.every((id) => local.variables.some((v) => v.id === id))).toBe(true);
 	});
 });
 
@@ -647,8 +663,8 @@ describe("seventh review fixes", () => {
 		// Light aliases aaa/*, Dark aliases bbb/1:1.
 		expect(unknownAliasIds(local, ["VariableCollectionId:1:0"], ["Light"]).sort()).toEqual(["VariableID:aaa/1:1", "VariableID:aaa/1:2"]);
 		expect(unknownAliasIds(local, ["VariableCollectionId:1:0"], ["Dark"])).toEqual(["VariableID:bbb/1:1"]);
-		// A collection with none of the modes keeps them all (nothing it may need is dropped).
-		expect(unknownAliasIds(local, undefined, ["Light"])).toContain("VariableID:zzz/9:9");
+		// A collection with none of the modes exports no values: its aliases aren't read.
+		expect(unknownAliasIds(local, undefined, ["Light"])).not.toContain("VariableID:zzz/9:9");
 	});
 
 	it("import skips the library read for references to the Figma file's own variables", () => {
@@ -670,7 +686,8 @@ describe("seventh review fixes", () => {
 		expect(formatDocumentKind("css-vars")).toBe("values:mode");
 		expect(formatDocumentKind("tailwind-v4")).toBe("values:mode");
 		expect(formatDocumentKind("scss")).toBe("values:primary");
-		expect(formatDocumentKind("style-dictionary-v3")).toBe("values:primary");
+		expect(formatDocumentKind("style-dictionary-v3")).toBe("values:written");
+		expect(formatDocumentKind("style-dictionary-v3", { splitByCollection: true })).toBe("values:primary");
 		for (const f of ["json-flat", "ts-module", "tailwind-v3", "tokens-studio"]) expect(formatDocumentKind(f)).toBe("values:mode");
 	});
 
@@ -966,6 +983,24 @@ describe("library warnings are recognized in every format", () => {
 		}
 		expect(library.length).toBeGreaterThan(0);
 		expect(library.filter((w) => !isLibraryWarning(w))).toEqual([]);
+	});
+});
+
+describe("Style Dictionary's written mode", () => {
+	it("a single-file export doesn't reference a token whose written (global-primary) value is skipped", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const d: any = {
+			sets: [
+				{ name: "a", modes: ["Brand"], tokens: [tok("a", { Brand: { literal: "#111111" } })] },
+				{ name: "tt", modes: ["Dark", "Brand"], tokens: [tok("t", { Dark: { literal: "#000000" }, Brand: { reference: "{__library:VariableID:gone/1:1}" } })] },
+				{ name: "ss", modes: ["Dark"], tokens: [tok("s", { Dark: { reference: "{tt.t}" } })] },
+			],
+		};
+		const out = format(documentForFormat(d, "style-dictionary-v3").doc, { target: { format: "style-dictionary-v3" } }).files.map((f) => f.content).join("\n");
+		const json = JSON.parse(out);
+		// t is written from Brand (the primary across all sets), which is skipped: so is s.
+		expect(json.t).toBeUndefined();
+		expect(JSON.stringify(json)).not.toMatch(/\{t\}/);
 	});
 });
 

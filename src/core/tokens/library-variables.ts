@@ -19,7 +19,7 @@ import type { IFigmaConnector } from "../figma-connector.js";
 import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
 import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
-import type { Token, TokenDocument, TokenSet, TokenValue } from "./types.js";
+import { FIGMA_MCP_EXTENSION_KEY, type Token, type TokenDocument, type TokenSet, type TokenValue } from "./types.js";
 
 /** Stop following chains past this many library variables (a guard, not a limit real files reach). */
 export const LIBRARY_VARIABLE_LIMIT = 10000;
@@ -53,8 +53,8 @@ function aliasTargets(value: unknown): string[] {
  * fetches only what the collections it writes actually reference (not what
  * an excluded extended collection or an out-of-scope collection points at).
  * With `modes`, only those modes' values count, as the converter applies the
- * same filter (a collection with none of them keeps all its modes here, so
- * nothing it might still need is left out).
+ * same filter: a collection with none of them exports no values, so its
+ * aliases are read only when an exported token's alias reaches it.
  */
 export function unknownAliasIds(
 	payload: { variables: any[]; collections?: any[] },
@@ -71,7 +71,7 @@ export function unknownAliasIds(
 	if (Array.isArray(modes) && modes.length > 0) {
 		for (const c of payload.collections ?? []) {
 			const ids = (c.modes ?? []).filter((m: any) => modes.includes(m.name)).map((m: any) => m.modeId);
-			if (ids.length > 0) wanted.set(c.id, new Set(ids));
+			wanted.set(c.id, new Set(ids));
 		}
 	}
 	const byId = new Map(payload.variables.map((v) => [v.id, v]));
@@ -113,11 +113,18 @@ export function unknownAliasIds(
 
 /**
  * Plugin-side walk: read each referenced variable, follow its own aliases,
- * and read each collection once. Read-only.
+ * and read each collection once. Read-only. With `anchors` (local variable
+ * IDs from the variables being exported), it first checks it's running in
+ * their file: at least one must be a local variable there.
  */
-function libraryScript(ids: string[], limit: number): string {
+function libraryScript(ids: string[], limit: number, anchors: string[] = []): string {
 	// Each level of the walk is read in parallel; levels follow alias chains.
 	return `
+const anchors = ${JSON.stringify(anchors)};
+if (anchors.length) {
+	const found = await Promise.all(anchors.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));
+	if (!found.some((v) => v && !v.remote)) return { wrongFile: true, fileKey: figma.fileKey || null };
+}
 let level = ${JSON.stringify(ids)};
 const seen = new Set(level);
 const variables = [];
@@ -166,19 +173,21 @@ export async function fetchLibraryVariables(
 	connector: Pick<IFigmaConnector, "executeCodeViaUI">,
 	ids: string[],
 	fileKey?: string,
-	opts: { expectFileKey?: string } = {},
+	opts: { expectFileKey?: string; anchors?: string[] } = {},
 ): Promise<LibraryVariables> {
 	if (ids.length === 0) return { collections: [], variables: [], missing: [], truncated: false };
-	const res = await connector.executeCodeViaUI(libraryScript(ids, LIBRARY_VARIABLE_LIMIT), 60000, fileKey);
+	const res = await connector.executeCodeViaUI(libraryScript(ids, LIBRARY_VARIABLE_LIMIT, opts.anchors), 60000, fileKey);
 	const out = res?.result;
+	// Variable IDs only mean something in the file that references them. The
+	// script checks, in the same call so a file switch can't slip in, that
+	// it runs there: by the file key it reports (when the caller knows the
+	// expected one) and by the anchors (variables of the exported file), which
+	// also covers a plugin that can't report its key.
+	if (out?.wrongFile || (opts.expectFileKey && out?.fileKey && out.fileKey !== opts.expectFileKey)) {
+		throw new Error("a different Figma file is open than the one whose variables were read");
+	}
 	if (!res?.success || !out || !Array.isArray(out.variables)) {
 		throw new Error(res?.error || "the plugin returned no library variables");
-	}
-	// Variable IDs only mean something in the file that references them. When
-	// the caller can't route by key (Cloud Mode), the script reports which
-	// file it ran in, checked in the same call so a file switch can't slip in.
-	if (opts.expectFileKey && out.fileKey && out.fileKey !== opts.expectFileKey) {
-		throw new Error("the paired plugin has a different file open than the one being exported");
 	}
 	return {
 		collections: Array.isArray(out.collections) ? out.collections : [],
@@ -389,9 +398,10 @@ function opaqueRefOf(v: TokenValue | undefined): string | undefined {
  * is what Figma shows when nothing sets a mode for that collection.
  */
 function libraryContext(doc: TokenDocument) {
-	// A library set that shares its name with a local set (primitives brought
-	// in-house, alongside an older export's library copy) is stale: the local
-	// set wins, and the library copy is left out of every lookup.
+	// Export always tags library set names, so they don't collide with local
+	// sets. A hand-edited file can still give a library set a local set's
+	// exact name; then the local set wins, so the two don't share one lookup
+	// key and a reference resolves to the file's own token.
 	const localNames = new Set(doc.sets.filter((s) => !isLibrarySet(s)).map((s) => s.name));
 	const visible = doc.sets.filter((s) => !isLibrarySet(s) || !localNames.has(s.name));
 	if (visible.length !== doc.sets.length) doc = { ...doc, sets: visible };
@@ -439,7 +449,7 @@ function libraryContext(doc: TokenDocument) {
 		return null;
 	};
 	const sentinel = (reference: string): string => {
-		const id = entry(reference)?.token.extensions?.["figma-console-mcp"]?.variableId;
+		const id = entry(reference)?.token.extensions?.[FIGMA_MCP_EXTENSION_KEY]?.variableId;
 		return typeof id === "string" ? `{__library:${id}}` : "{unknown}";
 	};
 	const exists = (reference: string): boolean => !!entry(reference);
@@ -491,7 +501,7 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 	// $extensions records that hold references too: the composed-color record
 	// (the DTCG parser rebuilds composed values from it) and lastSyncedValue.
 	const canonExtensions = (ext: Token["extensions"]): Token["extensions"] => {
-		const mcp = ext?.["figma-console-mcp"] as Record<string, any> | undefined;
+		const mcp = ext?.[FIGMA_MCP_EXTENSION_KEY] as Record<string, any> | undefined;
 		if (!mcp) return ext;
 		let changed = false;
 		const out: Record<string, any> = { ...mcp };
@@ -514,7 +524,7 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 			}
 			out.lastSyncedValue = ls;
 		}
-		return changed ? { ...ext, "figma-console-mcp": out } : ext;
+		return changed ? { ...ext, [FIGMA_MCP_EXTENSION_KEY]: out } : ext;
 	};
 	return {
 		...doc,
@@ -557,8 +567,10 @@ export function documentForFormat(
 	const kind = formatDocumentKind(format, opts);
 	if (kind === "dtcg") return { doc, unresolved: 0 };
 	if (kind === "dtcg-split") return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
-	const { doc: closed } = skipReferencesToUnresolved(inlinedOnce(doc), {
-		primaryModeMatters: kind === "values:primary",
+	const inlined = inlinedOnce(doc);
+	const { doc: closed } = skipReferencesToUnresolved(inlined, {
+		primaryModeMatters: kind !== "values:mode",
+		...(kind === "values:written" ? { primaryOf: styleDictionaryWrittenMode(inlined) } : {}),
 	});
 	// Every value the formatters will skip: ones that couldn't be resolved,
 	// ones already in the opaque form (a failed read, "skip"), and the
@@ -600,15 +612,34 @@ export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?:
  *   - "values:mode": values in place, a reference needing only its target's
  *     value in the same mode (most formats).
  *   - "values:primary": values in place, a reference needing its target's
- *     primary-mode value too (SCSS and Style Dictionary; see
- *     primaryModeMatters).
+ *     primary-mode value too (SCSS, and Style Dictionary split by collection;
+ *     see primaryModeMatters).
+ *   - "values:written": values in place, a reference needing the target's
+ *     value in the one mode the output writes for it (Style Dictionary in a
+ *     single file).
  */
 export function formatDocumentKind(
 	format: string,
 	opts: FormatDocumentOptions = {},
-): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" {
+): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" | "values:written" {
 	if (format === "dtcg") return opts.splitByMode || opts.splitByCollection ? "dtcg-split" : "dtcg";
+	// Style Dictionary in one file writes each token's value in one mode,
+	// chosen across every set's modes together (style-dictionary-v3.ts).
+	if (format === "style-dictionary-v3" && !opts.splitByMode && !opts.splitByCollection) return "values:written";
 	return primaryModeMatters(format) ? "values:primary" : "values:mode";
+}
+
+/**
+ * The mode Style Dictionary's single-file output writes for each token: the
+ * primary of every set's modes together, else the token's first mode in
+ * that order (renderSdJson).
+ */
+function styleDictionaryWrittenMode(doc: TokenDocument): (setName: string, token: Token) => string | undefined {
+	const all: string[] = [];
+	for (const set of doc.sets) for (const m of set.modes) if (!all.includes(m)) all.push(m);
+	const primary = all.length ? pickPrimaryMode(all) : undefined;
+	return (_setName, token) =>
+		primary !== undefined && token.values[primary] ? primary : all.find((m) => token.values[m]);
 }
 
 /**
@@ -642,7 +673,11 @@ export function primaryModeMatters(format: string): boolean {
  */
 export function skipReferencesToUnresolved(
 	doc: TokenDocument,
-	opts: { primaryModeMatters?: boolean } = {},
+	opts: {
+		primaryModeMatters?: boolean;
+		/** The mode the output writes as a token itself; default pickPrimaryMode of its set. */
+		primaryOf?: (setName: string, token: Token) => string | undefined;
+	} = {},
 ): { doc: TokenDocument; skipped: number } {
 	const lookup = buildTokenLookup(doc);
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
@@ -663,7 +698,7 @@ export function skipReferencesToUnresolved(
 		const t = e.token;
 		if (opts.primaryModeMatters) {
 			const modes = setModes.get(e.setName);
-			const primary = modes?.length ? pickPrimaryMode(modes) : undefined;
+			const primary = opts.primaryOf ? opts.primaryOf(e.setName, t) : modes?.length ? pickPrimaryMode(modes) : undefined;
 			if (primary !== undefined && primary !== mode && t.values[primary] !== undefined) {
 				const why = cause(t, primary);
 				if (why) return why;
@@ -765,13 +800,16 @@ export interface LibrarySummary {
  */
 export async function resolveLibraryAliases<P extends { collections: any[]; variables: any[] }>(
 	payload: P,
-	read: (ids: string[]) => Promise<LibraryVariables>,
+	read: (ids: string[], anchors: string[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
 ): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
 	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
 	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
+	// A few of the payload's own variables, so the read can check it runs in
+	// their file (fetchLibraryVariables).
+	const anchors = payload.variables.filter((v) => !v.remote).slice(0, 3).map((v) => v.id);
 	try {
-		const lib = await read(ids);
+		const lib = await read(ids, anchors);
 		return {
 			payload: withLibraryVariables(payload, lib),
 			warnings: describeLibraryFetch(lib),
@@ -832,7 +870,7 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
 	for (const set of doc.sets) {
 		if (!isLibrarySet(set)) continue;
 		for (const token of set.tokens) {
-			const mcp = token.extensions?.["figma-console-mcp"] as Record<string, any> | undefined;
+			const mcp = token.extensions?.[FIGMA_MCP_EXTENSION_KEY] as Record<string, any> | undefined;
 			const synced = mcp?.lastSyncedValue as Record<string, TokenValue> | undefined;
 			const changed =
 				typeof mcp?.variableId !== "string" ||

@@ -108,7 +108,7 @@ describe("Token Browser library read targets the browsed file", () => {
 		await tools.token_browser_export({ format: "css-vars" });
 		// No remembered URL: the fetcher is left to find the file.
 		expect(getVariables).toHaveBeenCalledWith(undefined);
-		expect(reads).toHaveBeenCalledWith(expect.any(Array), "FIRST");
+		expect(reads).toHaveBeenCalledWith(expect.any(Array), "FIRST", expect.any(Array));
 	});
 
 	it("shares a read in progress even with no cache (Cloud Mode)", async () => {
