@@ -32,7 +32,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, resolveAliasChain } from "../alias-resolver.js";
+import { buildTokenIndex, isOpaqueLibraryRef, resolveAliasChain } from "../alias-resolver.js";
 import {
   colorValueTo2025,
   dimensionLiteralTo2025,
@@ -211,8 +211,7 @@ function resolveValue(
   if (value.reference) {
     effective = resolveAliasChain(value, mode, tokenIndex);
     if (!effective) {
-      const bare = value.reference.replace(/^\{|\}$/g, "");
-      const reason = bare.startsWith("__library:") || bare === "unknown"
+      const reason = isOpaqueLibraryRef(value.reference)
         ? "cross-library alias"
         : "alias target not found";
       warnings.push(

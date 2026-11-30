@@ -24,7 +24,7 @@
 import { renderComposed, composedFallbackNote, num, referenceInExport } from "./composed-color.js";
 import { renderGradient } from "./gradient.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatScss(
@@ -282,8 +282,7 @@ function scssValueFor(
     return formatScssLiteral(value.literal, token.type);
   }
   if (value.reference) {
-    const bareRef = value.reference.replace(/^\{|\}$/g, "");
-    if (bareRef.startsWith("__library:") || bareRef === "unknown") return null;
+    if (isOpaqueLibraryRef(value.reference)) return null;
     // Resolve set-qualified references to the target token's own path.
     return varName(referenceTargetPath(value.reference, tokenIndex), prefix);
   }

@@ -3654,7 +3654,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				createTokenBrowserDataFetcher(this.appDataDeps()),
 				() => this.getCurrentFileUrl(),
 				undefined,
-				async (ids, fileKey) => fetchLibraryVariables(await this.getDesktopConnector(), ids, fileKey),
+				async (ids, fileKey) =>
+					fetchLibraryVariables(await this.getDesktopConnector(), ids, fileKey, { expectFileKey: fileKey }),
 			);
 
 			logger.info({ mode: appsMode() }, "MCP Apps registered");

@@ -1,0 +1,49 @@
+/**
+ * A config that emits several formats builds each format's document with the
+ * skip rule that format needs: SCSS references a token's primary-mode value
+ * from every mode, CSS only the same mode's. Sharing one document between
+ * them broke whichever format ran second.
+ */
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { registerExportTokensTool } from "../src/core/tokens-tools";
+
+const file = {
+	fileKey: "fileA",
+	variableCollections: [{ id: "C:1", name: "theme", modes: [{ modeId: "m1", name: "Light" }, { modeId: "m2", name: "Dark" }], defaultModeId: "m1", variableIds: ["V:1", "V:2"] }],
+	variables: [
+		// Light aliases a library variable (unresolved with libraryTokens: "skip"); Dark is a value.
+		{ id: "V:1", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:1", valuesByMode: { m1: { type: "VARIABLE_ALIAS", id: "VariableID:lib/1:1" }, m2: { r: 1, g: 1, b: 1, a: 1 } } },
+		{ id: "V:2", name: "link", resolvedType: "COLOR", variableCollectionId: "C:1", valuesByMode: { m1: { type: "VARIABLE_ALIAS", id: "V:1" }, m2: { type: "VARIABLE_ALIAS", id: "V:1" } } },
+	],
+};
+
+describe("figma_export_tokens with several formats", () => {
+	let tmp: string;
+	let handler: (args: any) => Promise<any>;
+	beforeEach(() => {
+		tmp = mkdtempSync(join(tmpdir(), "fcm-multiformat-"));
+		const server = { registerTool: (_n: string, _c: any, h: any) => (handler = h) };
+		registerExportTokensTool(server as any, async () => ({ getVariablesFromPluginUI: async () => file, getVariables: async () => file }) as any, {});
+	});
+	afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+	const run = async (formats: string[]) => {
+		const cfg = join(tmp, "tokens.config.json");
+		writeFileSync(cfg, JSON.stringify({ source: { dir: "tokens", canonical: "dtcg" }, generated: { dir: "gen", formats: formats.map((format) => ({ format })) } }));
+		const res = await handler({ configPath: cfg, libraryTokens: "skip" });
+		expect(res.isError).toBeFalsy();
+		const gen = join(tmp, "gen");
+		const read = (ext: string) => readdirSync(gen).filter((f) => f.endsWith(ext)).map((f) => readFileSync(join(gen, f), "utf-8")).join("\n");
+		return { scss: read(".scss"), css: read(".css") };
+	};
+
+	it.each([[["css-vars", "scss"]], [["scss", "css-vars"]]])("in order %j, each format gets its own skip rule", async (formats) => {
+		const { scss, css } = await run(formats);
+		// SCSS: $fg's primary (Light) value is skipped, so nothing may reference $fg.
+		expect(scss).not.toMatch(/:\s*\$fg\b/);
+		// CSS: the Dark block defines --fg, so --link's Dark alias stays.
+		expect(css).toMatch(/--link:\s*var\(--fg\)/);
+	});
+});

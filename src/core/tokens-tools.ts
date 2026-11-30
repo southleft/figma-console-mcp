@@ -54,6 +54,7 @@ import {
 import {
 	canonicalizeLibraryReferences,
 	documentForFormat,
+	formatDocumentKind,
 	fetchLibraryVariables,
 	libraryTokenEdits,
 	needsLibraryContext,
@@ -374,19 +375,19 @@ async function handleExport(
 	const libraryWarnings: string[] = [];
 	// Which output formats to emit (also decides whether library values are needed).
 	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
-	const usesLibraryValues = targets.some(
-		(t) =>
-			t.format !== "dtcg" ||
-			!((args.splitByMode ?? t.splitByMode) || (args.splitByCollection ?? t.splitByCollection)) ||
-			(args.resolveAliases ?? t.resolveAliases) === true,
-	);
+	const targetOptions = (t: (typeof targets)[number]) => ({
+		splitByMode: args.splitByMode ?? t.splitByMode,
+		splitByCollection: args.splitByCollection ?? t.splitByCollection,
+		resolveAliases: args.resolveAliases ?? t.resolveAliases,
+	});
+	const usesLibraryValues = targets.some((t) => formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split");
 	if (args.libraryTokens !== "skip" && usesLibraryValues) {
 		const lib = await resolveLibraryAliases(
 			payload,
 			// The read must run in the file the variables came from: refused if the
 			// active file changed in between (fileKey routes it when the config pins one).
 			(ids) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: sourceFileKey ?? undefined }),
-			{ collectionIds: args.collectionIds },
+			{ collectionIds: args.collectionIds, modes: args.modes },
 		);
 		payload = lib.payload;
 		libraryWarnings.push(...lib.warnings);
@@ -424,8 +425,7 @@ async function handleExport(
 		format: string,
 		o: { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean },
 	): typeof document => {
-		const split = !!(o.splitByMode || o.splitByCollection);
-		const kind = format === "dtcg" ? (!split ? "dtcg" : o.resolveAliases ? "values" : "dtcg-split") : "values";
+		const kind = formatDocumentKind(format, o);
 		let r = docsByKind.get(kind);
 		if (!r) {
 			r = documentForFormat(document, format, o);
@@ -451,11 +451,7 @@ async function handleExport(
 	for (const target of targets) {
 		try {
 			const result = formatTokenDocument(
-				documentFor(target.format, {
-					splitByMode: args.splitByMode ?? target.splitByMode,
-					splitByCollection: args.splitByCollection ?? target.splitByCollection,
-					resolveAliases: args.resolveAliases ?? target.resolveAliases,
-				}),
+				documentFor(target.format, targetOptions(target)),
 				{
 				target: {
 					...target,
@@ -775,19 +771,18 @@ async function handleImport(
 	// are never created or written: planning uses local sets only.
 	// Only when the token files have references they can't map on their own:
 	// files written by export carry what they need (see needsLibraryContext).
-	let figmaPayloadForDoc = figmaPayload;
-	if (needsLibraryContext(merged)) {
+	const convertFigma = (p: typeof figmaPayload) =>
+		convertFigmaVariablesToDocument(p, { figmaFileKey: fileKey, mcpVersion: MCP_VERSION }).document;
+	// The file's own variables: a reference to one of them needs no library read.
+	let figmaDoc = convertFigma(figmaPayload);
+	if (needsLibraryContext(merged, figmaDoc)) {
 		const liveKey = (typeof variableData?.fileKey === "string" && variableData.fileKey) || fileKey;
 		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) =>
 			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined }),
 		);
 		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
-		figmaPayloadForDoc = figmaLib.payload;
+		if (figmaLib.payload !== figmaPayload) figmaDoc = convertFigma(figmaLib.payload);
 	}
-	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaPayloadForDoc, {
-		figmaFileKey: fileKey,
-		mcpVersion: MCP_VERSION,
-	});
 	// Compare references into libraries by the library variable they point
 	// at, however the file wrote them (a library set path, a differently
 	// tagged path from a scoped export, or the opaque form older exports use).

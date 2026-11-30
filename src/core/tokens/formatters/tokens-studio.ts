@@ -42,7 +42,7 @@
 import { renderComposed, composedFallbackNote, num, referenceInExport } from "./composed-color.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
 import { FIGMA_MCP_EXTENSION_KEY } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatTokensStudio(
@@ -279,8 +279,7 @@ function tsValueFor(
   warnings: string[],
 ): unknown {
   if (value.reference) {
-    const bare = value.reference.replace(/^\{|\}$/g, "");
-    if (bare.startsWith("__library:") || bare === "unknown") {
+    if (isOpaqueLibraryRef(value.reference)) {
       warnings.push(
         `Skipped ${token.path.join(".")} in Tokens Studio — cross-library alias unresolved.`,
       );

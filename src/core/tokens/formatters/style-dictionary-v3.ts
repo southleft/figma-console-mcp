@@ -41,7 +41,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatStyleDictionaryV3(
@@ -197,8 +197,7 @@ function sdValueFor(
   warnings: string[],
 ): unknown {
   if (value.reference) {
-    const bare = value.reference.replace(/^\{|\}$/g, "");
-    if (bare.startsWith("__library:") || bare === "unknown") {
+    if (isOpaqueLibraryRef(value.reference)) {
       warnings.push(
         `Skipped ${token.path.join(".")} in Style Dictionary v3 — cross-library alias unresolved.`,
       );

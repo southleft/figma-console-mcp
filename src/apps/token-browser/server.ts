@@ -212,8 +212,10 @@ export function registerTokenBrowserApp(
 		},
 		async ({ format }) => {
 			try {
-				const data = await getVariablesHandler(lastFileUrl);
+				// One URL for both reads, so the library read runs in the file the
+				// variables came from even if the active file changes meanwhile.
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
+				const data = await getVariablesHandler(url);
 				const key = fileKeyOf(url);
 				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
 				const lib = getLibraryVariables

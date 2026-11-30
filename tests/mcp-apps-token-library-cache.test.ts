@@ -69,3 +69,19 @@ describe("Token Browser library cache", () => {
 		expect(out.otherNotes).toBe(0);
 	});
 });
+
+describe("Token Browser library read targets the browsed file", () => {
+	it("uses one URL for the variables and the library read, even if the active file changes", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		const urls = ["https://www.figma.com/design/FIRST/x", "https://www.figma.com/design/SECOND/x"];
+		const getCurrentUrl = jest.fn(() => urls.shift() ?? null);
+		const getVariables = jest.fn(async () => data as any);
+		const reads = jest.fn(async () => library);
+		registerTokenBrowserApp(server, getVariables, getCurrentUrl, async () => "", reads as any);
+		await tools.token_browser_export({ format: "css-vars" });
+		expect(getVariables).toHaveBeenCalledWith("https://www.figma.com/design/FIRST/x");
+		expect(reads).toHaveBeenCalledWith(expect.any(Array), "FIRST");
+	});
+});
+

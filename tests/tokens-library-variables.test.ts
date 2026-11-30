@@ -17,6 +17,7 @@ import {
 	format,
 	inlineLibraryReferences,
 	isLibraryWarning,
+	formatDocumentKind,
 	skipReferencesToUnresolved,
 	unknownAliasIds,
 	withLibraryVariables,
@@ -629,3 +630,43 @@ describe("sixth review fixes", () => {
 		expect(code).toMatch(/if \(truncated\) \{ missing\.push\(\.\.\.next\); break; \}/);
 	});
 });
+
+// From the seventh review.
+describe("seventh review fixes", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+
+	it("a modes filter limits which library variables are read", () => {
+		// Light aliases aaa/*, Dark aliases bbb/1:1.
+		expect(unknownAliasIds(local, ["VariableCollectionId:1:0"], ["Light"]).sort()).toEqual(["VariableID:aaa/1:1", "VariableID:aaa/1:2"]);
+		expect(unknownAliasIds(local, ["VariableCollectionId:1:0"], ["Dark"])).toEqual(["VariableID:bbb/1:1"]);
+		// A collection with none of the modes keeps them all (nothing it may need is dropped).
+		expect(unknownAliasIds(local, undefined, ["Light"])).toContain("VariableID:zzz/9:9");
+	});
+
+	it("import skips the library read for references to the Figma file's own variables", () => {
+		const partial: any = { sets: [{ name: "colors", modes: ["Default"], tokens: [tok("gap", { Default: { reference: "{spacing.base}" } })] }] };
+		const figma: any = { sets: [{ name: "spacing", modes: ["Default"], tokens: [{ path: ["base"], type: "dimension", values: { Default: { literal: 4 } } }] }] };
+		expect(needsLibraryContext(partial)).toBe(true);
+		expect(needsLibraryContext(partial, figma)).toBe(false);
+	});
+
+	it("the composed-color fallback notes count as library warnings", () => {
+		expect(isLibraryWarning("x in CSS: exported as its resolved color because its color is a library variable.")).toBe(true);
+		expect(isLibraryWarning("x in CSS: exported as its resolved color because its opacity is a library variable.")).toBe(true);
+	});
+
+	it("one rule decides each format's document", () => {
+		expect(formatDocumentKind("dtcg")).toBe("dtcg");
+		expect(formatDocumentKind("dtcg", { splitByMode: true })).toBe("dtcg-split");
+		expect(formatDocumentKind("dtcg", { splitByCollection: true, resolveAliases: true })).toBe("values:primary");
+		expect(formatDocumentKind("css-vars")).toBe("values:mode");
+		expect(formatDocumentKind("tailwind-v4")).toBe("values:mode");
+		expect(formatDocumentKind("scss")).toBe("values:primary");
+	});
+
+	it("references into a tagged library set use the tagged path (as the docs show)", () => {
+		const content = format(doc(), { target: { format: "dtcg" } }).files[0].content;
+		expect(content).toMatch(/"\{base-color-aaaaaa\.coral\.8\}"/);
+	});
+});
+

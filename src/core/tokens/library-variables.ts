@@ -46,18 +46,35 @@ function aliasTargets(value: unknown): string[] {
  * `collectionIds`, only variables in those collections count — so an export
  * fetches only what the collections it writes actually reference (not what
  * an excluded extended collection or an out-of-scope collection points at).
+ * With `modes`, only those modes' values count, as the converter applies the
+ * same filter (a collection with none of them keeps all its modes here, so
+ * nothing it might still need is left out).
  */
-export function unknownAliasIds(payload: { variables: any[]; collections?: any[] }, collectionIds?: string[]): string[] {
+export function unknownAliasIds(
+	payload: { variables: any[]; collections?: any[] },
+	collectionIds?: string[],
+	modes?: string[] | "all",
+): string[] {
 	const known = new Set(payload.variables.map((v) => v.id));
 	const inScope = collectionIds?.length
 		? new Set(collectionIds)
 		: payload.collections
 			? new Set(payload.collections.map((c) => c.id))
 			: null;
+	// Mode IDs to read per collection, when a modes filter applies.
+	const wanted = new Map<string, Set<string>>();
+	if (Array.isArray(modes) && modes.length > 0) {
+		for (const c of payload.collections ?? []) {
+			const ids = (c.modes ?? []).filter((m: any) => modes.includes(m.name)).map((m: any) => m.modeId);
+			if (ids.length > 0) wanted.set(c.id, new Set(ids));
+		}
+	}
 	const unknown = new Set<string>();
 	for (const v of payload.variables) {
 		if (inScope && !inScope.has(v.variableCollectionId)) continue;
-		for (const value of Object.values(v.valuesByMode ?? {})) {
+		const keep = wanted.get(v.variableCollectionId);
+		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
+			if (keep && !keep.has(modeId)) continue;
 			for (const id of aliasTargets(value)) if (!known.has(id)) unknown.add(id);
 		}
 	}
@@ -248,10 +265,10 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 					const opacityRef = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? c.opacity.reference : null;
 					// A part already in the opaque form points at a library variable
 					// that couldn't be read: the color can't be written correctly.
-					const opaquePart = [c.color, c.opacity].map((p) => ("reference" in p ? p.reference : "")).find((r) => isOpaqueLibraryRef(r));
-					if (opaquePart && (colorRef || opacityRef)) {
+					const opaque = opaquePart(c);
+					if (opaque && (colorRef || opacityRef)) {
 						unresolved++;
-						next = { reference: opaquePart.startsWith("{") ? opaquePart : `{${opaquePart}}` };
+						next = { reference: opaque.startsWith("{") ? opaque : `{${opaque}}` };
 					} else if (colorRef || opacityRef) {
 						const color = colorRef ? lib.resolve(colorRef, mode) : null;
 						const opacity = opacityRef ? lib.resolve(opacityRef, mode) : null;
@@ -282,6 +299,22 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 		}),
 	}));
 	return { doc: { ...doc, sets }, inlined, unresolved };
+}
+
+/** A composed color's part that's in the opaque library form, if any. */
+function opaquePart(c: NonNullable<TokenValue["composed"]>): string | undefined {
+	return [c.color, c.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((r) => isOpaqueLibraryRef(r));
+}
+
+/**
+ * The opaque library reference a value is written as, if any: its own
+ * reference, or (when it has none) the opaque part of a composed color the
+ * converter couldn't resolve (no literal).
+ */
+function opaqueRefOf(v: TokenValue | undefined): string | undefined {
+	if (!v) return undefined;
+	const r = v.reference ?? (v.composed && v.literal === undefined ? opaquePart(v.composed) : undefined);
+	return isOpaqueLibraryRef(r) ? r : undefined;
 }
 
 /**
@@ -447,25 +480,52 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 export function documentForFormat(
 	doc: TokenDocument,
 	format: string,
-	opts: { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean } = {},
+	opts: FormatDocumentOptions = {},
 ): { doc: TokenDocument; unresolved: number } {
-	const split = opts.splitByMode || opts.splitByCollection;
-	if (format === "dtcg" && !split) return { doc, unresolved: 0 };
-	// Split DTCG: each file must stand on its own (a theme file imported
-	// alone, or a per-mode file that can't hold a library's own modes), so
-	// library references take the self-contained {__library:<id>} form —
-	// or, with resolveAliases, their values.
-	if (format === "dtcg" && !opts.resolveAliases) {
-		return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
-	}
+	const kind = formatDocumentKind(format, opts);
+	if (kind === "dtcg") return { doc, unresolved: 0 };
+	if (kind === "dtcg-split") return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
 	const { doc: inlined, unresolved } = inlineLibraryReferences(doc);
-	// CSS and Tailwind v4 define each mode's value in its own block, so a
-	// reference only needs the target's value in the same mode; other formats
-	// reference the target's primary-mode value from every mode.
 	const { doc: closed, skipped } = skipReferencesToUnresolved(inlined, {
-		primaryModeMatters: format !== "css-vars" && format !== "tailwind-v4",
+		primaryModeMatters: kind === "values:primary",
 	});
 	return { doc: closed, unresolved: unresolved + skipped };
+}
+
+export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean };
+
+/**
+ * Which document documentForFormat gives a format; outputs of the same kind
+ * get the same document, and only "dtcg-split" needs no library values.
+ *   - "dtcg": single-file DTCG, with the library sets.
+ *   - "dtcg-split": split DTCG without resolveAliases. Each file must stand on
+ *     its own (a theme file imported alone, or a per-mode file that can't hold
+ *     a library's own modes), so references take the {__library:<id>} form.
+ *   - "values:mode": values in place, a reference needing only its target's
+ *     value in the same mode (CSS and Tailwind v4 define each mode in its own
+ *     block).
+ *   - "values:primary": values in place, a reference needing its target's
+ *     primary-mode value too (every other format, and split DTCG with
+ *     resolveAliases).
+ */
+export function formatDocumentKind(
+	format: string,
+	opts: FormatDocumentOptions = {},
+): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" {
+	if (format === "dtcg") {
+		if (!(opts.splitByMode || opts.splitByCollection)) return "dtcg";
+		if (!opts.resolveAliases) return "dtcg-split";
+	}
+	return primaryModeMatters(format) ? "values:primary" : "values:mode";
+}
+
+/**
+ * Whether a format's references point at the target's primary-mode value
+ * from every mode (SCSS's $token, Style Dictionary's {token}), rather than at
+ * the same mode's value (CSS and Tailwind v4 define each mode in its own block).
+ */
+export function primaryModeMatters(format: string): boolean {
+	return format !== "css-vars" && format !== "tailwind-v4";
 }
 
 /**
@@ -499,8 +559,8 @@ export function skipReferencesToUnresolved(
 				const primary = setModes.get(e.setName)?.[0];
 				const pv = primary !== undefined ? e.token.values[primary] : undefined;
 				if (pv && primary !== undefined && primary !== mode) {
-					const r = pv.reference ?? (pv.composed && pv.literal === undefined ? [pv.composed.color, pv.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((x) => isOpaqueLibraryRef(x)) : undefined);
-					if (r && isOpaqueLibraryRef(r)) return r;
+					const r = opaqueRefOf(pv);
+					if (r) return r;
 					if (pv.reference) {
 						const deeper = endsOpaque(pv.reference, primary, seen);
 						if (deeper) return deeper;
@@ -514,8 +574,8 @@ export function skipReferencesToUnresolved(
 				// modes): the output references the target in every mode, so if
 				// any of its modes is skipped, so is this reference.
 				for (const [m, other] of Object.entries(e.token.values)) {
-					const r = other.reference ?? (other.composed && other.literal === undefined ? [other.composed.color, other.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((x) => isOpaqueLibraryRef(x)) : undefined);
-					if (r && isOpaqueLibraryRef(r)) return r;
+					const r = opaqueRefOf(other);
+					if (r) return r;
 					if (other.reference) {
 						const deeper = endsOpaque(other.reference, m, seen);
 						if (deeper) return deeper;
@@ -523,12 +583,7 @@ export function skipReferencesToUnresolved(
 				}
 				return null;
 			}
-			if (v.composed) {
-				const parts = [v.composed.color, v.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined));
-				const opaque = parts.find((r) => isOpaqueLibraryRef(r));
-				if (opaque && v.literal === undefined) return opaque;
-				return null;
-			}
+			if (v.composed) return v.literal === undefined ? (opaquePart(v.composed) ?? null) : null;
 			if (!v.reference) return null;
 			ref = v.reference;
 		}
@@ -583,9 +638,9 @@ export interface LibrarySummary {
 export async function resolveLibraryAliases<P extends { collections: any[]; variables: any[] }>(
 	payload: P,
 	read: (ids: string[]) => Promise<LibraryVariables>,
-	opts: { collectionIds?: string[] } = {},
+	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
 ): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
-	const ids = unknownAliasIds(payload, opts.collectionIds);
+	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
 	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	try {
 		const lib = await read(ids);
@@ -611,15 +666,18 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
  * own? That's a reference into one of its library sets on a token that lost
  * its recorded ID, or a reference that resolves nowhere in the file — it may
  * point at a library set the file doesn't contain (a split or hand-edited
- * file). Files written by export resolve on their own (single-file DTCG
- * carries its library sets with IDs; split and "skip" exports hold the
- * opaque form), so a typical import skips the read.
+ * file), unless it names one of the Figma file's own variables (`local`, a
+ * partial import aliasing a collection it doesn't hold). Files written by
+ * export resolve on their own (single-file DTCG carries its library sets
+ * with IDs; split and "skip" exports hold the opaque form), so a typical
+ * import skips the read.
  */
-export function needsLibraryContext(doc: TokenDocument): boolean {
+export function needsLibraryContext(doc: TokenDocument, local?: TokenDocument): boolean {
 	const lib = libraryContext(doc);
+	const localLookup = local ? buildTokenLookup(local) : null;
 	const needs = (reference: string | undefined): boolean => {
 		if (!reference || isOpaqueLibraryRef(reference)) return false;
-		if (!lib.exists(reference)) return true;
+		if (!lib.exists(reference)) return !localLookup?.has(reference.replace(/^\{|\}$/g, ""));
 		return lib.isLibraryRef(reference) && lib.sentinel(reference) === "{unknown}";
 	};
 	for (const set of doc.sets) {
@@ -669,7 +727,7 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
  * to the messages it matches, so callers can count or group them.
  */
 export function isLibraryWarning(warning: string): boolean {
-	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved/.test(
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable/.test(
 		warning,
 	);
 }
