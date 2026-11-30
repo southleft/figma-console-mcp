@@ -1113,3 +1113,24 @@ describe("withLibraryVariables", () => {
 	});
 });
 
+describe("shared library pipeline", () => {
+	it("resolveLibraryAliases turns listed remote collections into library sets for every caller, once", async () => {
+		const payload = {
+			collections: [
+				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
+				{ id: "C:lib", name: "palette", key: "abcdef123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
+			],
+			variables: [
+				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:p") } },
+				{ id: "V:p", name: "blue", resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { p: hex(0, 0, 1) }, remote: true },
+			],
+		};
+		const read = jest.fn();
+		const out = await resolveLibraryAliases(payload, read as any);
+		expect(read).not.toHaveBeenCalled(); // nothing left to read
+		expect(out.payload.collections.find((c: any) => c.id === "C:lib")).toMatchObject({ name: "palette (abcdef)", library: { collectionKey: "abcdef123" } });
+		// Running it again changes nothing.
+		expect(withRemoteAsLibrary(out.payload)).toBe(out.payload);
+	});
+});
+

@@ -62,18 +62,15 @@ export function registerTokenBrowserApp(
 	let lastFileUrl: string | undefined;
 	// The library read for downloads: one slot, holding the read in progress
 	// or its result. A read in progress is always shared, so downloading
-	// several formats at once reads the library once. A result then lasts
-	// libraryCacheMs (5 minutes locally; 0 in Cloud Mode, which doesn't cache
-	// variables either); a failure isn't reused once it finishes, so opening
-	// the plugin or switching to the right file is picked up on the next
-	// download. Refreshing the browser clears it.
+	// several formats at once reads the library once. A finished read stays
+	// for libraryCacheMs, then the slot is emptied (so a long-running server
+	// doesn't hold it); a failed one is dropped at once, so opening the plugin
+	// or switching to the right file is picked up on the next download.
 	let librarySlot: {
 		key: string;
-		at: number;
 		read: Promise<LibraryVariables>;
 		settled: boolean;
-		failed: boolean;
-		/** Set by a refresh while the read was in progress: not reused once it finishes. */
+		/** Set by a refresh while the read was in progress: dropped once it finishes. */
 		stale: boolean;
 	} | null = null;
 	// A refresh or reopening re-reads the library on the next download. A read
@@ -85,23 +82,14 @@ export function registerTokenBrowserApp(
 	};
 	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: Anchor[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
-		const slot = librarySlot;
-		if (slot && slot.key === key) {
-			// A failed read isn't reused once it finishes: switching to the right
-			// file or opening the plugin is picked up on the next download.
-			const ttl = slot.failed ? 0 : libraryCacheMs;
-			if (!slot.settled || (!slot.stale && Date.now() - slot.at < ttl)) return slot.read;
-		}
+		if (librarySlot && librarySlot.key === key) return librarySlot.read;
 		const read = getLibraryVariables!(ids, fileKey, anchors);
-		const entry = { key, at: Date.now(), read, settled: false, failed: false, stale: false };
+		const entry = { key, read, settled: false, stale: false };
 		librarySlot = entry;
-		// Once finished, a read is kept only for its lifetime (none for a
-		// failure), so a long-running server doesn't hold the last library.
+		// The one place a finished read leaves the slot.
 		const settle = (failed: boolean) => {
 			entry.settled = true;
-			entry.failed = failed;
-			entry.at = Date.now();
-			const ttl = failed ? 0 : libraryCacheMs;
+			const ttl = failed || entry.stale ? 0 : libraryCacheMs;
 			if (ttl <= 0) {
 				if (librarySlot === entry) librarySlot = null;
 				return;
@@ -262,6 +250,7 @@ export function registerTokenBrowserApp(
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
 				const key = data.sourceFileKey ?? fileKeyOf(url);
 				// REST data lists the library collections a file uses next to its own.
+				// resolveLibraryAliases handles them too; this covers having no reader.
 				const base = withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] });
 				const lib = getLibraryVariables
 					? await resolveLibraryAliases(base, (ids, anchors) => readLibraryCached(ids, key, anchors))

@@ -74,8 +74,9 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		// of the browsed file's own variables (anchors).
 		getLibraryVariables: async (ids, fileKey, anchors) =>
 			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey, anchors }),
-		// No cache once a read finishes: Cloud Mode keeps no variables cache either.
-		libraryCacheMs: 0,
+		// A short lifetime: downloads a few seconds apart share one read, while
+		// a refresh, a new file (part of the key) or 30 seconds re-read it.
+		libraryCacheMs: 30 * 1000,
 	});
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);

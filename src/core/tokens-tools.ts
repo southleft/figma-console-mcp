@@ -414,10 +414,21 @@ async function handleExport(
 	};
 	const { document, warnings } = convertFigmaVariablesToDocument(payload, convertOptions);
 	let documentWithoutLibrary: TokenDocument | undefined;
-	const splitDtcgDocument = () =>
-		payload === payloadWithoutLibrary
-			? document
-			: (documentWithoutLibrary ??= convertFigmaVariablesToDocument(payloadWithoutLibrary, convertOptions).document);
+	const splitDtcgDocument = () => {
+		if (payload === payloadWithoutLibrary) return document;
+		if (!documentWithoutLibrary) {
+			const converted = convertFigmaVariablesToDocument(payloadWithoutLibrary, convertOptions);
+			documentWithoutLibrary = converted.document;
+			// Notes only this conversion gives describe the split files
+			// (references left opaque there); the rest are already said.
+			for (const w of converted.warnings) {
+				if (warnings.includes(w)) continue;
+				const note = `[dtcg split] ${w}`;
+				if (!allWarnings.includes(note)) allWarnings.push(note);
+			}
+		}
+		return documentWithoutLibrary;
+	};
 
 	// 5. Format the document for each target.
 	const allFiles: Array<{
@@ -448,7 +459,9 @@ async function handleExport(
 		// Said once per output format that skips something (two targets of the
 		// same format, e.g. different output dirs, say it once).
 		if (r.unresolved > 0) {
-			const note = `${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} (counting each mode) referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format} output; see the comments in the file.`;
+			// Named with its split, so two targets of one format can be told apart.
+			const split = o.splitByMode ? " (split by mode)" : o.splitByCollection ? " (split by collection)" : "";
+			const note = `${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; see the comments in the file.`;
 			if (!allWarnings.includes(note)) allWarnings.push(note);
 		}
 		return r.doc;

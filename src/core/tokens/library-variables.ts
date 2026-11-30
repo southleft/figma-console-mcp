@@ -266,7 +266,8 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
  * returned as is.
  */
 export function withRemoteAsLibrary<P extends { collections: any[]; variables: any[] }>(payload: P): P {
-	const remote = payload.collections.filter((c) => c.remote);
+	// Already library-flagged ones (a payload this ran on) stay as they are.
+	const remote = payload.collections.filter((c) => c.remote && !c.library);
 	if (remote.length === 0) return payload;
 	const remoteIds = new Set(remote.map((c) => c.id));
 	const local = {
@@ -291,7 +292,7 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 		for (const c of lib.collections) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
 		const names = [...counts].map(([name, n]) => (n > 1 ? `"${name}" ×${n}` : `"${name}"`));
 		out.push(
-			`Included ${lib.variables.length} variable${lib.variables.length === 1 ? "" : "s"} from ${lib.collections.length} library collection${lib.collections.length === 1 ? "" : "s"} (${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}) so references to them resolve. DTCG carries them as library sets (never created by figma_import_tokens); other formats get their values.`,
+			`Included ${lib.variables.length} variable${lib.variables.length === 1 ? "" : "s"} from ${lib.collections.length} library collection${lib.collections.length === 1 ? "" : "s"} (${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}) so references to them resolve. Single-file DTCG carries them as library sets (never created by figma_import_tokens), split DTCG keeps the self-contained library references, and other formats get their values.`,
 		);
 	}
 	if (lib.missing.length > 0) {
@@ -302,7 +303,7 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 	const local = lib.local ?? [];
 	if (local.length > 0) {
 		out.push(
-			`${local.length} alias target${local.length === 1 ? " is a variable" : "s are variables"} in this file that ${local.length === 1 ? "wasn't" : "weren't"} in the variables read (created since they were read?); export again to include ${local.length === 1 ? "it" : "them"}.`,
+			`${local.length} alias target${local.length === 1 ? " is a variable" : "s are variables"} in this file that ${local.length === 1 ? "wasn't" : "weren't"} in the variables read (created since the Desktop Bridge plugin read them?). Reopen the plugin and export again to include ${local.length === 1 ? "it" : "them"}.`,
 		);
 	}
 	if (lib.truncated) out.push(`Stopped reading library variables at ${LIBRARY_VARIABLE_LIMIT}; some references may stay unresolved.`);
@@ -903,6 +904,9 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	read: (ids: string[], anchors: Anchor[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
 ): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
+	// Every caller shares this: library collections a payload already lists
+	// (Figma's REST API includes them) become library sets first.
+	payload = withRemoteAsLibrary(payload);
 	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
 	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	// A few of the payload's own variables, so the read can check it runs in

@@ -63,6 +63,7 @@ describe("split DTCG and the library read", () => {
 			truncated: false,
 			fileKey: "fileA",
 		};
+		let lastWarnings: string[] = [];
 		const run = async (formats: string[]) => {
 			const tmp = mkdtempSync(join(tmpdir(), "fcm-split-lib-"));
 			try {
@@ -78,6 +79,7 @@ describe("split DTCG and the library read", () => {
 				writeFileSync(cfg, JSON.stringify({ source: { dir: "tokens", canonical: "dtcg" }, generated: { dir: "gen", formats: formats.map((format) => (format === "dtcg" ? { format, splitByMode: true } : { format })) } }));
 				const res = await handler({ configPath: cfg });
 				expect(res.isError).toBeFalsy();
+				lastWarnings = JSON.parse(res.content[0].text).warnings ?? [];
 				const dir = join(tmp, "tokens");
 				return readdirSync(dir).sort().map((f) => readFileSync(join(dir, f), "utf-8").replace(/"(exportedAt|lastSyncedAt)": "[^"]*"/g, ""));
 			} finally {
@@ -87,5 +89,7 @@ describe("split DTCG and the library read", () => {
 		const alone = await run(["dtcg"]);
 		expect(alone.length).toBeGreaterThan(0);
 		expect(await run(["dtcg", "css-vars"])).toEqual(alone);
+		// And the split files' notes (their references stay opaque) are kept.
+		expect(lastWarnings.some((w) => /^\[dtcg split\] .*unknown variable ID VariableID:lib\/1:1/.test(w))).toBe(true);
 	});
 });
