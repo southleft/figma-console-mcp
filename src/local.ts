@@ -1481,6 +1481,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 												? String(this.wsActualPort)
 												: null,
 											preferredPort: String(this.wsPreferredPort),
+											...(this.wsServer?.loopbackFallback
+												? {
+														loopbackFallback: `IPv6 loopback (::1) wasn't accepting connections, so the bridge listens on ${this.wsServer.loopbackFallback}. On a Mac this usually means it has run out of local ports (closed connections stuck after a long uptime); restarting the Mac fixes it.`,
+													}
+												: {}),
 											portFallbackUsed:
 												this.wsActualPort !== null &&
 												this.wsActualPort !== this.wsPreferredPort,
