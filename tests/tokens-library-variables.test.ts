@@ -1268,10 +1268,11 @@ describe("composed colors Figma resolved", () => {
 describe("library read triggers and notes", () => {
 	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
 	const one = (ref: string): any => ({ sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: ref } })] }] });
-	it("only a tag of a real length (6, 12 or 40 characters) looks like a library set", () => {
+	it("a tag is 6+ hex characters with a digit (any length: keys, or IDs without one)", () => {
 		expect(needsLibraryContext(one("{palette-a1b2c3.blue}"))).toBe(true);
 		expect(needsLibraryContext(one("{palette-a1b2c3d4e5f6.blue}"))).toBe(true);
-		expect(needsLibraryContext(one("{brand-facade12a.bg}"))).toBe(false); // 9 characters
+		expect(needsLibraryContext(one("{brand-facade12a.bg}"))).toBe(true); // 9 characters, from a keyless ID
+		expect(needsLibraryContext(one("{brand-facade.bg}"))).toBe(false); // no digit: a name, not a tag
 	});
 	it("resolveLibraryAliases gives its problems apart from the summary", async () => {
 		const out = await resolveLibraryAliases(local, async () => ({ ...library, missing: ["VariableID:gone/1:1"] }));
@@ -1420,6 +1421,32 @@ describe("twenty-sixth review fixes", () => {
 		const scrim = documentForFormat(d, "css-vars").doc.sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
 		expect(scrim.composed?.colorOpaque).toBe(false);
 		expect(String(scrim.literal).toUpperCase()).toBe("#11223380"); // the color's own alpha, as Figma renders it
+	});
+});
+
+describe("twenty-seventh review fixes", () => {
+	it("a file with part of a library set still maps a reference to a token it left out", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const libMeta = { library: { collectionKey: "a1b2c3" } };
+		const code: any = {
+			sets: [
+				{ name: "palette (a1b2c3)", modes: ["Default"], meta: libMeta, tokens: [tok("blue.500", { Default: { literal: "#0000FF" } }, "VariableID:lib/1:1")] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{palette-a1b2c3.green.500}" } })] },
+			],
+		};
+		const figma: any = {
+			sets: [
+				{ name: "palette (a1b2c3)", modes: ["Default"], meta: libMeta, tokens: [tok("blue.500", { Default: { literal: "#0000FF" } }, "VariableID:lib/1:1"), tok("green.500", { Default: { literal: "#00FF00" } }, "VariableID:lib/1:2")] },
+			],
+		};
+		const fg = canonicalizeLibraryReferences(code, figma).sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
+		expect(fg.reference).toBe("{__library:VariableID:lib/1:2}");
+	});
+
+	it("skip notes that name only local (deleted) variable IDs aren't library notes", () => {
+		expect(isLibraryWarning("Skipped x in CSS — references cross-library variable VariableID:12:34.")).toBe(false);
+		expect(isLibraryWarning("Skipped x in CSS — references cross-library variable VariableID:abc/12:34.")).toBe(true);
+		expect(isLibraryWarning("Skipped x in Style Dictionary v3 — cross-library alias unresolved.")).toBe(true);
 	});
 });
 

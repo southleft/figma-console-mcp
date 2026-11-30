@@ -57,7 +57,7 @@ import {
 	formatDocumentKind,
 	skippedWhere,
 	type FormatDocumentOptions,
-	fetchLibraryVariables,
+	libraryReader,
 	isLibrarySet,
 	libraryTokenEdits,
 	needsLibraryContext,
@@ -398,17 +398,12 @@ async function handleExport(
 	// read, so its files don't change with which other targets an export has.
 	const payloadWithoutLibrary = payload;
 	if (args.libraryTokens !== "skip" && usesLibraryValues) {
+		const readLibraries = libraryReader(async () => connector, { routesByFileKey: !opts.isRemoteMode });
 		const lib = await resolveLibraryAliases(
 			payload,
-			// The read must run in the file the variables came from: refused if the
-			// active file changed in between (fileKey routes it when the config pins one).
-			// Local Mode sends it to that file (even if another tab became active);
-			// Cloud Mode can't route, so it relies on the in-call check.
-			(ids, anchors) =>
-				fetchLibraryVariables(connector, ids, opts.isRemoteMode ? fileKey : (fileKey ?? sourceFileKey ?? undefined), {
-					expectFileKey: sourceFileKey ?? undefined,
-					anchors,
-				}),
+			// The read runs in the file the variables came from (libraryReader:
+			// Local Mode routes it there, Cloud Mode checks it in the same call).
+			(ids, anchors) => readLibraries(ids, sourceFileKey ?? fileKey ?? undefined, anchors),
 			{ collectionIds: args.collectionIds, modes: args.modes },
 		);
 		payload = lib.payload;
@@ -851,10 +846,7 @@ async function handleImport(
 		// Every collection's aliases: a token file can point at a library
 		// variable that only a collection it doesn't hold aliases.
 		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids, anchors) =>
-			fetchLibraryVariables(connector, ids, opts.isRemoteMode ? fileKey : (fileKey ?? (liveKey || undefined)), {
-				expectFileKey: liveKey || undefined,
-				anchors,
-			}),
+			libraryReader(async () => connector, { routesByFileKey: !opts.isRemoteMode })(ids, liveKey || undefined, anchors),
 		);
 		// Its problems only: the summary of what was included is about exports.
 		parseWarnings.push(...figmaLib.problems);

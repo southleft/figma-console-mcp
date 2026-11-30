@@ -79,7 +79,7 @@ function readVariablesCache(deps: AppDataDeps, fileKey: string): { variables: an
 
 const formattedRest = new WeakMap<object, { variables: any[]; collections: any[] }>();
 // One empty list, so cached data without collections returns the same array each time.
-const NO_COLLECTIONS: any[] = [];
+const NO_COLLECTIONS: any[] = Object.freeze([]) as unknown as any[];
 
 /** Variables for the Token Browser. */
 export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: string) => Promise<TokenBrowserData> {

@@ -613,9 +613,13 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 	// from the context's (a hand-edited file's library token may have lost its
 	// recorded ID). Without an ID anywhere, the reference is left as written
 	// rather than turned into an unmatchable {unknown}.
+	// A reference into a library set: the document's own, or (token by token)
+	// the context's, so a file holding only part of a library set still maps
+	// references to the tokens it left out.
+	const isRef = (reference: string | undefined): reference is string =>
+		lib.isLibraryRef(reference) || !!contextLib?.isLibraryRef(reference);
 	const canon = (reference: string): string => {
-		if (!lib.isLibraryRef(reference)) return reference;
-		const own = lib.sentinel(reference);
+		const own = lib.isLibraryRef(reference) ? lib.sentinel(reference) : "{unknown}";
 		if (own !== "{unknown}") return own;
 		const fromContext = contextLib?.isLibraryRef(reference) ? contextLib.sentinel(reference) : "{unknown}";
 		return fromContext !== "{unknown}" ? fromContext : reference;
@@ -623,12 +627,12 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 	const canonValue = (value: TokenValue): TokenValue => {
 		// Composed first: a composed value can also carry a top-level reference
 		// (the converter's fallback), and its parts need the same treatment.
-		if (!value.composed && value.reference && lib.isLibraryRef(value.reference)) return { ...value, reference: canon(value.reference) };
+		if (!value.composed && value.reference && isRef(value.reference)) return { ...value, reference: canon(value.reference) };
 		if (value.composed) {
 			const c = value.composed;
-			const color = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? { reference: canon(c.color.reference) } : c.color;
-			const opacity = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? { reference: canon(c.opacity.reference) } : c.opacity;
-			const reference = value.reference && lib.isLibraryRef(value.reference) ? canon(value.reference) : value.reference;
+			const color = "reference" in c.color && isRef(c.color.reference) ? { reference: canon(c.color.reference) } : c.color;
+			const opacity = "reference" in c.opacity && isRef(c.opacity.reference) ? { reference: canon(c.opacity.reference) } : c.opacity;
+			const reference = value.reference && isRef(value.reference) ? canon(value.reference) : value.reference;
 			if (color !== c.color || opacity !== c.opacity || reference !== value.reference) {
 				return { ...value, ...(reference !== undefined ? { reference } : {}), composed: { ...c, color, opacity } };
 			}
@@ -1072,14 +1076,12 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 
 /**
  * A reference path into a library set, whose name ends in its key tag
- * ("name (a1b2c3)" → "name-a1b2c3"): 6 or 12 characters of the collection
- * key, or all of it (withLibraryVariables): 40 characters for a Figma key,
- * other lengths past 12 for a tag made from a collection ID. A name with no
- * ASCII characters slugs to the tag alone. A tag must contain a digit, so a
- * set named "Facade" or "Home facade" isn't taken for one (a key slice with
- * no digit is rare: about 1 in 360 for 6 characters).
+ * ("name (a1b2c3)" → "name-a1b2c3"): 6 or more characters of the collection
+ * key (or, without a key, of its ID), always with a digit (withLibraryVariables
+ * lengthens a slice that has none), so a set named "Facade" or "Home facade"
+ * isn't taken for one. A name with no ASCII characters slugs to the tag alone.
  */
-const TAG = "(?=[0-9a-f]*\\d)(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})";
+const TAG = "(?=[0-9a-f]*\\d)[0-9a-f]{6,}";
 const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-)?${TAG}(\\.|$)`, "i");
 
 /**
@@ -1162,8 +1164,11 @@ export function isLibraryWarning(warning: string): boolean {
 	// The converter's note on an alias it can't find: a library variable only
 	// when the ID has a library's form (VariableID:<key>/<id>); a local ID is
 	// a deleted local variable.
-	const unknownAlias = /^Alias to unknown variable ID (\S+)/.exec(warning);
-	if (unknownAlias) return unknownAlias[1].includes("/");
+	// A note that names variable IDs is about a library only if one has a
+	// library's form (VariableID:<key>/<id>); local IDs are deleted variables
+	// (the converter's unknown-alias note, a formatter's skip note for them).
+	const ids = warning.match(/VariableID:[^\s.,;)]+/g);
+	if (ids) return ids.some((id) => id.includes("/"));
 	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|\(variables from other libraries, or deleted ones\) couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
