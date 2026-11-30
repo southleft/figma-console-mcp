@@ -148,10 +148,23 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 	const nameCount = new Map<string, number>();
 	for (const c of [...payload.collections, ...added]) nameCount.set(slug(c.name), (nameCount.get(slug(c.name)) ?? 0) + 1);
 	const taken = new Set(payload.collections.map((c) => slug(c.name)));
+	const used = new Set(taken);
 	const renamed = added.map((c) => {
-		if ((nameCount.get(slug(c.name)) ?? 0) < 2 && !taken.has(slug(c.name))) return c;
-		const tag = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "").slice(0, 6);
-		return { ...c, name: `${c.name} (${tag})` };
+		if ((nameCount.get(slug(c.name)) ?? 0) < 2 && !taken.has(slug(c.name))) {
+			used.add(slug(c.name));
+			return c;
+		}
+		// Lengthen the tag until the name is free (a local collection could
+		// already be called "palette (a1b2c3)").
+		const key = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "");
+		for (const len of [6, 12, key.length]) {
+			const name = `${c.name} (${key.slice(0, len)})`;
+			if (!used.has(slug(name))) {
+				used.add(slug(name));
+				return { ...c, name };
+			}
+		}
+		return { ...c, name: `${c.name} (${key})` };
 	});
 	return {
 		...payload,
@@ -193,9 +206,12 @@ export function withoutLibrarySets(doc: TokenDocument): TokenDocument {
 /**
  * For formats that don't carry library sets: replace every reference that
  * lands in a library token with the value it resolves to in that mode, then
- * drop the library sets. Each library collection has its own modes, so a
- * theme's Light value resolves in the light library and Dark in the dark
- * one, exactly as Figma renders them. Returns how many values were written.
+ * drop the library sets. Each Figma mode can alias a different library
+ * collection (a light palette, a dark one); within a collection the value
+ * comes from the mode with the same name as the token's, else its first
+ * mode — the rule the export uses for aliases between local collections.
+ * (Figma itself uses the mode a layer sets for that collection, else its
+ * default, which a file can't encode.) Returns how many values were written.
  */
 export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocument; inlined: number; unresolved: number } {
 	if (!doc.sets.some(isLibrarySet)) return { doc, inlined: 0, unresolved: 0 };
@@ -274,6 +290,12 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
  * modes ("default"), so a theme's "Dark" reads the library's default.
  */
 function libraryContext(doc: TokenDocument) {
+	// A library set that shares its name with a local set (primitives brought
+	// in-house, alongside an older export's library copy) is stale: the local
+	// set wins, and the library copy is left out of every lookup.
+	const localNames = new Set(doc.sets.filter((s) => !isLibrarySet(s)).map((s) => s.name));
+	const visible = doc.sets.filter((s) => !isLibrarySet(s) || !localNames.has(s.name));
+	if (visible.length !== doc.sets.length) doc = { ...doc, sets: visible };
 	const lookup = buildTokenLookup(doc);
 	const librarySetNames = new Set(doc.sets.filter(isLibrarySet).map((s) => s.name));
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
@@ -342,7 +364,9 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 		return fromContext !== "{unknown}" ? fromContext : reference;
 	};
 	const canonValue = (value: TokenValue): TokenValue => {
-		if (value.reference && lib.isLibraryRef(value.reference)) return { ...value, reference: canon(value.reference) };
+		// Composed first: a composed value can also carry a top-level reference
+		// (the converter's fallback), and its parts need the same treatment.
+		if (!value.composed && value.reference && lib.isLibraryRef(value.reference)) return { ...value, reference: canon(value.reference) };
 		if (value.composed) {
 			const c = value.composed;
 			const color = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? { reference: canon(c.color.reference) } : c.color;
@@ -420,6 +444,18 @@ export function documentForFormat(doc: TokenDocument, format: string, opts: { sp
 	return inlineLibraryReferences(doc).doc;
 }
 
+/** Counts for a library read, for callers that report it (the Token Browser's toast). */
+export interface LibrarySummary {
+	/** Library variables the payload's aliases point at directly. */
+	referenced: number;
+	/** Library variables read, chains included. */
+	included: number;
+	/** Referenced variables that couldn't be read. */
+	missing: number;
+	/** The read itself failed. */
+	failed: boolean;
+}
+
 /**
  * Read the library variables a payload's aliases point into and add them.
  * Shared by export, import and the Token Browser. Never throws: a failed
@@ -429,19 +465,58 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	payload: P,
 	read: (ids: string[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[] } = {},
-): Promise<{ payload: P; warnings: string[]; failed: boolean }> {
+): Promise<{ payload: P; warnings: string[]; failed: boolean; summary: LibrarySummary }> {
 	const ids = unknownAliasIds(payload, opts.collectionIds);
-	if (ids.length === 0) return { payload, warnings: [], failed: false };
+	if (ids.length === 0) return { payload, warnings: [], failed: false, summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	try {
 		const lib = await read(ids);
-		return { payload: withLibraryVariables(payload, lib), warnings: describeLibraryFetch(lib), failed: false };
+		return {
+			payload: withLibraryVariables(payload, lib),
+			warnings: describeLibraryFetch(lib),
+			failed: false,
+			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.length, failed: false },
+		};
 	} catch (err) {
 		return {
 			payload,
+			summary: { referenced: ids.length, included: 0, missing: ids.length, failed: true },
 			warnings: [
 				`${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`,
 			],
 			failed: true,
 		};
 	}
+}
+
+/**
+ * Whether import needs Figma's library variables to compare this token
+ * file: after canonicalizing with what the file itself contains, does any
+ * reference remain that lands in a library set, or that resolves nowhere in
+ * the file (and isn't already the opaque {__library:…} form)? Files written
+ * by export resolve on their own (single-file DTCG carries its library sets
+ * with their IDs; split and "skip" exports hold the opaque form), so a
+ * typical import skips the read entirely.
+ */
+export function needsLibraryContext(doc: TokenDocument): boolean {
+	const canonical = canonicalizeLibraryReferences(doc);
+	const localNames = new Set(canonical.sets.filter((s) => !isLibrarySet(s)).map((s) => s.name));
+	const visible = { ...canonical, sets: canonical.sets.filter((s) => !isLibrarySet(s) || !localNames.has(s.name)) };
+	const lookup = buildTokenLookup(visible);
+	const libraryNames = new Set(visible.sets.filter(isLibrarySet).map((s) => s.name));
+	const unmapped = (reference: string | undefined): boolean => {
+		if (!reference || /^\{?(__library:|unknown)/.test(reference)) return false;
+		const e = lookup.get(reference.replace(/^\{|\}$/g, ""));
+		return !e || libraryNames.has(e.setName);
+	};
+	for (const set of visible.sets) {
+		if (isLibrarySet(set)) continue;
+		for (const token of set.tokens) {
+			for (const value of Object.values(token.values)) {
+				if (unmapped(value.reference)) return true;
+				const c = value.composed;
+				if (c && (("reference" in c.color && unmapped(c.color.reference)) || ("reference" in c.opacity && unmapped(c.opacity.reference)))) return true;
+			}
+		}
+	}
+	return false;
 }

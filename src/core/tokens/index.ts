@@ -110,4 +110,6 @@ export {
   canonicalizeLibraryReferences,
   resolveLibraryAliases,
   documentForFormat,
+  needsLibraryContext,
+  type LibrarySummary,
 } from "./library-variables.js";

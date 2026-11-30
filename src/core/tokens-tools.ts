@@ -55,6 +55,7 @@ import {
 	canonicalizeLibraryReferences,
 	documentForFormat,
 	fetchLibraryVariables,
+	needsLibraryContext,
 	resolveLibraryAliases,
 	withoutLibrarySets,
 } from "./tokens/library-variables.js";
@@ -405,8 +406,16 @@ async function handleExport(
 	// Single-file DTCG carries library collections as flagged sets, DTCG split
 	// per mode keeps opaque library references, and every other format gets
 	// the referenced values written in place (library-variables.ts).
-	const documentFor = (format: string, splitByMode?: boolean): typeof document =>
-		documentForFormat(document, format, { splitByMode });
+	const docsByKind = new Map<string, typeof document>();
+	const documentFor = (format: string, splitByMode?: boolean): typeof document => {
+		const kind = format === "dtcg" ? (splitByMode ? "dtcg-split" : "dtcg") : "values";
+		let d = docsByKind.get(kind);
+		if (!d) {
+			d = documentForFormat(document, format, { splitByMode });
+			docsByKind.set(kind, d);
+		}
+		return d;
+	};
 	if (
 		args.scope === "collection" &&
 		!(Array.isArray(args.collectionIds) && args.collectionIds.length > 0)
@@ -471,7 +480,9 @@ async function handleExport(
 
 	// Validate EVERY planned write before performing ANY of them — a refused
 	// export must leave the disk exactly as it found it.
-	const totalTokens = document.sets.reduce((n, s) => n + s.tokens.length, 0);
+	// Library sets are dependencies, not this file's tokens: an export whose
+	// own collections are empty is empty, whatever library tokens came along.
+	const totalTokens = withoutLibrarySets(document).sets.reduce((n, s) => n + s.tokens.length, 0);
 	if (totalTokens === 0) {
 		if (plan.writes.length > 0) {
 			throw new Error(
@@ -589,12 +600,21 @@ async function handleExport(
 						// the file you meant — the bridge reads the ACTIVE file unless
 						// tokens.config.json pins `figmaFile`.
 						source,
-						collections: document.sets.map((s) => ({
+						collections: withoutLibrarySets(document).sets.map((s) => ({
 							name: s.name,
 							modes: s.modes,
 							tokenCount: s.tokens.length,
 							figmaCollectionId: s.meta?.figmaCollectionId,
 						})),
+						// Collections from other libraries read so references resolve.
+						// Their tokens appear only in single-file DTCG output.
+						...(document.sets.some((s) => s.meta?.library)
+							? {
+									libraryCollections: document.sets
+										.filter((s) => s.meta?.library)
+										.map((s) => ({ name: s.name, tokenCount: s.tokens.length })),
+								}
+							: {}),
 						outputs: dryRun
 							? allFiles.map((f) => {
 									const planned = plan.writes.find(
@@ -725,17 +745,22 @@ async function handleImport(
 	// Read the library variables Figma's aliases point into, as export does,
 	// so the file's library references can be checked. Library collections
 	// are never created or written: planning uses local sets only.
-	const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) => fetchLibraryVariables(connector, ids, fileKey));
-	parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
-	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaLib.payload, {
+	// Only when the token files have references they can't map on their own:
+	// files written by export carry what they need (see needsLibraryContext).
+	let figmaPayloadForDoc = figmaPayload;
+	if (needsLibraryContext(merged)) {
+		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) => fetchLibraryVariables(connector, ids, fileKey));
+		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
+		figmaPayloadForDoc = figmaLib.payload;
+	}
+	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaPayloadForDoc, {
 		figmaFileKey: fileKey,
 		mcpVersion: MCP_VERSION,
 	});
-	let codeDoc = merged;
 	// Compare references into libraries by the library variable they point
 	// at, however the file wrote them (a library set path, a differently
 	// tagged path from a scoped export, or the opaque form older exports use).
-	codeDoc = canonicalizeLibraryReferences(codeDoc, figmaDoc);
+	const codeDoc = canonicalizeLibraryReferences(merged, figmaDoc);
 	// Everything after this point works on LOCAL sets only. References into
 	// libraries are in the {__library:<id>} form, which the alias resolver
 	// maps straight to the library variable; keeping library sets in its
@@ -1596,7 +1621,7 @@ function collectInputFiles(
  * representation). Modes are unioned. Document-level metadata uses the
  * first document's values.
  */
-function mergeDocuments(docs: TokenDocument[]): TokenDocument {
+export function mergeDocuments(docs: TokenDocument[]): TokenDocument {
 	if (docs.length === 0) {
 		return { sets: [], meta: {} };
 	}
@@ -1605,9 +1630,12 @@ function mergeDocuments(docs: TokenDocument[]): TokenDocument {
 	const setsByName = new Map<string, TokenDocument["sets"][number]>();
 	for (const doc of docs) {
 		for (const set of doc.sets) {
-			const existing = setsByName.get(set.name);
+			// A library set (another library's collection, included for
+			// references) never merges with a local set of the same name.
+			const mergeKey = set.meta?.library ? `\u0000library\u0000${set.name}` : set.name;
+			const existing = setsByName.get(mergeKey);
 			if (!existing) {
-				setsByName.set(set.name, { ...set, tokens: [...set.tokens] });
+				setsByName.set(mergeKey, { ...set, tokens: [...set.tokens] });
 				continue;
 			}
 			existing.modes = [...new Set([...existing.modes, ...set.modes])];

@@ -172,19 +172,16 @@ async function download(formatId: string): Promise<void> {
 			showToast("Download was cancelled or blocked");
 			return;
 		}
-		// Say what happened to variables from other libraries, from the export's
-		// summary lines (per-token warnings repeat them per mode, so don't count those).
+		// What happened to variables from other libraries, from the export's counts.
+		const lib: { included: number; missing: number; failed: boolean } | undefined = out.library;
 		const warnings: string[] = out.warnings ?? [];
-		const included = warnings.map((w) => w.match(/^Included (\d+) variables? from/)).find(Boolean);
-		const missing = warnings
-			.map((w) => w.match(/^(\d+) referenced library variables? couldn't be read|^(\d+) references? to variables in other libraries stayed unresolved/))
-			.find(Boolean);
-		const perToken = (w: string) => /cross-library|__library|Alias to unknown variable/.test(w);
-		const summary = (w: string) => /^Included \d|couldn't be read|stayed unresolved|Stopped reading library/.test(w);
-		const other = warnings.filter((w) => !perToken(w) && !summary(w)).length;
+		// Every library-related warning is summarized by the counts above.
+		const libraryWarning = (w: string) => /librar|Alias to unknown variable/i.test(w);
+		const other = warnings.filter((w) => !libraryWarning(w)).length;
 		const notes = [
-			included ? `resolved references to ${included[1]} library variables` : "",
-			missing ? `${missing[1] ?? missing[2]} library variable${(missing[1] ?? missing[2]) === "1" ? "" : "s"} unresolved` : "",
+			lib && lib.included > 0 ? `resolved references to ${lib.included} library variables` : "",
+			lib && lib.failed ? "references to other libraries couldn't be read" : "",
+			lib && !lib.failed && lib.missing > 0 ? `${lib.missing} library variable${lib.missing === 1 ? "" : "s"} unresolved` : "",
 			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
 		].filter(Boolean);
 		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);

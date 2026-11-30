@@ -5,12 +5,13 @@
  * formats must get the mode-correct value, and import must never plan library
  * sets while still mapping references back to the library variables.
  */
-import { computeDiffPlan, findUnmanagedTokenLoss, makeAliasIdResolver } from "../src/core/tokens-tools";
+import { computeDiffPlan, findUnmanagedTokenLoss, makeAliasIdResolver, mergeDocuments } from "../src/core/tokens-tools";
 import {
 	canonicalizeLibraryReferences,
 	convertFigmaVariablesToDocument,
 	documentForFormat,
 	fetchLibraryVariables,
+	needsLibraryContext,
 	format,
 	inlineLibraryReferences,
 	unknownAliasIds,
@@ -377,5 +378,45 @@ describe("independent review fixes", () => {
 		expect(all).not.toMatch(/\{unknown\}/);
 		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(code));
 		expect(diff.toUpdate).toEqual([]);
+	});
+});
+
+// From the final code review.
+describe("final review fixes", () => {
+	const libSet = (name: string, tokens: any[]) => ({ name, modes: ["default"], tokens, meta: { library: { collectionKey: "k" } } });
+	const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+
+	it("a composed value with a top-level library reference gets its parts converted too", () => {
+		const d: any = {
+			sets: [
+				libSet("lib", [tok("a", { default: { literal: "#112233" } }, "VariableID:L/1"), tok("op", { default: { literal: 50 } }, "VariableID:L/2")]),
+				{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}", composed: { color: { reference: "{lib.a}" }, opacity: { reference: "{lib.op}" } } } })] },
+			],
+		};
+		const out = JSON.stringify(canonicalizeLibraryReferences(d).sets[1]);
+		expect(out).not.toMatch(/\{lib\./);
+		expect(out).toMatch(/__library:VariableID:L\/1/);
+		expect(out).toMatch(/__library:VariableID:L\/2/);
+	});
+
+	it("merging import files keeps a library set and a same-named local set apart, and the local one wins", () => {
+		const local1: any = { sets: [{ name: "Primitives", modes: ["Default"], tokens: [tok("blue.500", { Default: { literal: "#0000FF" } })] }] };
+		const old: any = { sets: [libSet("Primitives", [tok("blue.500", { default: { literal: "#0000AA" } }, "VariableID:L/9")])] };
+		for (const order of [[local1, old], [old, local1]]) {
+			const merged = mergeDocuments(order);
+			expect(merged.sets.filter((s: any) => s.name === "Primitives")).toHaveLength(2);
+			expect(withoutLibrarySets(merged).sets.map((s: any) => s.name)).toEqual(["Primitives"]);
+			const withRef = { ...merged, sets: [...merged.sets, { name: "Brand", modes: ["Default"], tokens: [tok("accent", { Default: { reference: "{primitives.blue.500}" } })] }] };
+			const brand = canonicalizeLibraryReferences(withRef).sets.find((s: any) => s.name === "Brand")!;
+			expect(brand.tokens[0].values.Default.reference).toBe("{primitives.blue.500}"); // stays local
+		}
+	});
+
+	it("import reads the library only when the file has references it can't map on its own", () => {
+		const exported = parseDtcg({ payload: format(doc(), { target: { format: "dtcg" } }).files[0].content }).document;
+		expect(needsLibraryContext(exported)).toBe(false); // carries its library sets with IDs
+		expect(needsLibraryContext(convertFigmaVariablesToDocument(local, {}).document)).toBe(false); // opaque form
+		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
+		expect(needsLibraryContext(orphan)).toBe(true);
 	});
 });

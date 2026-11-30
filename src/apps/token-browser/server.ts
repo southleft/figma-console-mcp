@@ -52,6 +52,18 @@ export function registerTokenBrowserApp(
 ): void {
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
+	// Library reads for downloads, reused for 5 minutes (as the variables are),
+	// so downloading several formats reads the library once.
+	const libraryCache = new Map<string, { at: number; lib: LibraryVariables }>();
+	const readLibraryCached = async (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
+		const cacheKey = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
+		const hit = libraryCache.get(cacheKey);
+		if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.lib;
+		const lib = await getLibraryVariables!(ids, fileKey);
+		libraryCache.clear(); // one file's library at a time
+		libraryCache.set(cacheKey, { at: Date.now(), lib });
+		return lib;
+	};
 
 	// Tool: fetches + caches data, returns SHORT summary to LLM
 	registerAppTool(
@@ -194,11 +206,15 @@ export function registerTokenBrowserApp(
 				const key = fileKeyOf(url);
 				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
 				const lib = getLibraryVariables
-					? await resolveLibraryAliases(base, (ids) => getLibraryVariables(ids, key))
-					: { payload: base, warnings: [] as string[] };
-				const out = exportTokenBrowserData({ ...data, ...lib.payload }, format, key);
-				out.warnings.unshift(...lib.warnings);
-				return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
+					? await resolveLibraryAliases(base, (ids) => readLibraryCached(ids, key))
+					: null;
+				const out = exportTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, format, key);
+				if (lib) out.warnings.unshift(...lib.warnings);
+				return {
+					content: [
+						{ type: "text" as const, text: JSON.stringify({ ...out, ...(lib && lib.summary.referenced > 0 ? { library: lib.summary } : {}) }) },
+					],
+				};
 			} catch (error) {
 				const errorMessage = error instanceof Error ? error.message : String(error);
 				return {
