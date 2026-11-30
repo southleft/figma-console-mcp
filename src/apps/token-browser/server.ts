@@ -63,69 +63,57 @@ export function registerTokenBrowserApp(
 	const { loadHtml = builtAppHtml("token-browser"), getLibraryVariables, libraryCacheMs = DEFAULT_LIBRARY_CACHE_MS } = options;
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
-	// The library read for downloads: one slot, holding the read in progress
-	// or its result. A read in progress is always shared, so downloading
-	// several formats at once reads the library once. A finished read stays
-	// for libraryCacheMs, then the slot is emptied (so a long-running server
-	// doesn't hold it); a failed one is dropped at once, so opening the plugin
-	// or switching to the right file is picked up on the next download.
-	// Converted documents by what they're built from: the variables and
-	// collections arrays, the library read and the file key. Downloading
-	// several formats of the same data converts once (documentForFormat then
-	// shares the rest), and entries go when their inputs do: the variables
-	// cache and the library slot let go of them. Data fetched anew each time
-	// (Cloud Mode, REST) simply converts each time.
+	// The converted document for the latest download of each variables array
+	// (the cached data), reused while the collections, library read and file
+	// key are the same: downloading several formats converts once, and
+	// documentForFormat shares the rest. An entry goes with its variables
+	// array. Data fetched anew each time (Cloud Mode) converts each time.
 	type Converted = ReturnType<typeof convertTokenBrowserData>;
-	const NO_LIBRARY_READ = {};
-	const conversions = new WeakMap<object, WeakMap<object, WeakMap<object, Map<string, Converted>>>>();
+	const conversions = new WeakMap<object, { collections: unknown; library: LibraryVariables | null; fileKey: string | undefined; converted: Converted }>();
 	const convertedFor = (data: TokenBrowserData, library: LibraryVariables | null, fileKey: string | undefined, convert: () => Converted): Converted => {
-		const variables = data.variables;
-		const collections = data.collections;
-		if (!variables || !collections) return convert();
-		let byCollections = conversions.get(variables);
-		if (!byCollections) conversions.set(variables, (byCollections = new WeakMap()));
-		let byLibrary = byCollections.get(collections);
-		if (!byLibrary) byCollections.set(collections, (byLibrary = new WeakMap()));
-		let byKey = byLibrary.get(library ?? NO_LIBRARY_READ);
-		if (!byKey) byLibrary.set(library ?? NO_LIBRARY_READ, (byKey = new Map()));
-		let converted = byKey.get(fileKey ?? "");
-		if (!converted) byKey.set(fileKey ?? "", (converted = convert()));
+		if (!data.variables) return convert();
+		const last = conversions.get(data.variables);
+		if (last && last.collections === data.collections && last.library === library && last.fileKey === fileKey) return last.converted;
+		const converted = convert();
+		conversions.set(data.variables, { collections: data.collections, library, fileKey, converted });
 		return converted;
 	};
+	// The library read for downloads: one slot, holding the read in progress
+	// or its result. A read in progress is shared, so downloading several
+	// formats at once reads the library once. A finished read is reused until
+	// libraryCacheMs after it finished; a failed one isn't reused, so opening
+	// the plugin or switching to the right file is picked up on the next
+	// download. The slot holds at most the latest read.
 	let librarySlot: {
 		key: string;
 		read: Promise<LibraryVariables>;
-		settled: boolean;
-		/** Set by a refresh while the read was in progress: not given to later downloads. */
+		/** When a finished read stops being reused; undefined while in progress. */
+		expiresAt?: number;
+		/** Set by a refresh: not given to later downloads. */
 		stale: boolean;
 	} | null = null;
 	// A refresh or reopening re-reads the library on the next download, even
 	// with a read in progress: that read started before the refresh (say,
 	// before a library update was accepted), so later downloads don't use it.
 	const invalidateLibrary = () => {
-		if (librarySlot && !librarySlot.settled) librarySlot.stale = true;
+		if (librarySlot && librarySlot.expiresAt === undefined) librarySlot.stale = true;
 		else librarySlot = null;
 	};
 	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: Anchor[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
-		if (librarySlot && librarySlot.key === key && !librarySlot.stale) return librarySlot.read;
+		const slot = librarySlot;
+		if (slot && slot.key === key && !slot.stale && (slot.expiresAt === undefined || Date.now() < slot.expiresAt)) return slot.read;
 		const read = getLibraryVariables!(ids, fileKey, anchors);
-		const entry = { key, read, settled: false, stale: false };
+		const entry: NonNullable<typeof librarySlot> = { key, read, stale: false };
 		librarySlot = entry;
-		// The one place a finished read leaves the slot.
-		const settle = (failed: boolean) => {
-			entry.settled = true;
-			const ttl = failed || entry.stale ? 0 : libraryCacheMs;
-			const release = () => {
-				if (librarySlot === entry) librarySlot = null;
-			};
-			if (ttl <= 0) return release();
-			const timer = setTimeout(release, ttl);
-			(timer as { unref?: () => void }).unref?.();
-		};
 		read.then(
-			() => settle(false),
-			() => settle(true),
+			() => {
+				entry.expiresAt = Date.now() + (entry.stale ? 0 : libraryCacheMs);
+			},
+			() => {
+				entry.expiresAt = Date.now(); // a failure isn't reused
+				if (librarySlot === entry) librarySlot = null;
+			},
 		);
 		return read;
 	};

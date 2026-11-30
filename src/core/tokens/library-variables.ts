@@ -310,9 +310,9 @@ export function withRemoteAsLibrary<P extends { collections: any[]; variables: a
 }
 
 /** One-line summary for an export's warnings. */
-export function describeLibraryFetch(lib: LibraryVariables): string[] {
+export function describeLibraryFetch(lib: LibraryVariables, opts: { summary?: boolean } = {}): string[] {
 	const out: string[] = [];
-	if (lib.variables.length > 0) {
+	if (lib.variables.length > 0 && opts.summary !== false) {
 		// Name them once each; same-named collections from different libraries are counted.
 		const counts = new Map<string, number>();
 		for (const c of lib.collections) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
@@ -394,7 +394,28 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 					// A part already in the opaque form points at a library variable
 					// that couldn't be read: the color can't be written correctly.
 					const opaque = opaquePart(c);
-					if (opaque && (colorRef || opacityRef)) {
+					if (value.literal !== undefined && (colorRef || opacityRef)) {
+						// Figma resolved this color: it's written as that color. Library
+						// parts that resolve become values; one that doesn't takes the
+						// opaque form, which formatters answer with the resolved color.
+						const resolvePart = (ref: string): { literal: unknown } | { reference: string } => {
+							const w = lib.walk(ref, mode);
+							if ("value" in w && w.value.literal !== undefined) return { literal: w.value.literal };
+							return { reference: "brokenAt" in w ? w.brokenAt : lib.sentinel(ref) };
+						};
+						let color = c.color;
+						if (colorRef) {
+							const r = resolvePart(colorRef);
+							color = "literal" in r ? { literal: String(r.literal) } : r;
+						}
+						let opacity = c.opacity;
+						if (opacityRef) {
+							const r = resolvePart(opacityRef);
+							opacity = "literal" in r && typeof r.literal === "number" ? { literal: r.literal } : { reference: "reference" in r ? r.reference : lib.sentinel(opacityRef) };
+						}
+						inlined++;
+						next = { ...value, composed: { ...c, color, opacity } };
+					} else if (opaque && (colorRef || opacityRef)) {
 						unresolved++;
 						next = { reference: opaque.startsWith("{") ? opaque : `{${opaque}}` };
 					} else if (colorRef || opacityRef) {
@@ -813,7 +834,10 @@ export function skipReferencesToUnresolved(
 	doc: TokenDocument,
 	opts: {
 		primaryModeMatters?: boolean;
-		/** The mode the output writes as a token itself; default pickPrimaryMode of its set. */
+		/**
+		 * For a format that writes one value per token (Style Dictionary): the
+		 * mode it writes. A reference then depends on that value alone.
+		 */
 		primaryOf?: (setName: string, token: Token) => string | undefined;
 	} = {},
 ): { doc: TokenDocument; skipped: number } {
@@ -843,9 +867,15 @@ export function skipReferencesToUnresolved(
 		const e = lookup.get(bareReference(reference));
 		if (!e) return undefined;
 		const t = e.token;
+		// A format that writes one mode per token (Style Dictionary) references
+		// that value from every mode: only it matters.
+		if (opts.primaryOf) {
+			const written = opts.primaryOf(e.setName, t);
+			return written !== undefined ? cause(t, written) : undefined;
+		}
 		if (opts.primaryModeMatters) {
 			const modes = setModes.get(e.setName);
-			const primary = opts.primaryOf ? opts.primaryOf(e.setName, t) : modes?.length ? pickPrimaryMode(modes) : undefined;
+			const primary = modes?.length ? pickPrimaryMode(modes) : undefined;
 			if (primary !== undefined && primary !== mode && t.values[primary] !== undefined) {
 				const why = cause(t, primary);
 				if (why) return why;
@@ -949,12 +979,12 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	payload: P,
 	read: (ids: string[], anchors: Anchor[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
-): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
+): Promise<{ payload: P; warnings: string[]; problems: string[]; summary: LibrarySummary }> {
 	// Every caller shares this: library collections a payload already lists
 	// (Figma's REST API includes them) become library sets first.
 	payload = withRemoteAsLibrary(payload);
 	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
-	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
+	if (ids.length === 0) return { payload, warnings: [], problems: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	// A few of the payload's own variables, so the read can check it runs in
 	// their file (fetchLibraryVariables).
 	// Spread across collections (the first variables of each, up to 10), so
@@ -978,21 +1008,27 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 		return {
 			payload: withLibraryVariables(payload, lib),
 			warnings: describeLibraryFetch(lib),
+			// Without the summary of what was included (for callers like import).
+			problems: describeLibraryFetch(lib, { summary: false }),
 			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.length, failed: false },
 		};
 	} catch (err) {
+		const failure = `${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`;
 		return {
 			payload,
 			summary: { referenced: ids.length, included: 0, missing: ids.length, failed: true },
-			warnings: [
-				`${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`,
-			],
+			warnings: [failure],
+			problems: [failure],
 		};
 	}
 }
 
-/** A reference path into a library set, whose name ends in its key tag ("name (a1b2c3)" → "name-a1b2c3"). */
-const LIBRARY_SET_PATH = /^[^.]*-[0-9a-f]{6,}(\.|$)/i;
+/**
+ * A reference path into a library set, whose name ends in its key tag
+ * ("name (a1b2c3)" → "name-a1b2c3"): 6 or 12 characters of the collection
+ * key, or all 40 (withLibraryVariables).
+ */
+const LIBRARY_SET_PATH = /^[^.]*-(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{40})(\.|$)/i;
 
 /**
  * Whether import needs Figma's library variables to compare this token file:

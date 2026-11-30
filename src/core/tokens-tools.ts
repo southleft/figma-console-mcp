@@ -823,7 +823,8 @@ async function handleImport(
 		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids, anchors) =>
 			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined, anchors }),
 		);
-		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
+		// Its problems only: the summary of what was included is about exports.
+		parseWarnings.push(...figmaLib.problems);
 		if (figmaLib.payload !== figmaPayload) figmaDoc = convertFigma(figmaLib.payload);
 	}
 	// Compare references into libraries by the library variable they point

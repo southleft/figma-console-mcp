@@ -1224,3 +1224,52 @@ describe("opaque references", () => {
 	});
 });
 
+describe("Style Dictionary references its target's written value", () => {
+	it("keeps a reference whose target's written value resolves, even if another mode of it doesn't", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const d: any = {
+			sets: [
+				{ name: "tt", modes: ["Light", "Dark"], tokens: [tok("t", { Light: { literal: "#FFFFFF" }, Dark: { reference: "{__library:VariableID:gone/1:1}" } })] },
+				{ name: "ss", modes: ["Dark"], tokens: [tok("s", { Dark: { reference: "{tt.t}" } })] },
+			],
+		};
+		const json = JSON.parse(format(documentForFormat(d, "style-dictionary-v3").doc, { target: { format: "style-dictionary-v3" } }).files[0].content);
+		// t is written from Light (fine), so s's {t} resolves.
+		expect(json.t?.value).toBe("#FFFFFF");
+		expect(json.s?.value).toBe("{t}");
+	});
+});
+
+describe("composed colors Figma resolved", () => {
+	it("stay as Figma's resolved color when a library part can't be walked", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "lib (abcdef)", modes: ["Default"], meta: { library: { collectionKey: "abcdef" } }, tokens: [tok("c", { Default: { reference: "{__library:VariableID:gone/1:1}" } }, "VariableID:lib/1:1")] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { literal: "#FF000080", composed: { color: { reference: "{lib-abcdef.c}" }, opacity: { literal: 50 } } } })] },
+			],
+		};
+		const r = documentForFormat(d, "css-vars");
+		expect(r.unresolved).toBe(0);
+		const css = format(r.doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--scrim:/);
+		expect(css).not.toMatch(/--scrim: skipped/);
+	});
+});
+
+describe("library read triggers and notes", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+	const one = (ref: string): any => ({ sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: ref } })] }] });
+	it("only a tag of a real length (6, 12 or 40 characters) looks like a library set", () => {
+		expect(needsLibraryContext(one("{palette-a1b2c3.blue}"))).toBe(true);
+		expect(needsLibraryContext(one("{palette-a1b2c3d4e5f6.blue}"))).toBe(true);
+		expect(needsLibraryContext(one("{brand-facade12a.bg}"))).toBe(false); // 9 characters
+	});
+	it("resolveLibraryAliases gives its problems apart from the summary", async () => {
+		const out = await resolveLibraryAliases(local, async () => ({ ...library, missing: ["VariableID:gone/1:1"] }));
+		expect(out.warnings.some((w) => /^Included /.test(w))).toBe(true);
+		expect(out.problems.some((w) => /^Included /.test(w))).toBe(false);
+		expect(out.problems.some((w) => /couldn't be read/.test(w))).toBe(true);
+	});
+});
+
