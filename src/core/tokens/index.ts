@@ -77,6 +77,7 @@ export {
   opaqueLibraryId,
   bareReference,
   pickPrimaryMode,
+  pickAliasMode,
   validateAliases,
   formatDtcgReference,
   parseDtcgReference,

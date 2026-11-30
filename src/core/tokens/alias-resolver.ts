@@ -225,8 +225,10 @@ export function resolveReference(
  * The mode an alias resolves to in its target's collection, given the mode
  * it's reached from: the same name (ignoring case for a library collection)
  * if the target has a value there, else the collection's first (default)
- * mode. One rule for the converter's composed colors and the library values
- * written in place, so both read a chain the same way.
+ * mode, or the first mode with a value when that one has none (a merged or
+ * hand-edited token file; Figma variables have every mode). One rule for the
+ * converter's composed colors and the library values written in place, so
+ * both read a chain the same way.
  */
 export function pickAliasMode(
   targetModes: readonly string[],
@@ -243,7 +245,8 @@ export function pickAliasMode(
       if (loose !== undefined && has(loose)) return loose;
     }
   }
-  return targetModes[0];
+  if (targetModes.length === 0 || has(targetModes[0])) return targetModes[0];
+  return targetModes.find(has) ?? targetModes[0];
 }
 
 /** A reference without its braces: "{color.bg}" → "color.bg". */

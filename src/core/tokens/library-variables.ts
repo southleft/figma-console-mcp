@@ -132,7 +132,9 @@ export function unknownAliasIds(
  * from the variables being exported) and a plugin that can't report its
  * file key, it first checks it's running in their file: at least one must be
  * a local variable there with the same name (local IDs are per-file
- * counters, so an ID alone can exist elsewhere).
+ * counters, so an ID alone can exist elsewhere). A duplicate of the file
+ * passes this check (same IDs and names); only the file key tells them
+ * apart, and current plugins report it.
  */
 function libraryScript(ids: string[], limit: number, anchors: Anchor[] = [], expectFileKey?: string): string {
 	// Each level of the walk is read in parallel; levels follow alias chains.
@@ -301,13 +303,26 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 export function withRemoteAsLibrary<P extends { collections: any[]; variables: any[] }>(payload: P): P {
 	// Already library-flagged ones (a payload this ran on) stay as they are.
 	const remote = payload.collections.filter((c) => c.remote && !c.library);
-	// A remote variable whose collection isn't listed can't be placed in a
-	// library set: leave it out, so it's read like any other library alias.
+	// A remote variable whose collection isn't listed keeps its value: its
+	// collection is described from what the variables give (their mode IDs),
+	// so they land in a library set instead of looking local.
 	const listed = new Set(payload.collections.map((c) => c.id));
-	const orphans = payload.variables.filter((v) => v.remote && !listed.has(v.variableCollectionId));
-	if (orphans.length > 0) {
-		const orphanIds = new Set(orphans.map((v) => v.id));
-		payload = { ...payload, variables: payload.variables.filter((v) => !orphanIds.has(v.id)) };
+	const orphanCollections = new Map<string, { id: string; name: string; modes: Array<{ modeId: string; name: string }>; variableIds: string[]; remote: true }>();
+	for (const v of payload.variables) {
+		if (!v.remote || listed.has(v.variableCollectionId)) continue;
+		let c = orphanCollections.get(v.variableCollectionId);
+		if (!c) {
+			c = { id: v.variableCollectionId, name: "library", modes: [], variableIds: [], remote: true };
+			orphanCollections.set(v.variableCollectionId, c);
+		}
+		c.variableIds.push(v.id);
+		for (const modeId of Object.keys(v.valuesByMode ?? {})) {
+			if (!c.modes.some((m) => m.modeId === modeId)) c.modes.push({ modeId, name: modeId });
+		}
+	}
+	if (orphanCollections.size > 0) {
+		payload = { ...payload, collections: [...payload.collections, ...orphanCollections.values()] };
+		remote.push(...orphanCollections.values());
 	}
 	if (remote.length === 0) return payload;
 	const remoteIds = new Set(remote.map((c) => c.id));

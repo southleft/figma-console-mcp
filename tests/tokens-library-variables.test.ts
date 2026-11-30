@@ -24,6 +24,7 @@ import {
 	describeLibraryFetch,
 	formatDocumentKind,
 	isFormatImplemented,
+	pickAliasMode,
 	skippedWhere,
 	skipReferencesToUnresolved,
 	unknownAliasIds,
@@ -1317,7 +1318,7 @@ describe("twenty-first review fixes", () => {
 		expect(needsLibraryContext(code, figma)).toBe(false); // but it's a local collection
 	});
 
-	it("a remote variable whose collection isn't listed is read like any library alias", () => {
+	it("a remote variable whose collection isn't listed keeps its value as a library token", () => {
 		const payload = {
 			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] }],
 			variables: [
@@ -1325,7 +1326,12 @@ describe("twenty-first review fixes", () => {
 				{ id: "VariableID:aaa/1:1", name: "coral/8", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:aaa/1:0", remote: true, valuesByMode: { x: hex(1, 0, 0) } },
 			],
 		};
-		expect(unknownAliasIds(withRemoteAsLibrary(payload))).toEqual(["VariableID:aaa/1:1"]);
+		const withLib = withRemoteAsLibrary(payload);
+		expect(unknownAliasIds(withLib)).toEqual([]); // nothing to read: REST gave the value
+		const d = convertFigmaVariablesToDocument(withLib, {}).document;
+		const css = format(documentForFormat(d, "css-vars").doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--fg: #FF0000/i);
+		expect(css).not.toMatch(/var\(--coral-8\)/);
 	});
 });
 
@@ -1376,6 +1382,16 @@ describe("converter reports values pointing outside the file as data", () => {
 		expect(r.outside.aliases.map((a) => a.id)).toContain("VariableID:zzz/9:9");
 		expect(r.outside.aliases.every((a) => r.warnings.includes(a.note))).toBe(true);
 		expect(r.outside.composed.length).toBeGreaterThan(0); // bg/overlay's library color part
+	});
+});
+
+describe("pickAliasMode", () => {
+	it("falls back to the first mode with a value when the first mode has none", () => {
+		const values: Record<string, unknown> = { Dark: "#000000" };
+		expect(pickAliasMode(["Light", "Dark"], "Brand", true, (m) => values[m] !== undefined)).toBe("Dark");
+		expect(pickAliasMode(["Light", "Dark"], "Brand", true, () => true)).toBe("Light");
+		expect(pickAliasMode(["Light", "Dark"], "dark", true, () => true)).toBe("Dark");
+		expect(pickAliasMode(["Light", "Dark"], "dark", false, () => true)).toBe("Light");
 	});
 });
 
