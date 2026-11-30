@@ -173,13 +173,13 @@ async function download(formatId: string): Promise<void> {
 			return;
 		}
 		// What happened to variables from other libraries, from the export's counts.
-		const lib: { included: number; missing: number; failed: boolean; skippedValues?: number } | undefined = out.library;
+		const lib: { included: number; missing: number; failed: boolean; skippedValues?: number; skippedWhere?: string } | undefined = out.library;
 		const other: number = typeof out.otherNotes === "number" ? out.otherNotes : (out.warnings ?? []).length;
 		const notes = [
 			lib && lib.included > 0 ? `read ${lib.included} library variable${lib.included === 1 ? "" : "s"}` : "",
 			lib && lib.failed ? "references to other libraries couldn't be read" : "",
 			lib && !lib.failed && lib.missing > 0 ? `${lib.missing} library variable${lib.missing === 1 ? "" : "s"} unresolved` : "",
-			lib && lib.skippedValues ? `${lib.skippedValues} value${lib.skippedValues === 1 ? "" : "s"} skipped (see the file's comments)` : "",
+			lib && lib.skippedValues ? `${lib.skippedValues} value${lib.skippedValues === 1 ? "" : "s"} skipped (${lib.skippedWhere ?? "see the file's comments"})` : "",
 			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
 		].filter(Boolean);
 		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);

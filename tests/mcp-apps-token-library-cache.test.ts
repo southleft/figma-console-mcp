@@ -63,7 +63,7 @@ describe("Token Browser library cache", () => {
 		expect(reads).toHaveBeenCalledTimes(2);
 	});
 
-	it("a refresh during a read doesn't start a second one, and the next read after it is fresh", async () => {
+	it("a download after a refresh reads again, even while an earlier read is in progress", async () => {
 		const tools: Record<string, (args: any) => Promise<any>> = {};
 		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
 		let release!: () => void;
@@ -76,7 +76,9 @@ describe("Token Browser library cache", () => {
 		const second = tools.token_browser_export({ format: "scss" });
 		release();
 		await Promise.all([first, second]);
-		expect(reads).toHaveBeenCalledTimes(1);
+		// The download after the refresh didn't reuse the read started before it.
+		expect(reads).toHaveBeenCalledTimes(2);
+		// That fresh read is then shared as usual.
 		await tools.token_browser_export({ format: "css-vars" });
 		expect(reads).toHaveBeenCalledTimes(2);
 	});
@@ -135,6 +137,9 @@ describe("Token Browser download message", () => {
 		registerTokenBrowserApp(server, async () => unreadable as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "" });
 		const out = JSON.parse((await tools.token_browser_export({ format: "css-vars" })).content[0].text);
 		expect(out.library?.skippedValues).toBe(1);
+		expect(out.library?.skippedWhere).toMatch(/comments/); // CSS writes them
+		const json = JSON.parse((await tools.token_browser_export({ format: "json-flat" })).content[0].text);
+		expect(json.library?.skippedWhere).toMatch(/null/);
 	});
 });
 
@@ -165,6 +170,25 @@ describe("Token Browser library slot lifetime", () => {
 			expect(reads).toHaveBeenCalledTimes(2);
 		} finally {
 			jest.useRealTimers();
+		}
+	});
+});
+
+describe("Token Browser conversion", () => {
+	it("converts once for several downloads of the same data", async () => {
+		const exportModule = require("../src/apps/token-browser/export");
+		const spy = jest.spyOn(exportModule, "convertTokenBrowserData");
+		try {
+			const { tools, download } = setup();
+			await download("css-vars");
+			await download("scss");
+			await download("dtcg");
+			expect(spy).toHaveBeenCalledTimes(1);
+			await tools.token_browser_refresh({});
+			await download("css-vars");
+			expect(spy).toHaveBeenCalledTimes(2);
+		} finally {
+			spy.mockRestore();
 		}
 	});
 });

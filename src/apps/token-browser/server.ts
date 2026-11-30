@@ -25,8 +25,8 @@ import {
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
-import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
-import { type Anchor, type LibraryVariables, isLibraryWarning, resolveLibraryAliases, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
+import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, convertTokenBrowserData, exportTokenBrowserDocument, fileKeyOf } from "./export.js";
+import { type Anchor, type LibraryVariables, isLibraryWarning, resolveLibraryAliases, skippedWhere, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -66,23 +66,32 @@ export function registerTokenBrowserApp(
 	// for libraryCacheMs, then the slot is emptied (so a long-running server
 	// doesn't hold it); a failed one is dropped at once, so opening the plugin
 	// or switching to the right file is picked up on the next download.
+	// The last download's converted document and what it was built from.
+	let lastConversion: {
+		variables: unknown;
+		collections: unknown;
+		library: LibraryVariables | null;
+		fileKey: string | undefined;
+		converted: ReturnType<typeof convertTokenBrowserData>;
+	} | null = null;
 	let librarySlot: {
 		key: string;
 		read: Promise<LibraryVariables>;
 		settled: boolean;
-		/** Set by a refresh while the read was in progress: dropped once it finishes. */
+		/** Set by a refresh while the read was in progress: not given to later downloads. */
 		stale: boolean;
 	} | null = null;
-	// A refresh or reopening re-reads the library on the next download. A read
-	// still in progress keeps serving downloads until it finishes (it started
-	// moments ago), so a refresh mid-download doesn't start a second walk.
+	// A refresh or reopening re-reads the library on the next download, even
+	// with a read in progress: that read started before the refresh (say,
+	// before a library update was accepted), so later downloads don't use it.
 	const invalidateLibrary = () => {
+		lastConversion = null;
 		if (librarySlot && !librarySlot.settled) librarySlot.stale = true;
 		else librarySlot = null;
 	};
 	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: Anchor[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
-		if (librarySlot && librarySlot.key === key) return librarySlot.read;
+		if (librarySlot && librarySlot.key === key && !librarySlot.stale) return librarySlot.read;
 		const read = getLibraryVariables!(ids, fileKey, anchors);
 		const entry = { key, read, settled: false, stale: false };
 		librarySlot = entry;
@@ -90,13 +99,13 @@ export function registerTokenBrowserApp(
 		const settle = (failed: boolean) => {
 			entry.settled = true;
 			const ttl = failed || entry.stale ? 0 : libraryCacheMs;
-			if (ttl <= 0) {
-				if (librarySlot === entry) librarySlot = null;
-				return;
-			}
-			const timer = setTimeout(() => {
-				if (librarySlot === entry) librarySlot = null;
-			}, ttl);
+			const release = () => {
+				if (librarySlot !== entry) return;
+				librarySlot = null;
+				lastConversion = null; // built from this read
+			};
+			if (ttl <= 0) return release();
+			const timer = setTimeout(release, ttl);
 			(timer as { unref?: () => void }).unref?.();
 		};
 		read.then(
@@ -252,10 +261,20 @@ export function registerTokenBrowserApp(
 				// REST data lists the library collections a file uses next to its own.
 				// resolveLibraryAliases handles them too; this covers having no reader.
 				const base = withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] });
+				let libraryRead: LibraryVariables | null = null;
 				const lib = getLibraryVariables
-					? await resolveLibraryAliases(base, (ids, anchors) => readLibraryCached(ids, key, anchors))
+					? await resolveLibraryAliases(base, async (ids, anchors) => (libraryRead = await readLibraryCached(ids, key, anchors)))
 					: null;
-				const out = exportTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, format, key);
+				// The converted document is kept while its inputs are the same (the
+				// cached variables and the same library read), so downloading several
+				// formats converts once and documentForFormat shares the rest.
+				const conv = lastConversion;
+				const converted =
+					conv && conv.variables === data.variables && conv.collections === data.collections && conv.library === libraryRead && conv.fileKey === key
+						? conv.converted
+						: convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key);
+				lastConversion = { variables: data.variables, collections: data.collections, library: libraryRead, fileKey: key, converted };
+				const out = exportTokenBrowserDocument(converted, format);
 				if (lib) out.warnings.unshift(...lib.warnings);
 				return {
 					content: [
@@ -273,6 +292,7 @@ export function registerTokenBrowserApp(
 											library: {
 												...(lib?.summary ?? { referenced: 0, included: 0, missing: 0, failed: false }),
 												skippedValues: out.unresolvedLibraryValues,
+												skippedWhere: skippedWhere(format),
 											},
 										}
 									: {}),

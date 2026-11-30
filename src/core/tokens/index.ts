@@ -118,6 +118,7 @@ export {
   documentForFormat,
   primaryModeMatters,
   formatDocumentKind,
+  skippedWhere,
   type FormatDocumentOptions,
   needsLibraryContext,
   libraryTokenEdits,

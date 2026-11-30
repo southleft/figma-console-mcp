@@ -4,7 +4,7 @@
  * can be unit-tested.
  */
 import { extractFigmaUrlInfo } from "../../core/figma-api.js";
-import { convertFigmaVariablesToDocument, format as formatTokenDocument } from "../../core/tokens/index.js";
+import { convertFigmaVariablesToDocument, format as formatTokenDocument, type TokenDocument } from "../../core/tokens/index.js";
 import { documentForFormat } from "../../core/tokens/library-variables.js";
 
 /** Formats the Download menu offers (a subset of figma_export_tokens'). */
@@ -26,14 +26,26 @@ export function exportTokenBrowserData(
 	format: TokenBrowserExportFormat,
 	fileKey?: string,
 ): { files: Array<{ path: string; content: string }>; warnings: string[]; unresolvedLibraryValues: number } {
-	const { document, warnings } = convertFigmaVariablesToDocument(
+	return exportTokenBrowserDocument(convertTokenBrowserData(data, fileKey), format);
+}
+
+/** The browser's variables as a token document (convert once, format many times). */
+export function convertTokenBrowserData(data: TokenBrowserData, fileKey?: string): { document: TokenDocument; warnings: string[] } {
+	return convertFigmaVariablesToDocument(
 		{ collections: data.collections ?? [], variables: data.variables ?? [] },
 		{ figmaFileKey: fileKey },
 	);
+}
+
+/** One format of a converted document; documentForFormat shares work across formats of one document. */
+export function exportTokenBrowserDocument(
+	converted: { document: TokenDocument; warnings: string[] },
+	format: TokenBrowserExportFormat,
+): { files: Array<{ path: string; content: string }>; warnings: string[]; unresolvedLibraryValues: number } {
 	// Same rule as figma_export_tokens: DTCG keeps library sets, other formats get the values.
-	const { doc, unresolved } = documentForFormat(document, format);
+	const { doc, unresolved } = documentForFormat(converted.document, format);
 	const result = formatTokenDocument(doc, { target: { format } });
-	return { files: result.files, warnings: [...warnings, ...result.warnings], unresolvedLibraryValues: unresolved };
+	return { files: result.files, warnings: [...converted.warnings, ...result.warnings], unresolvedLibraryValues: unresolved };
 }
 
 /** The key of the file (or branch) a Figma URL points to. */

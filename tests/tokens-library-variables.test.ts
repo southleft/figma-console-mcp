@@ -21,6 +21,7 @@ import {
 	withRemoteAsLibrary,
 	describeLibraryFetch,
 	formatDocumentKind,
+	skippedWhere,
 	skipReferencesToUnresolved,
 	unknownAliasIds,
 	withLibraryVariables,
@@ -1131,6 +1132,30 @@ describe("shared library pipeline", () => {
 		expect(out.payload.collections.find((c: any) => c.id === "C:lib")).toMatchObject({ name: "palette (abcdef)", library: { collectionKey: "abcdef123" } });
 		// Running it again changes nothing.
 		expect(withRemoteAsLibrary(out.payload)).toBe(out.payload);
+	});
+});
+
+describe("modes filter edge cases", () => {
+	it("reads the library variables behind a mode a variable falls back to", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "d", name: "Default" }, { modeId: "l", name: "Light" }], variableIds: ["V:a", "V:b"] }],
+			variables: [
+				// a.Light aliases b, which has no Light value: the converter uses b.Default.
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { d: hex(0, 0, 0), l: alias("V:b") } },
+				{ id: "V:b", name: "b", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { d: alias("VariableID:lib/1:1") } },
+			],
+		};
+		expect(unknownAliasIds(payload, undefined, ["Light"])).toEqual(["VariableID:lib/1:1"]);
+	});
+});
+
+describe("where skipped values are marked", () => {
+	it("names comments only for formats that write them", () => {
+		expect(skippedWhere("css-vars")).toMatch(/comments/);
+		expect(skippedWhere("scss")).toMatch(/comments/);
+		expect(skippedWhere("json-flat")).toMatch(/null/);
+		expect(skippedWhere("ts-module")).toMatch(/null/);
+		expect(skippedWhere("style-dictionary-v3")).toMatch(/left out/);
 	});
 });
 

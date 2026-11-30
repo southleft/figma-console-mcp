@@ -85,9 +85,15 @@ export function unknownAliasIds(
 	const queue: any[] = [];
 	// `allModes`: a variable reached through such an alias, whose every mode
 	// may be used, so every local target of it is followed the same way.
+	// A same-collection target missing a kept mode resolves in another mode
+	// (the converter falls back to the collection's default): follow it too.
+	const missesAKeptMode = (target: any, keep?: Set<string>) =>
+		!!keep && [...keep].some((m) => target.valuesByMode?.[m] === undefined);
 	const visit = (v: any, keep?: Set<string>, allModes = false) => {
+		// A variable with no value in a kept mode is written from another one.
+		const effectiveKeep = keep && missesAKeptMode(v, keep) ? undefined : keep;
 		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
-			if (keep && !keep.has(modeId)) continue;
+			if (effectiveKeep && !effectiveKeep.has(modeId)) continue;
 			for (const id of aliasTargets(value)) {
 				const target = byId.get(id);
 				if (!target) unknown.add(id);
@@ -95,7 +101,8 @@ export function unknownAliasIds(
 					!visited.has(id) &&
 					(allModes ||
 						target.variableCollectionId !== v.variableCollectionId ||
-						(inScope && !inScope.has(target.variableCollectionId)))
+						(inScope && !inScope.has(target.variableCollectionId)) ||
+						missesAKeptMode(target, keep))
 				) {
 					visited.add(id);
 					queue.push(target);
@@ -337,14 +344,15 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 	// The value a reference into a library resolves to, or the opaque library
 	// sentinel (formatters skip it with a comment, as before) when it can't.
 	const replace = (reference: string, mode: string): TokenValue => {
-		const r = lib.resolve(reference, mode);
-		if (r) {
+		// One walk gives the value or, when it fails, the variable the chain
+		// broke at (named in the skip comment, not the first one it reached).
+		const r = lib.walk(reference, mode);
+		if ("value" in r) {
 			inlined++;
-			return { literal: r.literal, ...(r.rawColor ? { rawColor: r.rawColor } : {}) };
+			return { literal: r.value.literal, ...(r.value.rawColor ? { rawColor: r.value.rawColor } : {}) };
 		}
 		unresolved++;
-		// Name the variable the chain broke at, not the first one it reached.
-		return { reference: lib.brokenAt(reference, mode) };
+		return { reference: r.brokenAt };
 	};
 	const sets = doc.sets.filter((s) => !isLibrarySet(s)).map((set) => ({
 		...set,
@@ -366,12 +374,16 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						unresolved++;
 						next = { reference: opaque.startsWith("{") ? opaque : `{${opaque}}` };
 					} else if (colorRef || opacityRef) {
-						const color = colorRef ? lib.resolve(colorRef, mode) : null;
-						const opacity = opacityRef ? lib.resolve(opacityRef, mode) : null;
+						const colorWalk = colorRef ? lib.walk(colorRef, mode) : null;
+						const opacityWalk = opacityRef ? lib.walk(opacityRef, mode) : null;
+						const color = colorWalk && "value" in colorWalk ? colorWalk.value : null;
+						const opacity = opacityWalk && "value" in opacityWalk ? opacityWalk.value : null;
 						if ((colorRef && !color) || (opacityRef && typeof opacity?.literal !== "number")) {
-							// Writing the color without its opacity would be wrong: skip it.
+							// Writing the color without its opacity would be wrong: skip it,
+							// naming the variable that couldn't be read.
 							unresolved++;
-							next = { reference: lib.brokenAt(colorRef && !color ? colorRef : opacityRef!, mode) };
+							const failed = colorRef && !color ? colorWalk : opacityWalk;
+							next = { reference: failed && "brokenAt" in failed ? failed.brokenAt : lib.sentinel((colorRef && !color ? colorRef : opacityRef)!) };
 						} else {
 							inlined++;
 							const { reference: _fallbackRef, ...rest } = value;
@@ -493,17 +505,12 @@ function buildLibraryContext(doc: TokenDocument) {
 		const r = walk(reference, mode);
 		return "value" in r ? r.value : null;
 	};
-	/** The opaque reference naming what a reference couldn't be resolved through. */
-	const brokenAt = (reference: string, mode: string): string => {
-		const r = walk(reference, mode);
-		return "brokenAt" in r ? r.brokenAt : sentinel(reference);
-	};
 	const sentinel = (reference: string): string => {
 		const id = entry(reference)?.token.extensions?.[FIGMA_MCP_EXTENSION_KEY]?.variableId;
 		return typeof id === "string" ? `{__library:${id}}` : "{unknown}";
 	};
 	const exists = (reference: string): boolean => !!entry(reference);
-	return { isLibraryRef, resolve, brokenAt, sentinel, exists };
+	return { isLibraryRef, walk, resolve, sentinel, exists };
 }
 
 /**
@@ -666,6 +673,17 @@ function writtenModeOf(
 	if (opts.splitByMode) return undefined;
 	if (format === "style-dictionary-v3") return styleDictionaryWrittenMode(doc, !!opts.splitByCollection);
 	return undefined;
+}
+
+/**
+ * Where a format marks a value it skipped: a comment in CSS, Tailwind v4 and
+ * SCSS; null in JSON and TypeScript; left out of the rest. For warnings and
+ * the Token Browser's message.
+ */
+export function skippedWhere(format: string): string {
+	if (format === "css-vars" || format === "tailwind-v4" || format === "scss") return "see the comments in the file";
+	if (format === "json-flat" || format === "json-nested" || format === "ts-module") return "they're written as null";
+	return "they're left out of the file";
 }
 
 /** Values written in the opaque library form, which formatters skip (only the written mode, when given). */

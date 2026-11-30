@@ -55,6 +55,7 @@ import {
 	canonicalizeLibraryReferences,
 	documentForFormat,
 	formatDocumentKind,
+	skippedWhere,
 	type FormatDocumentOptions,
 	fetchLibraryVariables,
 	libraryTokenEdits,
@@ -413,18 +414,38 @@ async function handleExport(
 		mcpVersion: MCP_VERSION,
 	};
 	const { document, warnings } = convertFigmaVariablesToDocument(payload, convertOptions);
+	const allWarnings: string[] = [
+		...staleWarnings,
+		...extensionWarnings,
+		...libraryWarnings,
+		...warnings,
+	];
+	// Notes added below are kept once each.
+	const said = new Set(allWarnings);
+	const addWarning = (w: string) => {
+		if (said.has(w)) return;
+		said.add(w);
+		allWarnings.push(w);
+	};
 	let documentWithoutLibrary: TokenDocument | undefined;
 	const splitDtcgDocument = () => {
 		if (payload === payloadWithoutLibrary) return document;
 		if (!documentWithoutLibrary) {
 			const converted = convertFigmaVariablesToDocument(payloadWithoutLibrary, convertOptions);
 			documentWithoutLibrary = converted.document;
-			// Notes only this conversion gives describe the split files
-			// (references left opaque there); the rest are already said.
+			// Notes only this conversion gives describe the split files. Its
+			// per-alias notes (one per library alias and mode) become one line.
+			const mainNotes = new Set(warnings);
+			let opaque = 0;
 			for (const w of converted.warnings) {
-				if (warnings.includes(w)) continue;
-				const note = `[dtcg split] ${w}`;
-				if (!allWarnings.includes(note)) allWarnings.push(note);
+				if (mainNotes.has(w)) continue;
+				if (/^Alias to unknown variable ID /.test(w)) opaque++;
+				else addWarning(`[dtcg split] ${w}`);
+			}
+			if (opaque > 0) {
+				addWarning(
+					`[dtcg split] ${opaque} reference${opaque === 1 ? "" : "s"} to variables in other libraries stay in the self-contained {__library:<id>} form in the split files.`,
+				);
 			}
 		}
 		return documentWithoutLibrary;
@@ -437,12 +458,6 @@ async function handleExport(
 		content: string;
 		splitByCollection: boolean;
 	}> = [];
-	const allWarnings: string[] = [
-		...staleWarnings,
-		...extensionWarnings,
-		...libraryWarnings,
-		...warnings,
-	];
 	// Single-file DTCG carries library collections as flagged sets, DTCG split
 	// per mode keeps opaque library references, and every other format gets
 	// the referenced values written in place (library-variables.ts).
@@ -461,8 +476,9 @@ async function handleExport(
 		if (r.unresolved > 0) {
 			// Named with its split, so two targets of one format can be told apart.
 			const split = o.splitByMode ? " (split by mode)" : o.splitByCollection ? " (split by collection)" : "";
-			const note = `${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; see the comments in the file.`;
-			if (!allWarnings.includes(note)) allWarnings.push(note);
+			addWarning(
+				`${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; ${skippedWhere(format)}.`,
+			);
 		}
 		return r.doc;
 	};
@@ -505,8 +521,7 @@ async function handleExport(
 				});
 			}
 			// Formatters warn once per (token, mode); keep each message once.
-			for (const w of result.warnings)
-				if (!allWarnings.includes(w)) allWarnings.push(w);
+			for (const w of result.warnings) addWarning(w);
 		} catch (err) {
 			// Non-DTCG formatters throw NotImplementedError. Surface it without
 			// bailing on the other targets.
