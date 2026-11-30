@@ -19,6 +19,7 @@ import type { IFigmaConnector } from "../figma-connector.js";
 import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickAliasMode, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
 import { canonicalizeTokenValueForComparison, hexToRawRgba } from "./dialect.js";
 import { rgbaToHex } from "./figma-converter.js";
+import { styleDictionaryValueMode } from "./formatters/style-dictionary-v3.js";
 import { composedAlpha, isComposedColor, isVariableAlias } from "./composed-value.js";
 import { FIGMA_MCP_EXTENSION_KEY, type Token, type TokenDocument, type TokenSet, type TokenValue } from "./types.js";
 
@@ -798,11 +799,7 @@ function styleDictionaryWrittenMode(doc: TokenDocument, perSet = false): (setNam
 	const all: string[] = [];
 	for (const set of doc.sets) for (const m of set.modes) if (!all.includes(m)) all.push(m);
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
-	return (setName, token) => {
-		const modes = perSet ? (setModes.get(setName) ?? []) : all;
-		const primary = modes.length ? pickPrimaryMode(modes) : undefined;
-		return primary !== undefined && token.values[primary] ? primary : modes.find((m) => token.values[m]);
-	};
+	return (setName, token) => styleDictionaryValueMode(perSet ? (setModes.get(setName) ?? []) : all, token);
 }
 
 /**
@@ -904,19 +901,39 @@ export function skipReferencesToUnresolved(
 		}
 		return refSkipped(v.reference, mode);
 	};
-	// Fixed point: each pass can only add (token, mode) pairs, so it ends.
-	for (let changed = true; changed; ) {
-		changed = false;
-		for (const set of doc.sets) {
-			for (const token of set.tokens) {
-				for (const [mode, v] of Object.entries(token.values)) {
-					if (cause(token, mode)) continue;
-					const why = valueSkipped(v, mode);
-					if (why) {
-						mark(token, mode, why);
-						changed = true;
-					}
+	// Fixed point by worklist: check every value once, then, whenever a
+	// token gains a skipped mode, re-check only the values that reference it.
+	// Pairs are only ever added, so it ends.
+	const dependents = new Map<Token, Array<[Token, string, TokenValue]>>();
+	const targetOf = (ref: string | undefined) => (ref && !isOpaqueLibraryRef(ref) ? lookup.get(bareReference(ref))?.token : undefined);
+	const queue: Token[] = [];
+	for (const set of doc.sets) {
+		for (const token of set.tokens) {
+			for (const [mode, v] of Object.entries(token.values)) {
+				const refs = v.composed ? [partRef(v.composed.color), partRef(v.composed.opacity)] : [v.reference];
+				for (const r of refs) {
+					const target = targetOf(r);
+					if (!target) continue;
+					let list = dependents.get(target);
+					if (!list) dependents.set(target, (list = []));
+					list.push([token, mode, v]);
 				}
+				const why = valueSkipped(v, mode);
+				if (why) {
+					mark(token, mode, why);
+					queue.push(token);
+				}
+			}
+		}
+	}
+	while (queue.length > 0) {
+		const target = queue.pop()!;
+		for (const [token, mode, v] of dependents.get(target) ?? []) {
+			if (cause(token, mode)) continue;
+			const why = valueSkipped(v, mode);
+			if (why) {
+				mark(token, mode, why);
+				queue.push(token);
 			}
 		}
 	}
@@ -1032,11 +1049,12 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
  * ("name (a1b2c3)" → "name-a1b2c3"): 6 or 12 characters of the collection
  * key, or all of it (withLibraryVariables): 40 characters for a Figma key,
  * other lengths past 12 for a tag made from a collection ID. A name with no
- * ASCII characters slugs to the tag alone; that form also needs a digit, so
- * a set named "Facade" or "Decade" isn't taken for one.
+ * ASCII characters slugs to the tag alone. A tag must contain a digit, so a
+ * set named "Facade" or "Home facade" isn't taken for one (a key slice with
+ * no digit is rare: about 1 in 360 for 6 characters).
  */
-const TAG = "(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})";
-const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-${TAG}|(?=[^.]*\\d)${TAG})(\\.|$)`, "i");
+const TAG = "(?=[0-9a-f]*\\d)(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})";
+const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-)?${TAG}(\\.|$)`, "i");
 
 /**
  * Whether import needs Figma's library variables to compare this token file:

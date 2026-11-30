@@ -139,9 +139,11 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 					timestamp: Date.now(),
 				});
 
+				// Through the cache, so later calls get the same arrays.
+				const cachedNow = readVariablesCache(deps, fileKey);
 				return {
-					variables: desktopResult.variables,
-					collections: desktopResult.variableCollections || [],
+					variables: cachedNow?.variables ?? desktopResult.variables,
+					collections: cachedNow?.collections ?? desktopResult.variableCollections ?? NO_COLLECTIONS,
 					fileInfo,
 					sourceFileKey: fileKey,
 				};

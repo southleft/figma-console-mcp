@@ -118,7 +118,17 @@ export interface ConvertOptions {
 export interface ConvertResult {
   document: TokenDocument;
   warnings: string[];
+  /**
+   * Notes about values that point outside the file, as data (also in
+   * `warnings`): alias targets not in the payload (one per value, by ID), and
+   * composed colors left without a resolved color.
+   */
+  outside: { aliases: Array<{ id: string; note: string }>; composed: string[] };
 }
+
+// Per conversion (keyed by its warnings array): the `outside` notes, recorded
+// where they're written.
+const outsideRegistry = new WeakMap<string[], ConvertResult["outside"]>();
 
 /**
  * Convert a Figma variables payload to our canonical TokenDocument.
@@ -128,6 +138,8 @@ export function convertFigmaVariablesToDocument(
   opts: ConvertOptions = {},
 ): ConvertResult {
   const warnings: string[] = [];
+  const outside: ConvertResult["outside"] = { aliases: [], composed: [] };
+  outsideRegistry.set(warnings, outside);
 
   // Build a variable index for alias resolution: variableId → variable
   const variableById = new Map<string, FigmaVariable>();
@@ -205,6 +217,7 @@ export function convertFigmaVariablesToDocument(
   );
 
   return {
+    outside,
     document: {
       $schema:
         "https://figma-console-mcp.southleft.com/schemas/dtcg-extended-v1.json",
@@ -482,9 +495,9 @@ function convertValue(
         composed,
       };
     }
-    warnings.push(
-      `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity, but one part points at a variable outside this file (likely a library) — exported without a resolved fallback color.`,
-    );
+    const composedNote = `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity, but one part points at a variable outside this file (likely a library) — exported without a resolved fallback color.`;
+    warnings.push(composedNote);
+    outsideRegistry.get(warnings)?.composed.push(composedNote);
     // No resolved color: keep the color part as an alias so formats that
     // can't express the composition emit a reference (or their usual
     // cross-library skip) instead of an empty value.
@@ -500,9 +513,9 @@ function convertValue(
       // Figma variable ID in the reference syntax so round-trip can
       // recover it AND formatters can detect this is unresolvable (vs a
       // genuine local-path alias).
-      warnings.push(
-        `Alias to unknown variable ID ${rawValue.id} (likely a cross-library reference). Original ID preserved in reference for round-trip.`,
-      );
+      const aliasNote = `Alias to unknown variable ID ${rawValue.id} (likely a cross-library reference). Original ID preserved in reference for round-trip.`;
+      warnings.push(aliasNote);
+      outsideRegistry.get(warnings)?.aliases.push({ id: rawValue.id, note: aliasNote });
       return { reference: `{__library:${rawValue.id}}` };
     }
     // The DTCG alias path uses dots, QUALIFIED by the target's set group

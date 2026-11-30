@@ -438,7 +438,7 @@ describe("final review fixes", () => {
 		expect(needsLibraryContext(convertFigmaVariablesToDocument(local, {}).document)).toBe(false); // opaque form
 		// A reference that resolves nowhere in the file (a split file imported
 		// alone): only the library read can tell whether it names a library token.
-		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-aaaaaa.coral.8}" } })] }] };
+		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-a1b2c3.coral.8}" } })] }] };
 		expect(needsLibraryContext(orphan)).toBe(true);
 		// An untagged path (a typo, a collection outside the file) can't be a library set's.
 		const typo: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
@@ -680,8 +680,8 @@ describe("seventh review fixes", () => {
 	});
 
 	it("import skips the library read for references to the Figma file's own variables", () => {
-		const partial: any = { sets: [{ name: "colors", modes: ["Default"], tokens: [tok("gap", { Default: { reference: "{spacing-abcdef.base}" } })] }] };
-		const figma: any = { sets: [{ name: "spacing-abcdef", modes: ["Default"], tokens: [{ path: ["base"], type: "dimension", values: { Default: { literal: 4 } } }] }] };
+		const partial: any = { sets: [{ name: "colors", modes: ["Default"], tokens: [tok("gap", { Default: { reference: "{spacing-a1b2c3.base}" } })] }] };
+		const figma: any = { sets: [{ name: "spacing-a1b2c3", modes: ["Default"], tokens: [{ path: ["base"], type: "dimension", values: { Default: { literal: 4 } } }] }] };
 		expect(needsLibraryContext(partial)).toBe(true);
 		expect(needsLibraryContext(partial, figma)).toBe(false);
 	});
@@ -1367,6 +1367,15 @@ describe("twenty-third review fixes", () => {
 		const d = convertFigmaVariablesToDocument(payload, {}).document;
 		const scrim = d.sets.find((s: any) => s.name === "theme")!.tokens.find((t: any) => t.path[0] === "scrim")!.values.Dark;
 		expect(String(scrim.literal).toUpperCase()).toBe("#FF0000"); // p1, the first "Dark"
+	});
+});
+
+describe("converter reports values pointing outside the file as data", () => {
+	it("lists unknown alias targets and composed colors without a value", () => {
+		const r = convertFigmaVariablesToDocument(local, {});
+		expect(r.outside.aliases.map((a) => a.id)).toContain("VariableID:zzz/9:9");
+		expect(r.outside.aliases.every((a) => r.warnings.includes(a.note))).toBe(true);
+		expect(r.outside.composed.length).toBeGreaterThan(0); // bg/overlay's library color part
 	});
 });
 

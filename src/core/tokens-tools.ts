@@ -447,17 +447,23 @@ async function handleExport(
 			// Notes only this conversion gives describe the split files. Its
 			// per-alias notes (one per library alias and mode) become one line.
 			const mainNotes = new Set(warnings);
-			// Distinct library variables (the converter notes each per token and
-			// mode), including ones the main conversion couldn't read either.
+			// From the converter's data, not its wording: distinct library
+			// variables (it notes each per token and mode), including ones the
+			// main conversion couldn't read either, and composed colors left
+			// without a resolved color.
 			const opaqueIds = new Set<string>();
-			let composedWithoutValue = 0;
-			for (const w of converted.warnings) {
-				const alias = /^Alias to unknown variable ID (\S+)/.exec(w);
+			const summarized = new Set<string>(converted.outside.composed);
+			for (const a of converted.outside.aliases) {
 				// A library variable's ID has its library's key (VariableID:<key>/<id>);
 				// a deleted local one doesn't, and stays a note of its own.
-				if (alias && alias[1].includes("/")) opaqueIds.add(alias[1]);
-				else if (/points at a variable outside this file/.test(w)) composedWithoutValue++;
-				else if (!mainNotes.has(w)) addWarning(`[dtcg split] ${w}`);
+				if (a.id.includes("/")) {
+					opaqueIds.add(a.id);
+					summarized.add(a.note);
+				}
+			}
+			const composedWithoutValue = converted.outside.composed.length;
+			for (const w of converted.warnings) {
+				if (!summarized.has(w) && !mainNotes.has(w)) addWarning(`[dtcg split] ${w}`);
 			}
 			if (composedWithoutValue > 0) {
 				addWarning(
