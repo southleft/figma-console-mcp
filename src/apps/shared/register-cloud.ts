@@ -6,7 +6,7 @@
  */
 import { registerDesignSystemAuditTool, registerDesignSystemDashboardApp } from "../design-system-dashboard/server.js";
 import { registerTokenBrowserApp } from "../token-browser/server.js";
-import { type AppDataDeps, bridgeTarget, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./data.js";
+import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./data.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "../../core/mcp-apps.js";
 import { fetchLibraryVariables } from "../../core/tokens/library-variables.js";
 import type { AppHtmlLoader } from "./server.js";
@@ -68,13 +68,10 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 	// Library variable IDs are only meaningful in the file that references
 	// them, so read them only when the paired file is the one being browsed.
 	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser, async (ids, fileKey) => {
-		const connector = await opts.getDesktopConnector();
-		// Same rule as the variable read (data.ts bridgeTarget): a plugin that
-		// doesn't report its key is taken to be the browsed file.
-		if (fileKey && (await bridgeTarget({ routesByFileKey: false }, connector, fileKey)) === null) {
-			throw new Error("the paired plugin has a different file open than the one being browsed");
-		}
-		return fetchLibraryVariables(connector, ids);
+		// The read reports which file it ran in and is refused in the same
+		// call when that isn't the browsed file (a plugin that doesn't report
+		// its key is taken to be the browsed file, as data.ts bridgeTarget does).
+		return fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey });
 	});
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);

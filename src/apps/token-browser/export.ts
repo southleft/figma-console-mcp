@@ -23,15 +23,15 @@ export function exportTokenBrowserData(
 	data: TokenBrowserData,
 	format: TokenBrowserExportFormat,
 	fileKey?: string,
-): { files: Array<{ path: string; content: string }>; warnings: string[] } {
+): { files: Array<{ path: string; content: string }>; warnings: string[]; unresolvedLibraryValues: number } {
 	const { document, warnings } = convertFigmaVariablesToDocument(
 		{ collections: data.collections ?? [], variables: data.variables ?? [] },
 		{ figmaFileKey: fileKey },
 	);
 	// Same rule as figma_export_tokens: DTCG keeps library sets, other formats get the values.
-	const doc = documentForFormat(document, format);
+	const { doc, unresolved } = documentForFormat(document, format);
 	const result = formatTokenDocument(doc, { target: { format } });
-	return { files: result.files, warnings: [...warnings, ...result.warnings] };
+	return { files: result.files, warnings: [...warnings, ...result.warnings], unresolvedLibraryValues: unresolved };
 }
 
 /** The key of the file (or branch) a Figma URL points to. */

@@ -12,6 +12,7 @@ import {
 	documentForFormat,
 	fetchLibraryVariables,
 	needsLibraryContext,
+	isOpaqueLibraryRef,
 	format,
 	inlineLibraryReferences,
 	unknownAliasIds,
@@ -230,8 +231,8 @@ describe("second review fixes", () => {
 
 	it("DTCG split by mode keeps opaque library references (no sets it can't hold), and re-imports as unchanged", () => {
 		const d = doc();
-		expect(documentForFormat(d, "dtcg").sets.some((s) => s.meta?.library)).toBe(true);
-		const split = documentForFormat(d, "dtcg", { splitByMode: true });
+		expect(documentForFormat(d, "dtcg").doc.sets.some((s) => s.meta?.library)).toBe(true);
+		const split = documentForFormat(d, "dtcg", { splitByMode: true }).doc;
 		expect(split.sets.some((s) => s.meta?.library)).toBe(false);
 		const files = format(split, { target: { format: "dtcg", splitByMode: true } }).files;
 		const all = files.map((f) => f.content).join("\n");
@@ -287,7 +288,7 @@ describe("independent review fixes", () => {
 	});
 
 	const splitExport = () => {
-		const files = format(documentForFormat(figmaWithLib(), "dtcg", { splitByMode: true }), { target: { format: "dtcg", splitByMode: true } }).files;
+		const files = format(documentForFormat(figmaWithLib(), "dtcg", { splitByMode: true }).doc, { target: { format: "dtcg", splitByMode: true } }).files;
 		const parsed = files.map((f) => parseDtcg({ payload: f.content, sourcePath: f.path }).document);
 		const byName = new Map<string, any>();
 		for (const set of parsed.flatMap((p) => p.sets)) {
@@ -416,7 +417,77 @@ describe("final review fixes", () => {
 		const exported = parseDtcg({ payload: format(doc(), { target: { format: "dtcg" } }).files[0].content }).document;
 		expect(needsLibraryContext(exported)).toBe(false); // carries its library sets with IDs
 		expect(needsLibraryContext(convertFigmaVariablesToDocument(local, {}).document)).toBe(false); // opaque form
+		// A reference that resolves nowhere in the file: reading the library can't map it.
 		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
-		expect(needsLibraryContext(orphan)).toBe(true);
+		expect(needsLibraryContext(orphan)).toBe(false);
+	});
+});
+
+// From the fourth review.
+describe("fourth review fixes", () => {
+	const libSet = (name: string, modes: string[], tokens: any[]) => ({ name, modes, tokens, meta: { library: { collectionKey: "k" } } });
+	const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+
+	it("reports values it couldn't resolve, so callers can say tokens were skipped", () => {
+		const d = convertFigmaVariablesToDocument(
+			withLibraryVariables(
+				{ ...local, variables: local.variables.map((v) => (v.name === "bg/overlay" ? { ...v, valuesByMode: { "1:0": { color: alias("VariableID:aaa/1:1"), opacity: alias("VariableID:gone/9:9") }, "1:1": hex(0, 0, 0) } } : v)) },
+				library,
+			),
+			{},
+		).document;
+		expect(documentForFormat(d, "css-vars").unresolved).toBeGreaterThan(0);
+		expect(documentForFormat(d, "dtcg").unresolved).toBe(0);
+	});
+
+	it("only the exact opaque forms count as unreadable, not a collection named 'Unknown …'", () => {
+		expect(isOpaqueLibraryRef("{__library:VariableID:x/1}")).toBe(true);
+		expect(isOpaqueLibraryRef("{unknown}")).toBe(true);
+		expect(isOpaqueLibraryRef("{unknown-states.red}")).toBe(false);
+		const d: any = {
+			sets: [
+				libSet("lib", ["default"], [tok("op", { default: { literal: 50 } }, "VariableID:L/2")]),
+				{ name: "Unknown states", modes: ["Light"], tokens: [tok("red", { Light: { literal: "#FF0000" } })] },
+				{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { literal: "#FF000080", composed: { color: { reference: "{unknown-states.red}" }, opacity: { reference: "{lib.op}" } } } })] },
+			],
+		};
+		const { doc: out, unresolved } = inlineLibraryReferences(d);
+		expect(unresolved).toBe(0);
+		const fg = out.sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
+		expect(fg.composed?.color).toEqual({ reference: "{unknown-states.red}" });
+		expect(fg.composed?.opacity).toEqual({ literal: 50 });
+	});
+
+	it("matches mode names ignoring case (a library's 'dark' for a theme's 'Dark')", () => {
+		const d: any = {
+			sets: [
+				libSet("palette", ["light", "dark"], [tok("bg", { light: { literal: "#FFFFFF" }, dark: { literal: "#000000" } }, "VariableID:P/1")]),
+				{ name: "theme", modes: ["Light", "Dark"], tokens: [tok("surface", { Light: { reference: "{palette.bg}" }, Dark: { reference: "{palette.bg}" } })] },
+			],
+		};
+		const surface = inlineLibraryReferences(d).doc.sets[0].tokens[0].values;
+		expect(surface.Light).toEqual({ literal: "#FFFFFF" });
+		expect(surface.Dark).toEqual({ literal: "#000000" });
+	});
+
+	it("reads the library only for references into library tokens that lost their ID, not for dangling local references", () => {
+		const dangling: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{colors.missing}" } })] }] };
+		expect(needsLibraryContext(dangling)).toBe(false);
+		const lostId: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } })]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}" } })] }] };
+		expect(needsLibraryContext(lostId)).toBe(true);
+	});
+
+	it("a library collection named exactly like an earlier tag still gets a unique name", () => {
+		const third = { ...library.collections[0], id: "VariableCollectionId:ccc/1:0", key: "cccccc333", name: "base/color (aaaaaa)" };
+		const lib: LibraryVariables = { ...library, collections: [...library.collections, third] };
+		const names = withLibraryVariables(local, lib).collections.map((c) => c.name);
+		expect(new Set(names).size).toBe(names.length);
+	});
+
+	it("refuses a library read that ran in a different file, in the same call", async () => {
+		const ran = (fileKey: string | null) => ({ executeCodeViaUI: async () => ({ success: true, result: { variables: [], collections: [], missing: [], truncated: false, fileKey } }) });
+		await expect(fetchLibraryVariables(ran("OTHER") as any, ["x"], undefined, { expectFileKey: "MINE" })).rejects.toThrow(/different file/);
+		await expect(fetchLibraryVariables(ran("MINE") as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
+		await expect(fetchLibraryVariables(ran(null) as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
 	});
 });

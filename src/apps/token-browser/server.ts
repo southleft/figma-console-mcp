@@ -54,15 +54,26 @@ export function registerTokenBrowserApp(
 	let lastFileUrl: string | undefined;
 	// Library reads for downloads, reused for 5 minutes (as the variables are),
 	// so downloading several formats reads the library once.
-	const libraryCache = new Map<string, { at: number; lib: LibraryVariables }>();
+	// A failed read is cached too, so each download doesn't wait out the
+	// same timeout again.
+	const libraryCache = new Map<string, { at: number; lib?: LibraryVariables; error?: Error }>();
 	const readLibraryCached = async (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
 		const cacheKey = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const hit = libraryCache.get(cacheKey);
-		if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.lib;
-		const lib = await getLibraryVariables!(ids, fileKey);
+		if (hit && Date.now() - hit.at < 5 * 60 * 1000) {
+			if (hit.error) throw hit.error;
+			return hit.lib!;
+		}
 		libraryCache.clear(); // one file's library at a time
-		libraryCache.set(cacheKey, { at: Date.now(), lib });
-		return lib;
+		try {
+			const lib = await getLibraryVariables!(ids, fileKey);
+			libraryCache.set(cacheKey, { at: Date.now(), lib });
+			return lib;
+		} catch (err) {
+			const error = err instanceof Error ? err : new Error(String(err));
+			libraryCache.set(cacheKey, { at: Date.now(), error });
+			throw error;
+		}
 	};
 
 	// Tool: fetches + caches data, returns SHORT summary to LLM
@@ -212,7 +223,13 @@ export function registerTokenBrowserApp(
 				if (lib) out.warnings.unshift(...lib.warnings);
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify({ ...out, ...(lib && lib.summary.referenced > 0 ? { library: lib.summary } : {}) }) },
+						{
+							type: "text" as const,
+							text: JSON.stringify({
+								...out,
+								...(lib && lib.summary.referenced > 0 ? { library: { ...lib.summary, skippedValues: out.unresolvedLibraryValues } } : {}),
+							}),
+						},
 					],
 				};
 			} catch (error) {

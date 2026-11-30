@@ -411,8 +411,14 @@ async function handleExport(
 		const kind = format === "dtcg" ? (splitByMode ? "dtcg-split" : "dtcg") : "values";
 		let d = docsByKind.get(kind);
 		if (!d) {
-			d = documentForFormat(document, format, { splitByMode });
+			const r = documentForFormat(document, format, { splitByMode });
+			d = r.doc;
 			docsByKind.set(kind, d);
+			if (r.unresolved > 0) {
+				allWarnings.push(
+					`${r.unresolved} value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved, so ${r.unresolved === 1 ? "its token was" : "those tokens were"} skipped in the ${format} output (see the per-token notes).`,
+				);
+			}
 		}
 		return d;
 	};
@@ -713,10 +719,11 @@ async function handleImport(
 
 	// Fail closed on an empty import (#122). Parsing nothing would diff every
 	// Figma variable as "removed in code" and, under replace, delete them all.
-	const parsedTokenCount = merged.sets.reduce(
-		(n, set) => n + set.tokens.length,
-		0,
-	);
+	// Library sets are references, not import targets: a file holding only
+	// library tokens imports nothing, so it's refused like an empty one.
+	const parsedTokenCount = merged.sets
+		.filter((set) => !set.meta?.library)
+		.reduce((n, set) => n + set.tokens.length, 0);
 	if (parsedTokenCount === 0) {
 		throw new Error(
 			`[figma-console-mcp] Nothing was imported or changed: ${inputFiles.length} input file(s) produced 0 tokens. ` +

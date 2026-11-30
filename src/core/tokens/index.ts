@@ -111,5 +111,6 @@ export {
   resolveLibraryAliases,
   documentForFormat,
   needsLibraryContext,
+  isOpaqueLibraryRef,
   type LibrarySummary,
 } from "./library-variables.js";
