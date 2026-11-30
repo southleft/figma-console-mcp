@@ -39,7 +39,7 @@
 import { renderComposed, composedFallbackNote, num, referenceInExport } from "./composed-color.js";
 import { renderGradient } from "./gradient.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { bareReference, buildTokenIndex, opaqueLibraryId, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatTailwindV4(
@@ -220,10 +220,8 @@ function emitTailwindTokenLines(
 
   if (value.reference) {
     // Cross-library alias: skip with a comment.
-    const bareRef = value.reference.replace(/^\{|\}$/g, "");
-    const libMatch = bareRef.match(/^__library:(.+)$/);
-    if (libMatch || bareRef === "unknown") {
-      const originalId = libMatch ? libMatch[1] : "unknown";
+    const originalId = opaqueLibraryId(value.reference);
+    if (originalId) {
       warnings.push(
         `Skipped ${token.path.join(".")} in Tailwind v4 — references cross-library variable ${originalId}.`,
       );
@@ -406,6 +404,6 @@ function withPx(v: unknown): string {
 
 /** The token a reference points at (set-qualified or bare), if it's in the index. */
 function lookupTarget(reference: string, tokenIndex: Map<string, Token>): Token | undefined {
-  const bare = reference.replace(/^\{|\}$/g, "");
+  const bare = bareReference(reference);
   return tokenIndex.get(bare);
 }

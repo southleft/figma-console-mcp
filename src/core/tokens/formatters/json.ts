@@ -32,7 +32,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, resolveAliasChain } from "../alias-resolver.js";
+import { buildTokenIndex, pickPrimaryMode, isOpaqueLibraryRef, resolveAliasChain } from "../alias-resolver.js";
 import {
   colorValueTo2025,
   dimensionLiteralTo2025,
@@ -195,10 +195,6 @@ function renderNested(
   return JSON.stringify(sortKeys(out), null, 2) + "\n";
 }
 
-function pickPrimaryMode(modes: string[]): string {
-  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
-}
-
 function resolveValue(
   value: TokenValue,
   token: Token,
@@ -211,8 +207,7 @@ function resolveValue(
   if (value.reference) {
     effective = resolveAliasChain(value, mode, tokenIndex);
     if (!effective) {
-      const bare = value.reference.replace(/^\{|\}$/g, "");
-      const reason = bare.startsWith("__library:") || bare === "unknown"
+      const reason = isOpaqueLibraryRef(value.reference)
         ? "cross-library alias"
         : "alias target not found";
       warnings.push(

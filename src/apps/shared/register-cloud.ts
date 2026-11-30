@@ -8,6 +8,7 @@ import { registerDesignSystemAuditTool, registerDesignSystemDashboardApp } from 
 import { registerTokenBrowserApp } from "../token-browser/server.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./data.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "../../core/mcp-apps.js";
+import { libraryReader } from "../../core/tokens/library-variables.js";
 import type { AppHtmlLoader } from "./server.js";
 
 /** A cache that never holds anything. */
@@ -63,7 +64,19 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 
 	const mode = appsMode(opts.enableMcpApps ?? "");
 	if (mode === "off") return false;
-	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, opts.html.tokenBrowser);
+	// Cloud's connector can't route by file key; it reads the paired file.
+	// Library variable IDs are only meaningful in the file that references
+	// them, so read them only when the paired file is the one being browsed.
+	registerTokenBrowserApp(s, withCurrentUrl(createTokenBrowserDataFetcher(deps)), () => currentUrl, {
+		loadHtml: opts.html.tokenBrowser,
+		// The read checks, in the same call, that it runs in the browsed file:
+		// by the file key the plugin reports, or, when it reports none, by a few
+		// of the browsed file's own variables (anchors).
+		getLibraryVariables: libraryReader(opts.getDesktopConnector, { routesByFileKey: false }),
+		// A short lifetime: downloads a few seconds apart share one read, while
+		// a refresh, a new file (part of the key) or 30 seconds re-read it.
+		libraryCacheMs: 30 * 1000,
+	});
 	registerDesignSystemDashboardApp(s, auditData, () => currentUrl, opts.html.dashboard);
 	if (mode === "auto") listAppToolsOnlyForAppClients(s);
 	return true;

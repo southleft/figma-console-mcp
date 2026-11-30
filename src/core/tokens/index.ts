@@ -62,6 +62,7 @@ export {
 
 export {
   format,
+  isFormatImplemented,
   type FormatOptions,
   type FormatResult,
 } from "./formatters/index.js";
@@ -72,6 +73,11 @@ export {
   type TokenLookupEntry,
   resolveReference,
   resolveAliasChain,
+  isOpaqueLibraryRef,
+  opaqueLibraryId,
+  bareReference,
+  pickPrimaryMode,
+  pickAliasMode,
   validateAliases,
   formatDtcgReference,
   parseDtcgReference,
@@ -96,3 +102,31 @@ export {
   stripRawColorFromValues,
   clamp01,
 } from "./dialect.js";
+
+export {
+  type LibraryVariables,
+  LIBRARY_VARIABLE_LIMIT,
+  unknownAliasIds,
+  fetchLibraryVariables,
+  withLibraryVariables,
+  describeLibraryFetch,
+  withRemoteAsLibrary,
+  isLibraryVariableId,
+  libraryReader,
+  type Anchor,
+  isLibrarySet,
+  withoutLibrarySets,
+  inlineLibraryReferences,
+  canonicalizeLibraryReferences,
+  resolveLibraryAliases,
+  documentForFormat,
+  primaryModeMatters,
+  formatDocumentKind,
+  skippedWhere,
+  type FormatDocumentOptions,
+  needsLibraryContext,
+  libraryTokenEdits,
+  isLibraryWarning,
+  skipReferencesToUnresolved,
+  type LibrarySummary,
+} from "./library-variables.js";

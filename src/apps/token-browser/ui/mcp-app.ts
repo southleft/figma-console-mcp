@@ -172,13 +172,14 @@ async function download(formatId: string): Promise<void> {
 			showToast("Download was cancelled or blocked");
 			return;
 		}
-		// Most warnings on real files are aliases into another library, which the
-		// export keeps as references; say that rather than show a bare count.
-		const warnings: string[] = out.warnings ?? [];
-		const crossLibrary = warnings.filter((w) => /cross-library/.test(w)).length;
-		const other = warnings.length - crossLibrary;
+		// What happened to variables from other libraries, from the export's counts.
+		const lib: { included: number; missing: number; failed: boolean; skippedValues?: number; skippedWhere?: string } | undefined = out.library;
+		const other: number = typeof out.otherNotes === "number" ? out.otherNotes : (out.warnings ?? []).length;
 		const notes = [
-			crossLibrary ? `${crossLibrary} references to other libraries kept as-is` : "",
+			lib && lib.included > 0 ? `read ${lib.included} library variable${lib.included === 1 ? "" : "s"}` : "",
+			lib && lib.failed ? "references to other libraries couldn't be read" : "",
+			lib && !lib.failed && lib.missing > 0 ? `${lib.missing} library variable${lib.missing === 1 ? "" : "s"} unresolved` : "",
+			lib && lib.skippedValues ? `${lib.skippedValues} value${lib.skippedValues === 1 ? "" : "s"} skipped (${lib.skippedWhere ?? "see the file's comments"})` : "",
 			other ? `${other} other note${other === 1 ? "" : "s"}` : "",
 		].filter(Boolean);
 		showToast(`Downloaded ${fmt.label}${notes.length ? ` · ${notes.join(", ")}` : ""}`, notes.length ? 4000 : 1800);

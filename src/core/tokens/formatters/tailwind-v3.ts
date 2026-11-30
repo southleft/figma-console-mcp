@@ -33,7 +33,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, resolveAliasChain } from "../alias-resolver.js";
+import { buildTokenIndex, pickPrimaryMode, isOpaqueLibraryRef, resolveAliasChain } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 import { renderGradient } from "./gradient.js";
 
@@ -135,10 +135,6 @@ function renderConfigFile(
   lines.push("");
 
   return lines.join("\n");
-}
-
-function pickPrimaryMode(modes: string[]): string {
-  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
 }
 
 function mapToNamespace(token: Token): {
@@ -244,8 +240,7 @@ function formatTokenValue(
   if (value.reference) {
     effective = resolveAliasChain(value, mode, tokenIndex);
     if (!effective) {
-      const bare = value.reference.replace(/^\{|\}$/g, "");
-      const reason = bare.startsWith("__library:") || bare === "unknown"
+      const reason = isOpaqueLibraryRef(value.reference)
         ? "cross-library alias"
         : "alias target not found in any set";
       warnings.push(

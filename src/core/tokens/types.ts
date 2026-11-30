@@ -275,6 +275,13 @@ export interface TokenSet {
      * to track provenance for conflict reporting.
      */
     sourceFiles?: string[];
+    /**
+     * Set when the set is a collection from ANOTHER library that this file's
+     * variables alias into (included so references resolve). Import never
+     * creates or changes it; references into it map back to the library
+     * variables' own IDs.
+     */
+    library?: { collectionKey?: string };
   };
 }
 

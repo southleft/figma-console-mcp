@@ -120,6 +120,7 @@ import { createNodeExecPort, killAllCliChildren } from "./core/codeconnect/exec-
 import { applyToolAnnotations } from "./core/tool-annotations.js";
 import { applyToolsets, parseToolsetsEnv, registerToolsetTools } from "./core/toolsets.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "./core/mcp-apps.js";
+import { libraryReader } from "./core/tokens/library-variables.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./apps/shared/data.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
 import { registerAdherenceTools } from "./core/adherence-tools.js";
@@ -3648,7 +3649,14 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		// MCP Apps: on unless ENABLE_MCP_APPS=false. Unset, they're listed only
 		// to clients that can render them (see core/mcp-apps.ts).
 		if (appsMode() !== "off") {
-			registerTokenBrowserApp(server, createTokenBrowserDataFetcher(this.appDataDeps()), () => this.getCurrentFileUrl());
+			registerTokenBrowserApp(
+				server,
+				createTokenBrowserDataFetcher(this.appDataDeps()),
+				() => this.getCurrentFileUrl(),
+				{
+					getLibraryVariables: libraryReader(() => this.getDesktopConnector(), { routesByFileKey: true }),
+				},
+			);
 
 			logger.info({ mode: appsMode() }, "MCP Apps registered");
 		}

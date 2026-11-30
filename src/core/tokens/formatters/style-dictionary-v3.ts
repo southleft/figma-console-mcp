@@ -41,7 +41,7 @@
  */
 
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, pickPrimaryMode, isOpaqueLibraryRef, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatStyleDictionaryV3(
@@ -137,6 +137,23 @@ function sdTypeFor(token: Token): string {
   return token.type;
 }
 
+/**
+ * The one mode Style Dictionary writes a token from, among the file's modes:
+ * the primary (pickPrimaryMode of those modes) if the token has a value
+ * there, else its first mode with one. SD v3 has no multi-mode encoding; split
+ * by mode, a file's only mode is the primary. Shared with the library skip
+ * rule (library-variables.ts), so both agree on what's written.
+ */
+export function styleDictionaryValueMode(
+  modes: string[],
+  token: Token,
+  primaryMode: string | undefined = modes.length ? pickPrimaryMode(modes) : undefined,
+): string | undefined {
+  const usable = modes.filter((m) => token.values[m]);
+  if (usable.length === 0) return undefined;
+  return primaryMode !== undefined && usable.includes(primaryMode) ? primaryMode : usable[0];
+}
+
 function renderSdJson(
   sets: TokenSet[],
   modes: string[],
@@ -148,17 +165,8 @@ function renderSdJson(
 
   for (const set of sets) {
     for (const token of set.tokens) {
-      // Filter to modes the file is supposed to cover.
-      const usableModes = modes.filter((m) => token.values[m]);
-      if (usableModes.length === 0) continue;
-
-      // SD v3 has no native multi-mode encoding, so we pick the primary
-      // mode's value. If splitByMode is being used (single mode in this
-      // file), that primary will match the file's mode. Otherwise, the
-      // chosen primary is the first available.
-      const valueMode = usableModes.includes(primaryMode)
-        ? primaryMode
-        : usableModes[0];
+      const valueMode = styleDictionaryValueMode(modes, token, primaryMode);
+      if (valueMode === undefined) continue;
       const tokenValue = token.values[valueMode];
 
       const sdValue = sdValueFor(tokenValue, token, tokenIndex, warnings);
@@ -186,10 +194,6 @@ function renderSdJson(
   return JSON.stringify(sortKeys(tree), null, 2) + "\n";
 }
 
-function pickPrimaryMode(modes: string[]): string {
-  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
-}
-
 function sdValueFor(
   value: TokenValue,
   token: Token,
@@ -197,8 +201,7 @@ function sdValueFor(
   warnings: string[],
 ): unknown {
   if (value.reference) {
-    const bare = value.reference.replace(/^\{|\}$/g, "");
-    if (bare.startsWith("__library:") || bare === "unknown") {
+    if (isOpaqueLibraryRef(value.reference)) {
       warnings.push(
         `Skipped ${token.path.join(".")} in Style Dictionary v3 — cross-library alias unresolved.`,
       );

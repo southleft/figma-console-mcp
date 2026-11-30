@@ -44,6 +44,7 @@ import {
 } from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
+import { extractFigmaUrlInfo } from "./figma-api.js";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint, notConfirmedResult } from "./confirm.js";
 import type { ComposedColor } from "./tokens/types.js";
@@ -51,6 +52,20 @@ import {
 	augmentWithExtendedCollections,
 	countOverrides,
 } from "./extended-collections.js";
+import {
+	canonicalizeLibraryReferences,
+	documentForFormat,
+	formatDocumentKind,
+	skippedWhere,
+	type FormatDocumentOptions,
+	libraryReader,
+	isLibraryVariableId,
+	isLibrarySet,
+	libraryTokenEdits,
+	needsLibraryContext,
+	resolveLibraryAliases,
+	withoutLibrarySets,
+} from "./tokens/library-variables.js";
 import {
 	buildTokenLookup,
 	canonicalizeTokenValueForComparison,
@@ -62,7 +77,11 @@ import {
 	hexToRawRgba,
 	loadTokensConfig,
 	parse as parseTokenPayload,
+	opaqueLibraryId,
+	bareReference,
+	FIGMA_MCP_EXTENSION_KEY,
 	resolveOutputTargets,
+	isFormatImplemented,
 	stripRawColorFromValues,
 	type TokenDocument,
 } from "./tokens/index.js";
@@ -332,7 +351,7 @@ async function handleExport(
 	}
 
 	// 3. Normalize to the converter's expected shape.
-	const payload = normalizeFigmaPayload(variableData);
+	let payload = normalizeFigmaPayload(variableData);
 	const sourceFileKey: string | null =
 		(typeof variableData.fileKey === "string" && variableData.fileKey) ||
 		fileKey ||
@@ -356,8 +375,45 @@ async function handleExport(
 		source,
 	);
 
+	// 3d. Variables from other libraries that the exported collections alias
+	//     into: read them so references resolve (library-variables.ts). After
+	//     the checks above, so a request they refuse doesn't wait on it. The
+	//     write checks further down (a target from another Figma file, an
+	//     unparsable or different-format target) need the formatted output,
+	//     so they run after it.
+	//     Skipped when no output would use them: split DTCG writes the
+	//     self-contained {__library:<id>} form, which the converter produces
+	//     without reading anything.
+	const libraryWarnings: string[] = [];
+	// Which output formats to emit (also decides whether library values are needed).
+	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
+	const targetOptions = (t: (typeof targets)[number]) => ({
+		splitByMode: args.splitByMode ?? t.splitByMode,
+		splitByCollection: args.splitByCollection ?? t.splitByCollection,
+		resolveAliases: args.resolveAliases ?? t.resolveAliases,
+	});
+	// Formats without a formatter produce nothing, so they don't need a read.
+	const usesLibraryValues = targets.some(
+		(t) => isFormatImplemented(t.format) && formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split",
+	);
+	// Split DTCG is written from the variables as read, without the library
+	// read, so its files don't change with which other targets an export has.
+	const payloadWithoutLibrary = payload;
+	if (args.libraryTokens !== "skip" && usesLibraryValues) {
+		const readLibraries = libraryReader(async () => connector, { routesByFileKey: !opts.isRemoteMode });
+		const lib = await resolveLibraryAliases(
+			payload,
+			// The read runs in the file the variables came from (libraryReader:
+			// Local Mode routes it there, Cloud Mode checks it in the same call).
+			(ids, anchors) => readLibraries(ids, sourceFileKey ?? fileKey ?? undefined, anchors),
+			{ collectionIds: args.collectionIds, modes: args.modes },
+		);
+		payload = lib.payload;
+		libraryWarnings.push(...lib.warnings);
+	}
+
 	// 4. Convert to canonical TokenDocument.
-	const { document, warnings } = convertFigmaVariablesToDocument(payload, {
+	const convertOptions = {
 		// The file the data was ACTUALLY read from — stamped into DTCG output so a
 		// later export from a different Figma file can be recognized and refused.
 		figmaFileKey: sourceFileKey ?? undefined,
@@ -365,23 +421,94 @@ async function handleExport(
 		modes: args.modes,
 		stripPrefix: args.prefix,
 		mcpVersion: MCP_VERSION,
-	});
+	};
+	const { document, warnings } = convertFigmaVariablesToDocument(payload, convertOptions);
+	const allWarnings: string[] = [
+		...staleWarnings,
+		...extensionWarnings,
+		...libraryWarnings,
+		...warnings,
+	];
+	// Notes added below are kept once each.
+	const said = new Set(allWarnings);
+	const addWarning = (w: string) => {
+		if (said.has(w)) return;
+		said.add(w);
+		allWarnings.push(w);
+	};
+	let documentWithoutLibrary: TokenDocument | undefined;
+	const splitDtcgDocument = () => {
+		if (payload === payloadWithoutLibrary) return document;
+		if (!documentWithoutLibrary) {
+			const converted = convertFigmaVariablesToDocument(payloadWithoutLibrary, convertOptions);
+			documentWithoutLibrary = converted.document;
+			// Notes only this conversion gives describe the split files. Its
+			// per-alias notes (one per library alias and mode) become one line.
+			const mainNotes = new Set(warnings);
+			// From the converter's data, not its wording: distinct library
+			// variables (it notes each per token and mode), including ones the
+			// main conversion couldn't read either, and composed colors left
+			// without a resolved color.
+			const opaqueIds = new Set<string>();
+			const summarized = new Set<string>(converted.outside.composed);
+			for (const a of converted.outside.aliases) {
+				// A library variable's ID has its library's key (VariableID:<key>/<id>);
+				// a deleted local one doesn't, and stays a note of its own.
+				if (isLibraryVariableId(a.id)) {
+					opaqueIds.add(a.id);
+					summarized.add(a.note);
+				}
+			}
+			const composedWithoutValue = converted.outside.composed.length;
+			for (const w of converted.warnings) {
+				if (!summarized.has(w) && !mainNotes.has(w)) addWarning(`[dtcg split] ${w}`);
+			}
+			if (composedWithoutValue > 0) {
+				addWarning(
+					`[dtcg split] ${composedWithoutValue} color value${composedWithoutValue === 1 ? "" : "s"} (counting each mode) combine${composedWithoutValue === 1 ? "s" : ""} a color and an opacity from another library; the split files keep the parts, without a resolved fallback color.`,
+				);
+			}
+			const opaque = opaqueIds.size;
+			if (opaque > 0) {
+				addWarning(
+					`[dtcg split] References to ${opaque} variable${opaque === 1 ? "" : "s"} in other libraries stay in the self-contained {__library:<id>} form in the split files.`,
+				);
+			}
+		}
+		return documentWithoutLibrary;
+	};
 
-	// 5. Resolve which output formats to emit.
-	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
-
-	// 6. Format the document for each target.
+	// 5. Format the document for each target.
 	const allFiles: Array<{
 		format: string;
 		path: string;
 		content: string;
 		splitByCollection: boolean;
 	}> = [];
-	const allWarnings: string[] = [
-		...staleWarnings,
-		...extensionWarnings,
-		...warnings,
-	];
+	// Single-file DTCG carries library collections as flagged sets, DTCG split
+	// per mode keeps opaque library references, and every other format gets
+	// the referenced values written in place (library-variables.ts).
+	// documentForFormat caches by kind, so several targets build each once.
+	const documentFor = (
+		format: string,
+		o: FormatDocumentOptions,
+	): typeof document => {
+		const r = documentForFormat(
+			formatDocumentKind(format, o) === "dtcg-split" ? splitDtcgDocument() : document,
+			format,
+			o,
+		);
+		// Said once per output format that skips something (two targets of the
+		// same format, e.g. different output dirs, say it once).
+		if (r.unresolved > 0) {
+			// Named with its split, so two targets of one format can be told apart.
+			const split = o.splitByMode ? " (split by mode)" : o.splitByCollection ? " (split by collection)" : "";
+			addWarning(
+				`${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} (variables from other libraries, or deleted ones) couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; ${skippedWhere(format)}.`,
+			);
+		}
+		return r.doc;
+	};
 	if (
 		args.scope === "collection" &&
 		!(Array.isArray(args.collectionIds) && args.collectionIds.length > 0)
@@ -393,13 +520,17 @@ async function handleExport(
 
 	for (const target of targets) {
 		try {
-			const result = formatTokenDocument(document, {
+			// One set of options for the document and the formatter, so the
+			// document kind always matches what the formatter writes.
+			const options = targetOptions(target);
+			// No formatter: the error below says so, without a library note first.
+			const result = formatTokenDocument(
+				!isFormatImplemented(target.format) ? document : documentFor(target.format, options),
+				{
 				target: {
 					...target,
-					splitByMode: args.splitByMode ?? target.splitByMode,
-					splitByCollection: args.splitByCollection ?? target.splitByCollection,
+					...options,
 					prefix: args.prefix ?? target.prefix,
-					resolveAliases: args.resolveAliases ?? target.resolveAliases,
 					dtcgDialect: args.dtcgDialect ?? target.dtcgDialect,
 					transforms: {
 						colorFormat: args.colorFormat ?? target.transforms?.colorFormat,
@@ -414,14 +545,11 @@ async function handleExport(
 					format: target.format,
 					...file,
 					content: stampSourceFile(file.content, sourceFileKey),
-					splitByCollection: !!(
-						args.splitByCollection ?? target.splitByCollection
-					),
+					splitByCollection: !!options.splitByCollection,
 				});
 			}
 			// Formatters warn once per (token, mode); keep each message once.
-			for (const w of result.warnings)
-				if (!allWarnings.includes(w)) allWarnings.push(w);
+			for (const w of result.warnings) addWarning(w);
 		} catch (err) {
 			// Non-DTCG formatters throw NotImplementedError. Surface it without
 			// bailing on the other targets.
@@ -431,7 +559,7 @@ async function handleExport(
 		}
 	}
 
-	// 7. If outputPath is set, write to disk. Otherwise return inline.
+	// 6. If outputPath is set, write to disk. Otherwise return inline.
 	// Output routing: canonical-format files (matching config.source.canonical)
 	// go to source.dir; everything else goes to generated.dir.
 	//
@@ -446,7 +574,9 @@ async function handleExport(
 
 	// Validate EVERY planned write before performing ANY of them — a refused
 	// export must leave the disk exactly as it found it.
-	const totalTokens = document.sets.reduce((n, s) => n + s.tokens.length, 0);
+	// Library sets are dependencies, not this file's tokens: an export whose
+	// own collections are empty is empty, whatever library tokens came along.
+	const totalTokens = withoutLibrarySets(document).sets.reduce((n, s) => n + s.tokens.length, 0);
 	if (totalTokens === 0) {
 		if (plan.writes.length > 0) {
 			throw new Error(
@@ -564,12 +694,21 @@ async function handleExport(
 						// the file you meant — the bridge reads the ACTIVE file unless
 						// tokens.config.json pins `figmaFile`.
 						source,
-						collections: document.sets.map((s) => ({
+						collections: withoutLibrarySets(document).sets.map((s) => ({
 							name: s.name,
 							modes: s.modes,
 							tokenCount: s.tokens.length,
 							figmaCollectionId: s.meta?.figmaCollectionId,
 						})),
+						// Collections from other libraries read so references resolve.
+						// Their tokens appear only in single-file DTCG output.
+						...(document.sets.some(isLibrarySet)
+							? {
+									libraryCollections: document.sets
+										.filter(isLibrarySet)
+										.map((s) => ({ name: s.name, tokenCount: s.tokens.length })),
+								}
+							: {}),
 						outputs: dryRun
 							? allFiles.map((f) => {
 									const planned = plan.writes.find(
@@ -667,10 +806,9 @@ async function handleImport(
 
 	// Fail closed on an empty import (#122). Parsing nothing would diff every
 	// Figma variable as "removed in code" and, under replace, delete them all.
-	const parsedTokenCount = merged.sets.reduce(
-		(n, set) => n + set.tokens.length,
-		0,
-	);
+	// Library sets are references, not import targets: a file holding only
+	// library tokens imports nothing, so it's refused like an empty one.
+	const parsedTokenCount = withoutLibrarySets(merged).sets.reduce((n, set) => n + set.tokens.length, 0);
 	if (parsedTokenCount === 0) {
 		throw new Error(
 			`[figma-console-mcp] Nothing was imported or changed: ${inputFiles.length} input file(s) produced 0 tokens. ` +
@@ -696,18 +834,55 @@ async function handleImport(
 	const figmaPayload = normalizeFigmaPayload(
 		variableData ?? { variables: [], variableCollections: [] },
 	);
-	const { document: figmaDoc } = convertFigmaVariablesToDocument(figmaPayload, {
-		figmaFileKey: fileKey,
-		mcpVersion: MCP_VERSION,
-	});
+	// Read the library variables Figma's aliases point into, as export does,
+	// so the file's library references can be checked. Library collections
+	// are never created or written: planning uses local sets only.
+	// Only when the token files have references they can't map on their own:
+	// files written by export carry what they need (see needsLibraryContext).
+	const convertFigma = (p: typeof figmaPayload) =>
+		convertFigmaVariablesToDocument(p, { figmaFileKey: fileKey, mcpVersion: MCP_VERSION }).document;
+	// The file's own variables: a reference to one of them needs no library read.
+	let figmaDoc = convertFigma(figmaPayload);
+	if (needsLibraryContext(merged, figmaDoc)) {
+		const liveKey = (typeof variableData?.fileKey === "string" && variableData.fileKey) || fileKey;
+		// Every collection's aliases: a token file can point at a library
+		// variable that only a collection it doesn't hold aliases.
+		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids, anchors) =>
+			libraryReader(async () => connector, { routesByFileKey: !opts.isRemoteMode })(ids, liveKey || undefined, anchors),
+		);
+		// Its problems only: the summary of what was included is about exports.
+		parseWarnings.push(...figmaLib.problems);
+		if (figmaLib.payload !== figmaPayload) figmaDoc = convertFigma(figmaLib.payload);
+	}
+	// Compare references into libraries by the library variable they point
+	// at, however the file wrote them (a library set path, a differently
+	// tagged path from a scoped export, or the opaque form older exports use).
+	const codeDoc = canonicalizeLibraryReferences(merged, figmaDoc);
+	// Library sets are read-only references: edits to them can't be imported
+	// here. Say so instead of dropping them silently.
+	const editedLibraryTokens = libraryTokenEdits(merged);
+	if (editedLibraryTokens.length > 0) {
+		parseWarnings.push(
+			`${editedLibraryTokens.length} token${editedLibraryTokens.length === 1 ? "" : "s"} in library sets (variables from other libraries) ${editedLibraryTokens.length === 1 ? "was" : "were"} added or changed in the file and ${editedLibraryTokens.length === 1 ? "is" : "are"} not imported: ${editedLibraryTokens.slice(0, 5).join(", ")}${editedLibraryTokens.length > 5 ? ", …" : ""}. Change ${editedLibraryTokens.length === 1 ? "it" : "them"} in ${editedLibraryTokens.length === 1 ? "its" : "their"} own library file.`,
+		);
+	}
+	// Everything after this point works on LOCAL sets only. References into
+	// libraries are in the {__library:<id>} form, which the alias resolver
+	// maps straight to the library variable; keeping library sets in its
+	// lookups would let a new local collection named like a library one
+	// (primitives brought in-house) resolve to the library's variables.
+	const figmaPlanDoc = withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc));
 
-	// 6. Compute the diff plan.
-	const diff = computeDiffPlan(figmaDoc, merged);
+	// 6. Compute the diff plan. Library sets are references, never import targets.
+	// (Only DTCG is imported, and it keeps library references, so no format
+	// that writes library values in place can come back here.)
+	const codeLocal = withoutLibrarySets(codeDoc);
+	const diff = computeDiffPlan(figmaPlanDoc, codeLocal);
 
 	// Scope deletes to collections the token files actually contain (#122).
 	// A token file that only covers "Colors" says nothing about "Spacing", so
 	// replace must not read it as "delete every Spacing variable".
-	const inputSetNames = new Set(merged.sets.map((set) => set.name));
+	const inputSetNames = new Set(codeLocal.sets.map((set) => set.name));
 	const outOfScopeDeletes = diff.toDelete.filter(
 		(e) => !inputSetNames.has(e.path.split("::")[0]),
 	);
@@ -802,8 +977,8 @@ async function handleImport(
 		// phase so later alias resolutions see freshly-created variable IDs.
 		const createdIdByKey = new Map<string, string>();
 		const resolveAliasId = makeAliasIdResolver(
-			figmaDoc,
-			merged,
+			figmaPlanDoc,
+			codeLocal,
 			toCreateKeys,
 			createdIdByKey,
 		);
@@ -815,7 +990,7 @@ async function handleImport(
 		if (diff.toCreate.length > 0) {
 			const createPlan = buildCreatePlan(
 				diff.toCreate,
-				merged,
+				codeLocal,
 				figmaPayload,
 				resolveAliasId,
 				parseWarnings,
@@ -851,8 +1026,8 @@ async function handleImport(
 			}));
 			const updates = buildUpdatePayloads(
 				[...renameEntries, ...diff.toUpdate],
-				figmaDoc,
-				merged,
+				figmaPlanDoc,
+				codeLocal,
 				collectionModeMap,
 				parseWarnings,
 				resolveAliasId,
@@ -886,7 +1061,7 @@ async function handleImport(
 			const deleteResult = await applyDeletes(
 				connector,
 				diff.toDelete,
-				figmaDoc,
+				figmaPlanDoc,
 			);
 			acc.deleted += deleteResult.deleted;
 			acc.failed += deleteResult.failed;
@@ -978,7 +1153,7 @@ async function handleImport(
 										: `${diff.toDelete.length} Figma-only token(s) preserved (merge strategy). Use strategy: "replace" to delete them, or figma_delete_variable manually.`
 								: undefined,
 						inputFileCount: inputFiles.length,
-						parsedSetCount: merged.sets.length,
+						parsedSetCount: codeLocal.sets.length,
 						parsedTokenCount,
 						diff: slimDiff,
 						applyResult: applyResult
@@ -1024,11 +1199,18 @@ async function readVariablesLive(
  * Extract a Figma file key from a URL or return the string as-is if it's
  * already a key.
  */
-function extractFileKey(figmaFileOrUrl: string): string {
-	const match = figmaFileOrUrl.match(
-		/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)/,
-	);
-	return match ? match[1] : figmaFileOrUrl;
+export function extractFileKey(figmaFileOrUrl: string): string {
+	// A branch URL (/branch/<key> or ?branch-id=<key>) names the branch's key,
+	// as everywhere else (extractFigmaUrlInfo).
+	if (/figma\.com\//.test(figmaFileOrUrl)) {
+		// A URL written without its scheme ("figma.com/design/…") parses too.
+		const url = /^[a-z]+:\/\//i.test(figmaFileOrUrl) ? figmaFileOrUrl : `https://${figmaFileOrUrl}`;
+		const info = extractFigmaUrlInfo(url);
+		if (info) return info.branchId || info.fileKey;
+		const match = figmaFileOrUrl.match(/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)/);
+		if (match) return match[1];
+	}
+	return figmaFileOrUrl;
 }
 
 /**
@@ -1291,13 +1473,22 @@ export function findUnmanagedTokenLoss(
 		node: unknown,
 		path: string[],
 		out: Map<string, Record<string, unknown> | undefined>,
+		inLibrary = false,
 	): void => {
 		if (!node || typeof node !== "object" || Array.isArray(node)) return;
 		const obj = node as Record<string, unknown>;
+		// A library set (variables from another library, included so references
+		// resolve) is regenerated by every export: its exported tokens aren't
+		// content anyone owns here. A token added to it by hand still is.
+		const groupExt = (obj.$extensions as Record<string, unknown> | undefined)?.[FIGMA_MCP_EXTENSION_KEY] as
+			| Record<string, unknown>
+			| undefined;
+		const library = inLibrary || !!groupExt?.library;
 		if ("$value" in obj) {
 			const ext = (obj.$extensions as Record<string, unknown> | undefined)?.[
 				"figma-console-mcp"
 			];
+			if (library && typeof (ext as Record<string, unknown> | undefined)?.variableId === "string") return;
 			out.set(
 				path.join("."),
 				ext && typeof ext === "object"
@@ -1308,7 +1499,7 @@ export function findUnmanagedTokenLoss(
 		}
 		for (const [key, child] of Object.entries(obj)) {
 			if (key.startsWith("$")) continue;
-			collect(child, [...path, key], out);
+			collect(child, [...path, key], out, library);
 		}
 	};
 
@@ -1547,7 +1738,7 @@ function collectInputFiles(
  * representation). Modes are unioned. Document-level metadata uses the
  * first document's values.
  */
-function mergeDocuments(docs: TokenDocument[]): TokenDocument {
+export function mergeDocuments(docs: TokenDocument[]): TokenDocument {
 	if (docs.length === 0) {
 		return { sets: [], meta: {} };
 	}
@@ -1556,9 +1747,12 @@ function mergeDocuments(docs: TokenDocument[]): TokenDocument {
 	const setsByName = new Map<string, TokenDocument["sets"][number]>();
 	for (const doc of docs) {
 		for (const set of doc.sets) {
-			const existing = setsByName.get(set.name);
+			// A library set (another library's collection, included for
+			// references) never merges with a local set of the same name.
+			const mergeKey = set.meta?.library ? `\u0000library\u0000${set.name}` : set.name;
+			const existing = setsByName.get(mergeKey);
 			if (!existing) {
-				setsByName.set(set.name, { ...set, tokens: [...set.tokens] });
+				setsByName.set(mergeKey, { ...set, tokens: [...set.tokens] });
 				continue;
 			}
 			existing.modes = [...new Set([...existing.modes, ...set.modes])];
@@ -2008,12 +2202,11 @@ export function makeAliasIdResolver(
 	}
 
 	return (reference: string): AliasIdResolution => {
-		const bare = reference.replace(/^\{|\}$/g, "");
+		const bare = bareReference(reference);
 		// Cross-library references preserve the original Figma variable ID —
 		// usable directly as an alias target.
-		if (bare.startsWith("__library:")) {
-			return { id: bare.slice("__library:".length) };
-		}
+		const libraryId = opaqueLibraryId(reference);
+		if (libraryId && libraryId !== "unknown") return { id: libraryId };
 		const codeEntry = codeLookup.get(bare);
 		if (codeEntry) {
 			const key = `${codeEntry.setName}::${codeEntry.token.path.join(".")}`;

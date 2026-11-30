@@ -105,6 +105,12 @@ export const ExportTokensInputSchema = z.object({
     .describe(
       "If true, alias references are resolved to literal values in the output. Default is false for JSON formats (preserves alias semantics) and true for CSS/SCSS/Tailwind/etc. (which can't natively express aliases).",
     ),
+  libraryTokens: z
+    .enum(["include", "skip"])
+    .optional()
+    .describe(
+      "Variables from other libraries that this file's variables alias into (e.g. a primitives library behind a theme). 'include' (default): read them through the Desktop Bridge so references resolve — single-file DTCG carries them as library-flagged sets (never created on import), DTCG split by mode or collection keeps opaque library references, and other formats write the referenced value per mode; anything unresolvable is skipped with a comment, along with the tokens that alias it. 'skip': leave them unresolved (DTCG keeps an opaque library reference; other formats skip those tokens, and the tokens that alias them). If the read fails, the export behaves as 'skip' and says so in warnings.",
+    ),
   splitByMode: z
     .boolean()
     .optional()

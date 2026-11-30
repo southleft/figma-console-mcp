@@ -24,7 +24,7 @@
 import { renderComposed, composedFallbackNote, num, referenceInExport } from "./composed-color.js";
 import { renderGradient } from "./gradient.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "../types.js";
-import { buildTokenIndex, referenceTargetPath } from "../alias-resolver.js";
+import { buildTokenIndex, pickPrimaryMode, isOpaqueLibraryRef, opaqueLibraryId, referenceTargetPath } from "../alias-resolver.js";
 import type { FormatOptions, FormatResult } from "./index.js";
 
 export function formatScss(
@@ -174,10 +174,6 @@ function renderAllModes(
   return lines.join("\n");
 }
 
-function pickPrimaryMode(modes: string[]): string {
-  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
-}
-
 function emitSassLines(
   token: Token,
   value: TokenValue,
@@ -206,10 +202,8 @@ function emitSassLines(
   }
 
   if (value.reference) {
-    const bareRef = value.reference.replace(/^\{|\}$/g, "");
-    const libMatch = bareRef.match(/^__library:(.+)$/);
-    if (libMatch || bareRef === "unknown") {
-      const originalId = libMatch ? libMatch[1] : "unknown";
+    const originalId = opaqueLibraryId(value.reference);
+    if (originalId) {
       warnings.push(
         `Skipped ${token.path.join(".")} in SCSS — cross-library variable ${originalId}.`,
       );
@@ -282,8 +276,7 @@ function scssValueFor(
     return formatScssLiteral(value.literal, token.type);
   }
   if (value.reference) {
-    const bareRef = value.reference.replace(/^\{|\}$/g, "");
-    if (bareRef.startsWith("__library:") || bareRef === "unknown") return null;
+    if (isOpaqueLibraryRef(value.reference)) return null;
     // Resolve set-qualified references to the target token's own path.
     return varName(referenceTargetPath(value.reference, tokenIndex), prefix);
   }

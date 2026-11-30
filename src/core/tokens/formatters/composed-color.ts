@@ -10,6 +10,7 @@
  *   - a reference can't be named in the output.
  */
 import type { ComposedColor, Token, TokenValue } from "../types.js";
+import { bareReference, isOpaqueLibraryRef } from "../alias-resolver.js";
 
 export type ComposedOpacity = { percent: number } | { ref: string };
 
@@ -26,11 +27,6 @@ export type ComposedResult =
   | { kind: "expression"; text: string }
   | { kind: "fallback"; reason: string };
 
-function isLibraryRef(reference: string): boolean {
-  const bare = reference.replace(/^\{|\}$/g, "");
-  return bare.startsWith("__library:") || bare === "unknown";
-}
-
 export function renderComposed(composed: ComposedColor, r: ComposedRenderer): ComposedResult {
   if (composed.colorOpaque === false) {
     return {
@@ -40,7 +36,7 @@ export function renderComposed(composed: ComposedColor, r: ComposedRenderer): Co
   }
   let color: string | null;
   if ("reference" in composed.color) {
-    if (isLibraryRef(composed.color.reference)) return { kind: "fallback", reason: "its color is a library variable" };
+    if (isOpaqueLibraryRef(composed.color.reference)) return { kind: "fallback", reason: "its color is a library variable" };
     color = r.ref(composed.color.reference);
   } else {
     color = r.colorLiteral(composed.color.literal);
@@ -49,7 +45,7 @@ export function renderComposed(composed: ComposedColor, r: ComposedRenderer): Co
 
   let opacity: ComposedOpacity;
   if ("reference" in composed.opacity) {
-    if (isLibraryRef(composed.opacity.reference)) return { kind: "fallback", reason: "its opacity is a library variable" };
+    if (isOpaqueLibraryRef(composed.opacity.reference)) return { kind: "fallback", reason: "its opacity is a library variable" };
     const name = r.ref(composed.opacity.reference);
     if (!name) return { kind: "fallback", reason: "its opacity reference could not be named in this format" };
     opacity = { ref: name };
@@ -78,5 +74,5 @@ export function composedFallbackNote(path: string[], formatName: string, reason:
  * is never declared.
  */
 export function referenceInExport(reference: string, tokenIndex: Map<string, Token>): boolean {
-  return tokenIndex.has(reference.replace(/^\{|\}$/g, ""));
+  return tokenIndex.has(bareReference(reference));
 }

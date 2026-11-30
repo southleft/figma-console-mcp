@@ -166,7 +166,7 @@ export function referenceTargetPath(
   reference: string,
   index: Map<string, Token>,
 ): string[] {
-  const bare = reference.replace(/^\{|\}$/g, "");
+  const bare = bareReference(reference);
   const target = index.get(bare);
   if (target) return target.path;
   return bare.split(".");
@@ -183,7 +183,7 @@ export function resolveReference(
   seen: Set<string> = new Set(),
 ): TokenValue {
   // Strip the curly braces if present: "{color.primary}" → "color.primary"
-  const path = reference.replace(/^\{|\}$/g, "");
+  const path = bareReference(reference);
 
   if (seen.has(path)) {
     throw new Error(
@@ -222,6 +222,68 @@ export function resolveReference(
 }
 
 /**
+ * The mode an alias resolves to in its target's collection, given the mode
+ * it's reached from: the same name (ignoring case for a library collection)
+ * if the target has a value there, else the collection's first (default)
+ * mode, or the first mode with a value when that one has none (a merged or
+ * hand-edited token file; Figma variables have every mode). One rule for the
+ * converter's composed colors and the library values written in place, so
+ * both read a chain the same way.
+ */
+export function pickAliasMode(
+  targetModes: readonly string[],
+  from: string | undefined,
+  ignoreCase: boolean,
+  has: (mode: string) => boolean,
+): string | undefined {
+  if (from !== undefined) {
+    const exact = targetModes.find((m) => m === from);
+    if (exact !== undefined && has(exact)) return exact;
+    if (exact === undefined && ignoreCase) {
+      const lower = from.toLowerCase();
+      const loose = targetModes.find((m) => m.toLowerCase() === lower);
+      if (loose !== undefined && has(loose)) return loose;
+    }
+  }
+  if (targetModes.length === 0 || has(targetModes[0])) return targetModes[0];
+  return targetModes.find(has) ?? targetModes[0];
+}
+
+/** A reference without its braces: "{color.bg}" → "color.bg". */
+export function bareReference(reference: string): string {
+  return reference.replace(/^\{|\}$/g, "");
+}
+
+/**
+ * The mode a single-value format writes for a set: the first mode named
+ * default, light or value (ignoring case), else the first mode.
+ */
+export function pickPrimaryMode(modes: string[]): string {
+  return modes.find((m) => /^(default|light|value)$/i.test(m)) ?? modes[0];
+}
+
+/**
+ * The library variable ID in an opaque reference (`{__library:<id>}`), or
+ * "unknown" for `{unknown}`; null if the reference isn't opaque.
+ */
+export function opaqueLibraryId(reference: string | undefined): string | null {
+  if (!isOpaqueLibraryRef(reference)) return null;
+  const bare = bareReference(reference!);
+  // "{__library:}" (no ID) is a library reference nothing can name: "unknown".
+  return bare === "unknown" ? "unknown" : bare.slice("__library:".length) || "unknown";
+}
+
+/**
+ * The opaque forms a reference takes when its target is a library variable
+ * that wasn't read: `{__library:<variableId>}`, or `{unknown}` without an ID.
+ */
+export function isOpaqueLibraryRef(reference: string | undefined): boolean {
+  if (!reference) return false;
+  const bare = bareReference(reference);
+  return bare.startsWith("__library:") || bare === "unknown";
+}
+
+/**
  * Resolve an alias chain to its final literal value, walking through
  * intermediate alias hops. Returns the final TokenValue (with `literal` set
  * if resolution succeeded) or `null` if the chain ends at a cross-library
@@ -243,8 +305,7 @@ export function resolveAliasChain(
   if (!value.reference) return value;
 
   // Cross-library aliases are not resolvable — formatters should skip with a comment.
-  const bare = value.reference.replace(/^\{|\}$/g, "");
-  if (bare.startsWith("__library:") || bare === "unknown") return null;
+  if (isOpaqueLibraryRef(value.reference)) return null;
 
   try {
     const resolved = resolveReference(value.reference, mode, index);

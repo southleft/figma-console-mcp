@@ -684,6 +684,9 @@ export function formatVariables(variablesData: any): {
       key: collection.key,
       modes: collection.modes,
       variableIds: collection.variableIds,
+      // REST lists the remote (library) collections and variables a file uses
+      // alongside its own; keep the flag so they aren't taken for local ones.
+      ...(collection.remote ? { remote: true } : {}),
       // Extended collections: keep what REST reports, so summaries and filters
       // can show overrides instead of an empty collection
       ...(collection.isExtension
@@ -707,6 +710,7 @@ export function formatVariables(variablesData: any): {
       variableCollectionId: variable.variableCollectionId,
       scopes: variable.scopes,
       description: variable.description,
+      ...(variable.remote ? { remote: true } : {}),
     })
   );
 
