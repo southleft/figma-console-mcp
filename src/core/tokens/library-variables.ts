@@ -17,8 +17,9 @@
  */
 import type { IFigmaConnector } from "../figma-connector.js";
 import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickAliasMode, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
-import { canonicalizeTokenValueForComparison } from "./dialect.js";
-import { isComposedColor, isVariableAlias } from "./composed-value.js";
+import { canonicalizeTokenValueForComparison, hexToRawRgba } from "./dialect.js";
+import { rgbaToHex } from "./figma-converter.js";
+import { composedAlpha, isComposedColor, isVariableAlias } from "./composed-value.js";
 import { FIGMA_MCP_EXTENSION_KEY, type Token, type TokenDocument, type TokenSet, type TokenValue } from "./types.js";
 
 /** Stop following chains past this many library variables (a guard, not a limit real files reach). */
@@ -432,8 +433,10 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 							unresolved++;
 							next = { reference: failed.startsWith("{") ? failed : `{${failed}}` };
 						} else {
+							// Every part resolved where the converter couldn't: write the
+							// color it renders too, so formats that need one value have it.
 							const { reference: _fallbackRef, ...rest } = value;
-							next = { ...rest, composed: parts };
+							next = { ...rest, composed: parts, ...composedLiteral(parts) };
 						}
 					}
 				} else if (value.reference && lib.isLibraryRef(value.reference)) {
@@ -446,6 +449,15 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 		}),
 	}));
 	return { doc: { ...doc, sets }, unresolved };
+}
+
+/** The color a composed value with literal parts renders (as the converter writes it), if it can be computed. */
+function composedLiteral(c: NonNullable<TokenValue["composed"]>): Pick<TokenValue, "literal" | "rawColor"> {
+	if (!("literal" in c.color) || !("literal" in c.opacity) || typeof c.opacity.literal !== "number") return {};
+	const rgba = hexToRawRgba(String(c.color.literal));
+	if (!rgba) return {};
+	const a = composedAlpha(rgba.a < 1 ? rgba.a : undefined, c.opacity.literal);
+	return { literal: rgbaToHex({ ...rgba, a }), rawColor: { r: rgba.r, g: rgba.g, b: rgba.b, a } };
 }
 
 /** A composed color's part that's in the opaque library form, if any. */
@@ -1020,9 +1032,11 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
  * ("name (a1b2c3)" → "name-a1b2c3"): 6 or 12 characters of the collection
  * key, or all of it (withLibraryVariables): 40 characters for a Figma key,
  * other lengths past 12 for a tag made from a collection ID. A name with no
- * ASCII characters slugs to the tag alone.
+ * ASCII characters slugs to the tag alone; that form also needs a digit, so
+ * a set named "Facade" or "Decade" isn't taken for one.
  */
-const LIBRARY_SET_PATH = /^(?:[^.]*-)?(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})(\.|$)/i;
+const TAG = "(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})";
+const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-${TAG}|(?=[^.]*\\d)${TAG})(\\.|$)`, "i");
 
 /**
  * Whether import needs Figma's library variables to compare this token file:
@@ -1095,8 +1109,9 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
 
 /**
  * Whether a warning is about variables from other libraries: the read's own
- * summaries (describeLibraryFetch, resolveLibraryAliases), the converter's
- * unresolved-alias note, and the formatters' per-token skip notes. Kept next
+ * summaries (describeLibraryFetch, resolveLibraryAliases; not its note on
+ * alias targets that turned out to be this file's own variables), the
+ * converter's unresolved-alias note, and the formatters' per-token skip notes. Kept next
  * to the messages it matches, so callers can count or group them.
  */
 export function isLibraryWarning(warning: string): boolean {

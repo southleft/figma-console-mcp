@@ -153,6 +153,19 @@ export function convertFigmaVariablesToDocument(
     modeNames.set(c.id, new Map((c.modes ?? []).map((m) => [m.modeId, m.name])));
   }
   modeNameRegistry.set(variableById, modeNames);
+  // Per collection, its mode names in order and the first mode ID of each
+  // name, for pickAliasMode (built once, not per alias hop).
+  const modeLookups = new Map<string, { names: string[]; idByName: Map<string, string> }>();
+  for (const c of payload.collections) {
+    const names: string[] = [];
+    const idByName = new Map<string, string>();
+    for (const m of c.modes ?? []) {
+      names.push(m.name);
+      if (!idByName.has(m.name)) idByName.set(m.name, m.modeId);
+    }
+    modeLookups.set(c.id, { names, idByName });
+  }
+  modeLookupRegistry.set(variableById, modeLookups);
   libraryCollectionRegistry.set(variableById, new Set(payload.collections.filter((c) => c.library).map((c) => c.id)));
   // Number variables used as a composed color's opacity are percents, never
   // dimensions — typing them "dimension" emitted "50px" and broke the
@@ -613,6 +626,7 @@ function convertValue(
 const defaultModeRegistry = new WeakMap<Map<string, FigmaVariable>, Map<string, string>>();
 /** collectionId → (modeId → mode name), per conversion run. */
 const modeNameRegistry = new WeakMap<Map<string, FigmaVariable>, Map<string, Map<string, string>>>();
+const modeLookupRegistry = new WeakMap<Map<string, FigmaVariable>, Map<string, { names: string[]; idByName: Map<string, string> }>>();
 /** Collections read from other libraries, whose modes are matched ignoring case (as library-variables.ts does). */
 const libraryCollectionRegistry = new WeakMap<Map<string, FigmaVariable>, Set<string>>();
 /** Ids of FLOAT variables some composed color uses as its opacity. */
@@ -649,13 +663,12 @@ function resolveFigmaValue(
       // formatters resolve aliases), else that collection's default mode.
       // pickAliasMode: same name (ignoring case for a library collection),
       // else the collection's default mode; one rule with library-variables.ts.
-      const names = modeNameRegistry.get(variableById);
-      const ownerModeName = names?.get(owner.variableCollectionId)?.get(modeId);
-      const targetEntries = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
-      const idByName = new Map(targetEntries.map(([id, n]) => [n, id]));
+      const ownerModeName = modeNameRegistry.get(variableById)?.get(owner.variableCollectionId)?.get(modeId);
+      const lookup = modeLookupRegistry.get(variableById)?.get(target.variableCollectionId);
+      const idByName = lookup?.idByName ?? new Map<string, string>();
       const ignoreCase = !!libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
       const picked = pickAliasMode(
-        targetEntries.map(([, n]) => n),
+        lookup?.names ?? [],
         ownerModeName,
         ignoreCase,
         (name) => target.valuesByMode[idByName.get(name)!] !== undefined,
@@ -680,7 +693,7 @@ function resolveFigmaValue(
  * Convert Figma's `{r, g, b, a}` floats (0–1 range) to a hex string. Returns
  * `#RRGGBB` when alpha is 1 (or absent), `#RRGGBBAA` when alpha < 1.
  */
-function rgbaToHex(rgba: { r: number; g: number; b: number; a?: number }): string {
+export function rgbaToHex(rgba: { r: number; g: number; b: number; a?: number }): string {
   const r = clampByte(rgba.r);
   const g = clampByte(rgba.g);
   const b = clampByte(rgba.b);

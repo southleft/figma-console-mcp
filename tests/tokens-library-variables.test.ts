@@ -1337,3 +1337,36 @@ describe("isFormatImplemented", () => {
 	});
 });
 
+describe("twenty-third review fixes", () => {
+	it("a composed color whose library parts resolve gets the color it renders, for formats that need one value", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "lib (abcdef)", modes: ["Default"], meta: { library: { collectionKey: "abcdef" } }, tokens: [tok("red", { Default: { literal: "#FF0000" } }, "VariableID:lib/1:1")] },
+				// No literal (the converter couldn't resolve it), a library color part at 50%.
+				{ name: "theme", modes: ["Light"], tokens: [tok("scrim", { Light: { composed: { color: { reference: "{lib-abcdef.red}" }, opacity: { literal: 50 } } } })] },
+			],
+		};
+		const r = documentForFormat(d, "json-flat");
+		const scrim = r.doc.sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
+		expect(String(scrim.literal).toUpperCase()).toBe("#FF000080");
+		expect(format(r.doc, { target: { format: "json-flat" } }).files[0].content).toMatch(/"scrim": "#FF000080"/i);
+	});
+
+	it("duplicate mode names resolve to the first mode in both the converter and the library walk", () => {
+		const payload = {
+			collections: [
+				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Dark" }], variableIds: ["V:t", "V:s"] },
+				{ id: "C:p", name: "palette", modes: [{ modeId: "p1", name: "Dark" }, { modeId: "p2", name: "Dark" }], variableIds: ["V:p"] },
+			],
+			variables: [
+				{ id: "V:p", name: "c", resolvedType: "COLOR", variableCollectionId: "C:p", valuesByMode: { p1: hex(1, 0, 0), p2: hex(0, 0, 1) } },
+				{ id: "V:t", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: { color: alias("V:p"), opacity: 100 } } },
+			],
+		};
+		const d = convertFigmaVariablesToDocument(payload, {}).document;
+		const scrim = d.sets.find((s: any) => s.name === "theme")!.tokens.find((t: any) => t.path[0] === "scrim")!.values.Dark;
+		expect(String(scrim.literal).toUpperCase()).toBe("#FF0000"); // p1, the first "Dark"
+	});
+});
+

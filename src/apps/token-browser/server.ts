@@ -277,7 +277,7 @@ export function registerTokenBrowserApp(
 					lib = getLibraryVariables
 						? await resolveLibraryAliases(base, (ids, anchors) => (read = readLibraryCached(ids, key, anchors)))
 						: null;
-					converted = convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key);
+					converted = convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key, { librariesApplied: lib !== null });
 					if (data.variables) prepared.set(data.variables, { collections: data.collections, fileKey: key, read, result: { lib, converted } });
 				}
 				const out = exportTokenBrowserDocument(converted, format);

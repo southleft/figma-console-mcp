@@ -25,11 +25,14 @@ export interface TokenBrowserData {
  * times). Library collections REST data lists next to the file's own become
  * library sets, as resolveLibraryAliases does for a library read.
  */
-export function convertTokenBrowserData(data: TokenBrowserData, fileKey?: string): { document: TokenDocument; warnings: string[] } {
-	return convertFigmaVariablesToDocument(
-		withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] }),
-		{ figmaFileKey: fileKey },
-	);
+export function convertTokenBrowserData(
+	data: TokenBrowserData,
+	fileKey?: string,
+	opts: { librariesApplied?: boolean } = {},
+): { document: TokenDocument; warnings: string[] } {
+	const payload = { collections: data.collections ?? [], variables: data.variables ?? [] };
+	// librariesApplied: the payload came from resolveLibraryAliases, which did this.
+	return convertFigmaVariablesToDocument(opts.librariesApplied ? payload : withRemoteAsLibrary(payload), { figmaFileKey: fileKey });
 }
 
 /** One format of a converted document; documentForFormat shares work across formats of one document. */
