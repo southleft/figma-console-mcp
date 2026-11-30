@@ -78,8 +78,7 @@ export function registerTokenBrowserApp(
 	// Whether a read an entry was built from is still the one downloads get.
 	const readStillCurrent = (read: Promise<LibraryVariables> | null) => {
 		if (read === null) return true; // nothing needed reading
-		const slot = librarySlot;
-		return !!slot && slot.read === read && !slot.stale && (slot.expiresAt === undefined || Date.now() < slot.expiresAt);
+		return slotLive(librarySlot) && librarySlot!.read === read;
 	};
 	// The library read for downloads: one slot, holding the read in progress
 	// or its result. A read in progress is shared, so downloading several
@@ -95,6 +94,10 @@ export function registerTokenBrowserApp(
 		/** Set by a refresh: not given to later downloads. */
 		stale: boolean;
 	} | null = null;
+	// Whether downloads still get the slot's read: not dropped by a refresh,
+	// and in progress or within its lifetime.
+	const slotLive = (slot: typeof librarySlot): boolean =>
+		!!slot && !slot.stale && (slot.expiresAt === undefined || Date.now() < slot.expiresAt);
 	// A refresh or reopening re-reads the library on the next download, even
 	// with a read in progress: that read started before the refresh (say,
 	// before a library update was accepted), so later downloads don't use it.
@@ -104,8 +107,7 @@ export function registerTokenBrowserApp(
 	};
 	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: Anchor[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
-		const slot = librarySlot;
-		if (slot && slot.key === key && !slot.stale && (slot.expiresAt === undefined || Date.now() < slot.expiresAt)) return slot.read;
+		if (slotLive(librarySlot) && librarySlot!.key === key) return librarySlot!.read;
 		const read = getLibraryVariables!(ids, fileKey, anchors);
 		const entry: NonNullable<typeof librarySlot> = { key, read, stale: false };
 		librarySlot = entry;

@@ -497,10 +497,12 @@ function buildLibraryContext(doc: TokenDocument) {
 	// write them that way, and a bare path ({color.blue.500}) may mean a
 	// local variable the file doesn't hold, which must not become the
 	// library's variable just because only the library set has that path.
+	// Each library set's name as references write it (computed once).
+	const librarySlugs = new Map([...librarySetNames].map((n) => [n, slugifySetName(n)]));
 	const isLibraryRef = (reference: string | undefined): reference is string => {
 		if (!reference) return false;
 		const e = entry(reference);
-		return !!e && librarySetNames.has(e.setName) && bareReference(reference).startsWith(`${slugifySetName(e.setName)}.`);
+		return !!e && librarySetNames.has(e.setName) && bareReference(reference).startsWith(`${librarySlugs.get(e.setName)}.`);
 	};
 	// The value a reference resolves to, or what stopped it: the opaque
 	// reference the chain ran into, else the last token it reached.
@@ -1103,7 +1105,7 @@ export function isLibraryWarning(warning: string): boolean {
 	// a deleted local variable.
 	const unknownAlias = /^Alias to unknown variable ID (\S+)/.exec(warning);
 	if (unknownAlias) return unknownAlias[1].includes("/");
-	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|\(variables from other libraries, or deleted ones\) couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
 }

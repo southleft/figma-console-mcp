@@ -78,7 +78,7 @@ import {
 	opaqueLibraryId,
 	bareReference,
 	resolveOutputTargets,
-	UNIMPLEMENTED_FORMATS,
+	isFormatImplemented,
 	stripRawColorFromValues,
 	type TokenDocument,
 } from "./tokens/index.js";
@@ -391,7 +391,7 @@ async function handleExport(
 	});
 	// Formats without a formatter produce nothing, so they don't need a read.
 	const usesLibraryValues = targets.some(
-		(t) => !UNIMPLEMENTED_FORMATS.has(t.format) && formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split",
+		(t) => isFormatImplemented(t.format) && formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split",
 	);
 	// Split DTCG is written from the variables as read, without the library
 	// read, so its files don't change with which other targets an export has.
@@ -401,7 +401,13 @@ async function handleExport(
 			payload,
 			// The read must run in the file the variables came from: refused if the
 			// active file changed in between (fileKey routes it when the config pins one).
-			(ids, anchors) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: sourceFileKey ?? undefined, anchors }),
+			// Local Mode sends it to that file (even if another tab became active);
+			// Cloud Mode can't route, so it relies on the in-call check.
+			(ids, anchors) =>
+				fetchLibraryVariables(connector, ids, opts.isRemoteMode ? fileKey : (fileKey ?? sourceFileKey ?? undefined), {
+					expectFileKey: sourceFileKey ?? undefined,
+					anchors,
+				}),
 			{ collectionIds: args.collectionIds, modes: args.modes },
 		);
 		payload = lib.payload;
@@ -444,10 +450,19 @@ async function handleExport(
 			// Distinct library variables (the converter notes each per token and
 			// mode), including ones the main conversion couldn't read either.
 			const opaqueIds = new Set<string>();
+			let composedWithoutValue = 0;
 			for (const w of converted.warnings) {
 				const alias = /^Alias to unknown variable ID (\S+)/.exec(w);
-				if (alias) opaqueIds.add(alias[1]);
+				// A library variable's ID has its library's key (VariableID:<key>/<id>);
+				// a deleted local one doesn't, and stays a note of its own.
+				if (alias && alias[1].includes("/")) opaqueIds.add(alias[1]);
+				else if (/points at a variable outside this file/.test(w)) composedWithoutValue++;
 				else if (!mainNotes.has(w)) addWarning(`[dtcg split] ${w}`);
+			}
+			if (composedWithoutValue > 0) {
+				addWarning(
+					`[dtcg split] ${composedWithoutValue} color value${composedWithoutValue === 1 ? "" : "s"} (counting each mode) combine${composedWithoutValue === 1 ? "s" : ""} a color and an opacity from another library; the split files keep the parts, without a resolved fallback color.`,
+				);
 			}
 			const opaque = opaqueIds.size;
 			if (opaque > 0) {
@@ -485,7 +500,7 @@ async function handleExport(
 			// Named with its split, so two targets of one format can be told apart.
 			const split = o.splitByMode ? " (split by mode)" : o.splitByCollection ? " (split by collection)" : "";
 			addWarning(
-				`${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; ${skippedWhere(format)}.`,
+				`${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} (variables from other libraries, or deleted ones) couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format}${split} output; ${skippedWhere(format)}.`,
 			);
 		}
 		return r.doc;
@@ -506,7 +521,7 @@ async function handleExport(
 			const options = targetOptions(target);
 			// No formatter: the error below says so, without a library note first.
 			const result = formatTokenDocument(
-				UNIMPLEMENTED_FORMATS.has(target.format) ? document : documentFor(target.format, options),
+				!isFormatImplemented(target.format) ? document : documentFor(target.format, options),
 				{
 				target: {
 					...target,
@@ -829,7 +844,10 @@ async function handleImport(
 		// Every collection's aliases: a token file can point at a library
 		// variable that only a collection it doesn't hold aliases.
 		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids, anchors) =>
-			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined, anchors }),
+			fetchLibraryVariables(connector, ids, opts.isRemoteMode ? fileKey : (fileKey ?? (liveKey || undefined)), {
+				expectFileKey: liveKey || undefined,
+				anchors,
+			}),
 		);
 		// Its problems only: the summary of what was included is about exports.
 		parseWarnings.push(...figmaLib.problems);

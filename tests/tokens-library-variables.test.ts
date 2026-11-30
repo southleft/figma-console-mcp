@@ -23,6 +23,7 @@ import {
 	withRemoteAsLibrary,
 	describeLibraryFetch,
 	formatDocumentKind,
+	isFormatImplemented,
 	skippedWhere,
 	skipReferencesToUnresolved,
 	unknownAliasIds,
@@ -1325,6 +1326,14 @@ describe("twenty-first review fixes", () => {
 			],
 		};
 		expect(unknownAliasIds(withRemoteAsLibrary(payload))).toEqual(["VariableID:aaa/1:1"]);
+	});
+});
+
+describe("isFormatImplemented", () => {
+	it("knows a stub formatter from a real one", () => {
+		expect(isFormatImplemented("less")).toBe(false);
+		expect(isFormatImplemented("css-vars")).toBe(true);
+		expect(isFormatImplemented("dtcg")).toBe(true);
 	});
 });
 

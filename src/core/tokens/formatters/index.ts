@@ -7,6 +7,7 @@
 import type { ExportFormat, TokenDocument } from "../types.js";
 import type { OutputTarget } from "../config.js";
 
+import { FormatterNotImplementedError } from "./stubs.js";
 import { formatDtcg } from "./dtcg.js";
 import { formatTokensStudio } from "./tokens-studio.js";
 import { formatCssVars } from "./css-vars.js";
@@ -40,8 +41,24 @@ export interface FormatResult {
   warnings: string[];
 }
 
-/** Export formats that have no formatter yet (format() throws for them). */
-export const UNIMPLEMENTED_FORMATS: ReadonlySet<string> = new Set(["less"]);
+/**
+ * Whether a format has a formatter: a stub throws FormatterNotImplementedError
+ * for any document, so an empty one tells (remembered per format).
+ */
+const implemented = new Map<string, boolean>();
+export function isFormatImplemented(name: string): boolean {
+  let known = implemented.get(name);
+  if (known === undefined) {
+    try {
+      format({ sets: [], meta: {} } as TokenDocument, { target: { format: name } } as FormatOptions);
+      known = true;
+    } catch (err) {
+      known = !(err instanceof FormatterNotImplementedError);
+    }
+    implemented.set(name, known);
+  }
+  return known;
+}
 
 export function format(
   doc: TokenDocument,
