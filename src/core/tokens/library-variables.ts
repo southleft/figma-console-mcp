@@ -37,6 +37,8 @@ export interface LibraryVariables {
 	 * library variables, so they aren't counted as missing ones.
 	 */
 	local?: string[];
+	/** Referenced IDs not read because the walk stopped at LIBRARY_VARIABLE_LIMIT (not missing). */
+	unread?: string[];
 	/** True when the chain walk stopped at LIBRARY_VARIABLE_LIMIT. */
 	truncated: boolean;
 }
@@ -92,10 +94,9 @@ export function unknownAliasIds(
 	const missesAKeptMode = (target: any, keep?: Set<string>) =>
 		!!keep && [...keep].some((m) => target.valuesByMode?.[m] === undefined);
 	const visit = (v: any, keep?: Set<string>, allModes = false) => {
-		// A variable with no value in a kept mode is written from another one.
-		const effectiveKeep = keep && missesAKeptMode(v, keep) ? undefined : keep;
+		// (A variable's own missing mode is just left out by the converter.)
 		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
-			if (effectiveKeep && !effectiveKeep.has(modeId)) continue;
+			if (keep && !keep.has(modeId)) continue;
 			for (const id of aliasTargets(value)) {
 				const target = byId.get(id);
 				if (!target) unknown.add(id);
@@ -146,6 +147,7 @@ let level = ${JSON.stringify(ids)};
 const seen = new Set(level);
 const variables = [];
 const missing = [];
+const unread = [];
 const local = [];
 const collectionIds = new Set();
 let truncated = false;
@@ -155,7 +157,7 @@ const targetsOf = (val) => {
 	return [];
 };
 while (level.length) {
-	if (variables.length + level.length > ${limit}) { const keep = Math.max(0, ${limit} - variables.length); missing.push(...level.slice(keep)); level = level.slice(0, keep); truncated = true; }
+	if (variables.length + level.length > ${limit}) { const keep = Math.max(0, ${limit} - variables.length); unread.push(...level.slice(keep)); level = level.slice(0, keep); truncated = true; }
 	const found = await Promise.all(level.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));
 	const next = [];
 	found.forEach((v, i) => {
@@ -172,7 +174,7 @@ while (level.length) {
 		variables.push({ id: v.id, name: v.name, key: v.key, resolvedType: v.resolvedType, variableCollectionId: v.variableCollectionId, description: v.description || '', scopes: v.scopes, valuesByMode, remote: true });
 	});
 	// Chain targets of the variables read at the cut-off level weren't read either.
-	if (truncated) { missing.push(...next); break; }
+	if (truncated) { unread.push(...next); break; }
 	level = next;
 }
 // Variable IDs per collection in one pass (not a filter per collection).
@@ -187,7 +189,7 @@ const collections = (await Promise.all([...collectionIds].map((cid) => figma.var
 const readCollections = new Set(collections.map((c) => c.id));
 const placed = variables.filter((v) => readCollections.has(v.variableCollectionId));
 for (const v of variables) if (!readCollections.has(v.variableCollectionId)) missing.push(v.id);
-return { variables: placed, collections, missing, local, truncated, fileKey: figma.fileKey || null };
+return { variables: placed, collections, missing, unread, local, truncated, fileKey: figma.fileKey || null };
 `;
 }
 
@@ -223,6 +225,7 @@ export async function fetchLibraryVariables(
 		variables: out.variables,
 		missing: Array.isArray(out.missing) ? out.missing : [],
 		local: Array.isArray(out.local) ? out.local : [],
+		unread: Array.isArray(out.unread) ? out.unread : [],
 		truncated: out.truncated === true,
 	};
 }
@@ -329,7 +332,12 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 			`${local.length} alias target${local.length === 1 ? " is a variable" : "s are variables"} in this file that ${local.length === 1 ? "wasn't" : "weren't"} in the variables read (created since the Desktop Bridge plugin read them?). Reopen the plugin and export again to include ${local.length === 1 ? "it" : "them"}.`,
 		);
 	}
-	if (lib.truncated) out.push(`Stopped reading library variables at ${LIBRARY_VARIABLE_LIMIT}; some references may stay unresolved.`);
+	if (lib.truncated) {
+		const unread = lib.unread?.length ?? 0;
+		out.push(
+			`Stopped reading library variables at ${LIBRARY_VARIABLE_LIMIT}; ${unread > 0 ? `${unread} referenced variable${unread === 1 ? " wasn't" : "s weren't"} read, so references to ${unread === 1 ? "it" : "them"} stay unresolved` : "some references may stay unresolved"}.`,
+		);
+	}
 	return out;
 }
 
@@ -470,10 +478,14 @@ function buildLibraryContext(doc: TokenDocument) {
 	const librarySetNames = new Set(doc.sets.filter(isLibrarySet).map((s) => s.name));
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
 	const entry = (reference: string) => lookup.get(bareReference(reference));
+	// Only a reference qualified with the library set's name: exports always
+	// write them that way, and a bare path ({color.blue.500}) may mean a
+	// local variable the file doesn't hold, which must not become the
+	// library's variable just because only the library set has that path.
 	const isLibraryRef = (reference: string | undefined): reference is string => {
 		if (!reference) return false;
 		const e = entry(reference);
-		return !!e && librarySetNames.has(e.setName);
+		return !!e && librarySetNames.has(e.setName) && bareReference(reference).startsWith(`${slugifySetName(e.setName)}.`);
 	};
 	// The value a reference resolves to, or what stopped it: the opaque
 	// reference the chain ran into, else the last token it reached.

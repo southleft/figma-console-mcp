@@ -31,7 +31,8 @@ const library = {
 function setup(cacheMs?: number) {
 	const tools: Record<string, (args: any) => Promise<any>> = {};
 	const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
-	const reads = jest.fn(async () => library);
+	// A new result per read, as a real read gives.
+	const reads = jest.fn(async () => ({ ...library }));
 	registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "", getLibraryVariables: reads as any, libraryCacheMs: cacheMs });
 	const download = async (format: string) => JSON.parse((await tools.token_browser_export({ format })).content[0].text);
 	return { tools, reads, download };

@@ -251,7 +251,8 @@ export function opaqueLibraryId(reference: string | undefined): string | null {
 export function isOpaqueLibraryRef(reference: string | undefined): boolean {
   if (!reference) return false;
   const bare = bareReference(reference);
-  return bare.startsWith("__library:") || bare === "unknown";
+  // "{__library:}" (no ID) names nothing: not an opaque library reference.
+  return (bare.startsWith("__library:") && bare.length > "__library:".length) || bare === "unknown";
 }
 
 /**

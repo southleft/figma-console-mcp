@@ -607,7 +607,24 @@ describe("fifth review fixes", () => {
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
 		expect(code).toMatch(/if \(!v\) \{ missing\.push/);
 		expect(code).toMatch(/if \(!v\.remote\) \{ local\.push/);
-		expect(code).toMatch(/missing\.push\(\.\.\.level\.slice\(keep\)\)/);
+	});
+
+	it("variables past the read limit are reported as not read, not as missing", async () => {
+		const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+		const ids = Array.from({ length: 10002 }, (_, i) => `VariableID:lib/1:${i}`);
+		const figma = {
+			fileKey: null,
+			variables: {
+				getVariableByIdAsync: async (id: string) => ({ id, name: id, key: id, remote: true, resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { m: { r: 0, g: 0, b: 0, a: 1 } } }),
+				getVariableCollectionByIdAsync: async (id: string) => ({ id, name: "lib", key: "abcdef1", modes: [{ modeId: "m", name: "Default" }] }),
+			},
+		};
+		const lib = await fetchLibraryVariables({ executeCodeViaUI: async (code: string) => ({ success: true, result: await new AsyncFunction("figma", code)(figma) }) } as any, ids);
+		expect(lib.truncated).toBe(true);
+		expect(lib.variables.length).toBe(10000);
+		expect(lib.missing).toEqual([]);
+		expect(lib.unread).toHaveLength(2);
+		expect(describeLibraryFetch(lib).join(" ")).toMatch(/2 referenced variables weren't read/);
 	});
 });
 
@@ -647,11 +664,6 @@ describe("sixth review fixes", () => {
 		expect(isLibraryWarning("Token color.bg has no value for mode Dark")).toBe(false);
 	});
 
-	it("a truncated walk reports the next level's chain targets as missing", async () => {
-		let code = "";
-		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
-		expect(code).toMatch(/if \(truncated\) \{ missing\.push\(\.\.\.next\); break; \}/);
-	});
 });
 
 // From the seventh review.
@@ -1185,6 +1197,30 @@ describe("libraryReader", () => {
 		await libraryReader(async () => connector as any, { routesByFileKey: false })(["x"], "KEY");
 		expect(calls.map((c) => c.fileKey)).toEqual(["KEY", undefined]);
 		expect(calls.every((c) => c.code.includes('const expectedKey = "KEY"'))).toBe(true);
+	});
+});
+
+describe("bare references aren't library references", () => {
+	it("a bare path stays as written even when only a library set has it", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "Theme", modes: ["Light"], tokens: [tok("accent", { Light: { reference: "{color.blue.500}" } }), tok("brand", { Light: { reference: "{palette-a1b2c3.color.blue.500}" } })] },
+				{ name: "palette (a1b2c3)", modes: ["Default"], meta: { library: { collectionKey: "a1b2c3" } }, tokens: [tok("color.blue.500", { Default: { literal: "#0000FF" } }, "VariableID:lib/1:2")] },
+			],
+		};
+		const theme = canonicalizeLibraryReferences(d).sets.find((s: any) => s.name === "Theme")!.tokens;
+		// Meant for a local variable the file doesn't hold: left for import to map.
+		expect(theme[0].values.Light.reference).toBe("{color.blue.500}");
+		// The qualified one is the library's.
+		expect(theme[1].values.Light.reference).toBe("{__library:VariableID:lib/1:2}");
+	});
+});
+
+describe("opaque references", () => {
+	it("{__library:} with no ID isn't one", () => {
+		expect(isOpaqueLibraryRef("{__library:}")).toBe(false);
+		expect(isOpaqueLibraryRef("{__library:VariableID:x/1:1}")).toBe(true);
 	});
 });
 

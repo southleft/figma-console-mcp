@@ -5,7 +5,7 @@
  */
 import { extractFigmaUrlInfo } from "../../core/figma-api.js";
 import { convertFigmaVariablesToDocument, format as formatTokenDocument, type TokenDocument } from "../../core/tokens/index.js";
-import { documentForFormat } from "../../core/tokens/library-variables.js";
+import { documentForFormat, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
 
 /** Formats the Download menu offers (a subset of figma_export_tokens'). */
 export const TOKEN_BROWSER_EXPORT_FORMATS = ["dtcg", "css-vars", "tailwind-v4", "scss", "ts-module", "json-flat"] as const;
@@ -29,10 +29,14 @@ export function exportTokenBrowserData(
 	return exportTokenBrowserDocument(convertTokenBrowserData(data, fileKey), format);
 }
 
-/** The browser's variables as a token document (convert once, format many times). */
+/**
+ * The browser's variables as a token document (convert once, format many
+ * times). Library collections REST data lists next to the file's own become
+ * library sets, as resolveLibraryAliases does for a library read.
+ */
 export function convertTokenBrowserData(data: TokenBrowserData, fileKey?: string): { document: TokenDocument; warnings: string[] } {
 	return convertFigmaVariablesToDocument(
-		{ collections: data.collections ?? [], variables: data.variables ?? [] },
+		withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] }),
 		{ figmaFileKey: fileKey },
 	);
 }
