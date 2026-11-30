@@ -1523,3 +1523,21 @@ describe("twenty-ninth review fixes", () => {
 	});
 });
 
+describe("thirtieth review fixes", () => {
+	it("a local set shadows a library set whose name has the same slug", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "primitives (a1b2c3)", modes: ["Default"], tokens: [tok("blue", { Default: { literal: "#000088" } }, "VariableID:1:1")] },
+				// Indexed last, the library set would win the shared slug.
+				{ name: "Primitives (a1b2c3)", modes: ["Default"], meta: { library: { collectionKey: "a1b2c3" } }, tokens: [tok("blue", { Default: { literal: "#0000FF" } }, "VariableID:lib/1:1")] },
+				{ name: "theme", modes: ["Default"], tokens: [tok("fg", { Default: { reference: "{primitives-a1b2c3.blue}" } })] },
+			],
+		};
+		const fg = canonicalizeLibraryReferences(d).sets.find((s: any) => s.name === "theme")!.tokens[0].values.Default;
+		expect(fg.reference).toBe("{primitives-a1b2c3.blue}"); // the local token, not the library's ID
+		// The reference resolves (to the local set), so import needs no library read for it.
+		expect(needsLibraryContext(d)).toBe(false);
+	});
+});
+

@@ -554,8 +554,10 @@ function buildLibraryContext(doc: TokenDocument) {
 	// sets. A hand-edited file can still give a library set a local set's
 	// exact name; then the local set wins, so the two don't share one lookup
 	// key and a reference resolves to the file's own token.
-	const localNames = new Set(doc.sets.filter((s) => !isLibrarySet(s)).map((s) => s.name));
-	const visible = doc.sets.filter((s) => !isLibrarySet(s) || !localNames.has(s.name));
+	// Compared by slug, as lookups key sets ("Primitives (a1b2c3)" and
+	// "primitives (a1b2c3)" are one key).
+	const localNames = new Set(doc.sets.filter((s) => !isLibrarySet(s)).map((s) => slugifySetName(s.name)));
+	const visible = doc.sets.filter((s) => !isLibrarySet(s) || !localNames.has(slugifySetName(s.name)));
 	if (visible.length !== doc.sets.length) doc = { ...doc, sets: visible };
 	const lookup = buildTokenLookup(doc);
 	const librarySetNames = new Set(doc.sets.filter(isLibrarySet).map((s) => s.name));

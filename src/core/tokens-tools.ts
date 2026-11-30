@@ -44,6 +44,7 @@ import {
 } from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
+import { extractFigmaUrlInfo } from "./figma-api.js";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint, notConfirmedResult } from "./confirm.js";
 import type { ComposedColor } from "./tokens/types.js";
@@ -1199,11 +1200,13 @@ async function readVariablesLive(
  * already a key.
  */
 function extractFileKey(figmaFileOrUrl: string): string {
-	// A branch URL (/design/<file>/branch/<branch>/…) names the branch's key.
-	const match = figmaFileOrUrl.match(
-		/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)(?:\/branch\/([a-zA-Z0-9]+))?/,
-	);
-	return match ? (match[2] ?? match[1]) : figmaFileOrUrl;
+	// A branch URL (/branch/<key> or ?branch-id=<key>) names the branch's key,
+	// as everywhere else (extractFigmaUrlInfo).
+	if (/figma\.com\//.test(figmaFileOrUrl)) {
+		const info = extractFigmaUrlInfo(figmaFileOrUrl);
+		if (info) return info.branchId || info.fileKey;
+	}
+	return figmaFileOrUrl;
 }
 
 /**
