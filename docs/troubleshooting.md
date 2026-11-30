@@ -510,6 +510,9 @@ LOG_LEVEL=info
 # WebSocket bridge port range (defaults to 9223)
 FIGMA_WS_PORT=9223
 
+# Ports in that range (default 10, from 1 to 100). Ports beyond 9223-9232 also need a plugin that scans them.
+FIGMA_WS_PORT_RANGE=10
+
 # WebSocket bind host (set to 0.0.0.0 when running in Docker)
 FIGMA_WS_HOST=localhost
 

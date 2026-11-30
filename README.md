@@ -846,6 +846,7 @@ The **Figma Desktop Bridge** plugin is the recommended way to connect Figma to t
 
 **Environment variables:**
 - `FIGMA_WS_PORT` — Override the preferred WebSocket port (default: 9223). The server will fall back through a 10-port range starting from this value if the preferred port is occupied.
+- `FIGMA_WS_PORT_RANGE`: how many ports that range holds (default: 10, from 1 to 100). Unset or invalid keeps 10. The Desktop Bridge plugin scans ports 9223 to 9232 and its manifest only allows those, so a range larger than 10 needs a plugin built to scan the extra ports.
 - `FIGMA_WS_HOST` — Override the WebSocket server bind address (default: `localhost`). Set to `0.0.0.0` when running inside Docker so the host machine can reach the MCP server.
 - `FIGMA_MCP_HTTP_PORT` — Also serve MCP over Streamable HTTP at `http://127.0.0.1:<port>/mcp`, so other local clients can share this server's Figma connection. Off by default. See [Sharing one server over HTTP](#sharing-one-server-over-http-optional).
 - `FIGMA_MCP_HTTP_TOKEN` — With `FIGMA_MCP_HTTP_PORT`, require `Authorization: Bearer <token>` on every HTTP request.

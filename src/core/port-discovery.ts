@@ -4,7 +4,7 @@
  * Handles dynamic WebSocket port assignment with range-based fallback.
  * When the preferred port (default 9223) is taken by another MCP server instance
  * (e.g., Claude Desktop Chat tab vs Code tab), the server automatically tries
- * the next port in a fixed range (9223-9232).
+ * the next port in a range (9223-9232 unless FIGMA_WS_PORT_RANGE sizes it differently).
  *
  * Port advertisement files are written to /tmp so the Figma plugin can discover
  * which port to connect to. Each instance writes its own file with PID for
@@ -44,8 +44,35 @@ const logger = createChildLogger({ component: 'port-discovery' });
 /** Default preferred WebSocket port */
 export const DEFAULT_WS_PORT = 9223;
 
-/** Number of ports in the fallback range (9223-9232 = 10 ports) */
-export const PORT_RANGE_SIZE = 10;
+/** Number of ports in the fallback range when FIGMA_WS_PORT_RANGE is not set (9223-9232 = 10 ports) */
+export const DEFAULT_PORT_RANGE_SIZE = 10;
+
+/** Largest range FIGMA_WS_PORT_RANGE may ask for */
+export const MAX_PORT_RANGE_SIZE = 100;
+
+/**
+ * Read a FIGMA_WS_PORT_RANGE value: a whole number from 1 to MAX_PORT_RANGE_SIZE.
+ * Anything else (unset, empty, not a number, out of range) keeps the default,
+ * so a typo can't leave the server without a port to bind.
+ */
+export function parsePortRangeSize(raw: string | undefined): number {
+  const value = raw?.trim() ?? '';
+  if (!value) return DEFAULT_PORT_RANGE_SIZE;
+  const size = /^\d+$/.test(value) ? parseInt(value, 10) : NaN;
+  if (size >= 1 && size <= MAX_PORT_RANGE_SIZE) return size;
+  logger.warn(
+    { value: raw, using: DEFAULT_PORT_RANGE_SIZE },
+    `Ignoring FIGMA_WS_PORT_RANGE: expected a whole number from 1 to ${MAX_PORT_RANGE_SIZE}`,
+  );
+  return DEFAULT_PORT_RANGE_SIZE;
+}
+
+/**
+ * Number of ports in the fallback range: FIGMA_WS_PORT_RANGE, read once at
+ * start-up, else 10. The Desktop Bridge plugin scans the range it was built
+ * with, so a range larger than 10 needs a plugin that scans those ports too.
+ */
+export const PORT_RANGE_SIZE = parsePortRangeSize(process.env.FIGMA_WS_PORT_RANGE);
 
 /** Prefix for port advertisement files in /tmp */
 const PORT_FILE_PREFIX = 'figma-console-mcp-';
@@ -136,6 +163,16 @@ export function getPortRange(preferredPort: number = DEFAULT_WS_PORT): number[] 
     ports.push(preferredPort + i);
   }
   return ports;
+}
+
+/**
+ * The range as text, e.g. "9223-9232", for messages. Follows FIGMA_WS_PORT_RANGE.
+ */
+export function formatPortRange(
+  preferredPort: number = DEFAULT_WS_PORT,
+  rangeSize: number = PORT_RANGE_SIZE,
+): string {
+  return `${preferredPort}-${preferredPort + rangeSize - 1}`;
 }
 
 /**
