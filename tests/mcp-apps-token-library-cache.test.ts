@@ -123,3 +123,17 @@ describe("Token Browser library read targets the browsed file", () => {
 	});
 });
 
+describe("Token Browser download message", () => {
+	it("reports skipped values even when no library read happened", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		const unreadable = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] }],
+			variables: [{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: { type: "VARIABLE_ALIAS", id: "VariableID:gone/9:9" } } }],
+		};
+		// No library reader (as without the Desktop Bridge): nothing is read.
+		registerTokenBrowserApp(server, async () => unreadable as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "" });
+		const out = JSON.parse((await tools.token_browser_export({ format: "css-vars" })).content[0].text);
+		expect(out.library?.skippedValues).toBe(1);
+	});
+});

@@ -26,7 +26,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
-import { type LibraryVariables, isLibraryWarning, resolveLibraryAliases, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
+import { type Anchor, type LibraryVariables, isLibraryWarning, resolveLibraryAliases, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -53,7 +53,7 @@ export function registerTokenBrowserApp(
 	options: {
 		loadHtml?: AppHtmlLoader;
 		/** `anchors`: variables of the browsed file, so the read can check it runs there. */
-		getLibraryVariables?: (ids: string[], fileKey?: string, anchors?: string[]) => Promise<LibraryVariables>;
+		getLibraryVariables?: (ids: string[], fileKey?: string, anchors?: Anchor[]) => Promise<LibraryVariables>;
 		libraryCacheMs?: number;
 	} = {},
 ): void {
@@ -83,7 +83,7 @@ export function registerTokenBrowserApp(
 		if (librarySlot && !librarySlot.settled) librarySlot.stale = true;
 		else librarySlot = null;
 	};
-	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: string[]): Promise<LibraryVariables> => {
+	const readLibraryCached = (ids: string[], fileKey?: string, anchors?: Anchor[]): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const slot = librarySlot;
 		if (slot && slot.key === key) {
@@ -266,7 +266,16 @@ export function registerTokenBrowserApp(
 								// Counts for the download message: library details come from
 								// `library`, so it only needs the number of other notes.
 								otherNotes: out.warnings.filter((w) => !isLibraryWarning(w)).length,
-								...(lib && lib.summary.referenced > 0 ? { library: { ...lib.summary, skippedValues: out.unresolvedLibraryValues } } : {}),
+								// Also when nothing needed reading (REST data lists the library
+								// variables itself) but some values were still skipped.
+								...((lib && lib.summary.referenced > 0) || out.unresolvedLibraryValues > 0
+									? {
+											library: {
+												...(lib?.summary ?? { referenced: 0, included: 0, missing: 0, failed: false }),
+												skippedValues: out.unresolvedLibraryValues,
+											},
+										}
+									: {}),
 							}),
 						},
 					],

@@ -427,17 +427,12 @@ async function handleExport(
 	// Single-file DTCG carries library collections as flagged sets, DTCG split
 	// per mode keeps opaque library references, and every other format gets
 	// the referenced values written in place (library-variables.ts).
-	const docsByKind = new Map<string, { doc: typeof document; unresolved: number }>();
+	// documentForFormat caches by kind, so several targets build each once.
 	const documentFor = (
 		format: string,
 		o: FormatDocumentOptions,
 	): typeof document => {
-		const kind = formatDocumentKind(format, o);
-		let r = docsByKind.get(kind);
-		if (!r) {
-			r = documentForFormat(document, format, o);
-			docsByKind.set(kind, r);
-		}
+		const r = documentForFormat(document, format, o);
 		// Said once per output format that skips something (two targets of the
 		// same format, e.g. different output dirs, say it once).
 		if (r.unresolved > 0) {

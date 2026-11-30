@@ -113,17 +113,22 @@ export function unknownAliasIds(
 
 /**
  * Plugin-side walk: read each referenced variable, follow its own aliases,
- * and read each collection once. Read-only. With `anchors` (local variable
- * IDs from the variables being exported), it first checks it's running in
- * their file: at least one must be a local variable there.
+ * and read each collection once. Read-only. With `anchors` (local variables
+ * from the variables being exported) and a plugin that can't report its
+ * file key, it first checks it's running in their file: at least one must be
+ * a local variable there with the same name (local IDs are per-file
+ * counters, so an ID alone can exist elsewhere).
  */
-function libraryScript(ids: string[], limit: number, anchors: string[] = []): string {
+function libraryScript(ids: string[], limit: number, anchors: Anchor[] = []): string {
 	// Each level of the walk is read in parallel; levels follow alias chains.
 	return `
 const anchors = ${JSON.stringify(anchors)};
-if (anchors.length) {
-	const found = await Promise.all(anchors.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));
-	if (!found.some((v) => v && !v.remote)) return { wrongFile: true, fileKey: figma.fileKey || null };
+// Only needed when the plugin can't report its file key (the caller checks
+// the key): anchors come from the caller's variables, which may be a stale
+// snapshot, so they're the fallback, not the first check.
+if (anchors.length && !figma.fileKey) {
+	const found = await Promise.all(anchors.map((a) => figma.variables.getVariableByIdAsync(a.id).catch(() => null)));
+	if (!found.some((v, i) => v && !v.remote && v.name === anchors[i].name)) return { wrongFile: true, fileKey: figma.fileKey || null };
 }
 let level = ${JSON.stringify(ids)};
 const seen = new Set(level);
@@ -158,7 +163,13 @@ while (level.length) {
 	if (truncated) { missing.push(...next); break; }
 	level = next;
 }
-const collections = (await Promise.all([...collectionIds].map((cid) => figma.variables.getVariableCollectionByIdAsync(cid).catch(() => null)))).filter(Boolean).map((c) => ({ id: c.id, name: c.name, key: c.key, modes: c.modes, variableIds: variables.filter((v) => v.variableCollectionId === c.id).map((v) => v.id), library: { collectionKey: c.key } }));
+// Variable IDs per collection in one pass (not a filter per collection).
+const idsByCollection = new Map();
+for (const v of variables) {
+	if (!idsByCollection.has(v.variableCollectionId)) idsByCollection.set(v.variableCollectionId, []);
+	idsByCollection.get(v.variableCollectionId).push(v.id);
+}
+const collections = (await Promise.all([...collectionIds].map((cid) => figma.variables.getVariableCollectionByIdAsync(cid).catch(() => null)))).filter(Boolean).map((c) => ({ id: c.id, name: c.name, key: c.key, modes: c.modes, variableIds: idsByCollection.get(c.id) || [], library: { collectionKey: c.key } }));
 // A variable whose collection couldn't be read can't be placed in a set:
 // report it missing (references stay opaque) rather than half-include it.
 const readCollections = new Set(collections.map((c) => c.id));
@@ -168,12 +179,18 @@ return { variables: placed, collections, missing, local, truncated, fileKey: fig
 `;
 }
 
+/** A variable of the file being exported, used to check a read runs in that file. */
+export interface Anchor {
+	id: string;
+	name: string;
+}
+
 /** Fetch the library variables behind `ids` (and the chains they alias) through the Desktop Bridge. */
 export async function fetchLibraryVariables(
 	connector: Pick<IFigmaConnector, "executeCodeViaUI">,
 	ids: string[],
 	fileKey?: string,
-	opts: { expectFileKey?: string; anchors?: string[] } = {},
+	opts: { expectFileKey?: string; anchors?: Anchor[] } = {},
 ): Promise<LibraryVariables> {
 	if (ids.length === 0) return { collections: [], variables: [], missing: [], truncated: false };
 	const res = await connector.executeCodeViaUI(libraryScript(ids, LIBRARY_VARIABLE_LIMIT, opts.anchors), 60000, fileKey);
@@ -565,37 +582,72 @@ export function documentForFormat(
 	opts: FormatDocumentOptions = {},
 ): { doc: TokenDocument; unresolved: number } {
 	const kind = formatDocumentKind(format, opts);
-	if (kind === "dtcg") return { doc, unresolved: 0 };
-	if (kind === "dtcg-split") return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
-	const inlined = inlinedOnce(doc);
-	const { doc: closed } = skipReferencesToUnresolved(inlined, {
-		primaryModeMatters: kind !== "values:mode",
-		...(kind === "values:written" ? { primaryOf: styleDictionaryWrittenMode(inlined) } : {}),
-	});
-	// Every value the formatters will skip: ones that couldn't be resolved,
-	// ones already in the opaque form (a failed read, "skip"), and the
-	// references to either.
-	return { doc: closed, unresolved: countOpaqueValues(closed) };
+	// The one cache: documents of the same kind are the same (documents are
+	// never mutated), so an export emitting several formats builds each once.
+	let byKind = documentsByKind.get(doc);
+	if (!byKind) documentsByKind.set(doc, (byKind = new Map()));
+	let out = byKind.get(kind);
+	if (!out) {
+		if (kind === "dtcg") out = doc;
+		else if (kind === "dtcg-split") out = withoutLibrarySets(canonicalizeLibraryReferences(doc));
+		else {
+			let inlined = byKind.get("inlined");
+			if (!inlined) byKind.set("inlined", (inlined = inlineLibraryReferences(doc).doc));
+			out = skipReferencesToUnresolved(inlined, {
+				primaryModeMatters: kind !== "values:mode",
+				...(kind === "values:written" ? { primaryOf: styleDictionaryWrittenMode(inlined) } : {}),
+			}).doc;
+		}
+		byKind.set(kind, out);
+	}
+	if (kind === "dtcg" || kind === "dtcg-split") return { doc: out, unresolved: 0 };
+	// Every value this format skips: ones that couldn't be resolved, ones
+	// already in the opaque form (a failed read, "skip"), and the references
+	// to either, in the modes the format writes.
+	return { doc: out, unresolved: countOpaqueValues(out, writtenModeOf(format, opts, out)) };
 }
 
-/** Values written in the opaque library form, which formatters skip. */
-function countOpaqueValues(doc: TokenDocument): number {
+const documentsByKind = new WeakMap<TokenDocument, Map<string, TokenDocument>>();
+
+/**
+ * For a format that writes one mode per token, that mode; undefined when
+ * every mode is written. Single-file Style Dictionary picks one across all
+ * sets; Tailwind v3 writes each set's primary mode (split by mode, every
+ * file writes its own, so all of them count).
+ */
+function writtenModeOf(
+	format: string,
+	opts: FormatDocumentOptions,
+	doc: TokenDocument,
+): ((setName: string, token: Token) => string | undefined) | undefined {
+	if (opts.splitByMode) return undefined;
+	if (format === "style-dictionary-v3" && !opts.splitByCollection) return styleDictionaryWrittenMode(doc);
+	if (format === "tailwind-v3") {
+		const primaryBySet = new Map(doc.sets.map((s) => [s.name, s.modes.length ? pickPrimaryMode(s.modes) : undefined]));
+		return (setName, token) => {
+			const m = primaryBySet.get(setName);
+			return m !== undefined && token.values[m] ? m : undefined;
+		};
+	}
+	return undefined;
+}
+
+/** Values written in the opaque library form, which formatters skip (only the written mode, when given). */
+function countOpaqueValues(doc: TokenDocument, writtenMode?: (setName: string, token: Token) => string | undefined): number {
 	let n = 0;
-	for (const set of doc.sets) for (const token of set.tokens) for (const v of Object.values(token.values)) if (opaqueRefOf(v)) n++;
+	for (const set of doc.sets) {
+		for (const token of set.tokens) {
+			if (writtenMode) {
+				const m = writtenMode(set.name, token);
+				if (m !== undefined && opaqueRefOf(token.values[m])) n++;
+				continue;
+			}
+			for (const v of Object.values(token.values)) if (opaqueRefOf(v)) n++;
+		}
+	}
 	return n;
 }
 
-// inlineLibraryReferences for a document, once: an export emitting several
-// formats of the "values" kinds reuses it (documents are never mutated).
-const inlinedDocs = new WeakMap<TokenDocument, TokenDocument>();
-function inlinedOnce(doc: TokenDocument): TokenDocument {
-	let out = inlinedDocs.get(doc);
-	if (!out) {
-		out = inlineLibraryReferences(doc).doc;
-		inlinedDocs.set(doc, out);
-	}
-	return out;
-}
 
 export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean };
 
@@ -800,14 +852,29 @@ export interface LibrarySummary {
  */
 export async function resolveLibraryAliases<P extends { collections: any[]; variables: any[] }>(
 	payload: P,
-	read: (ids: string[], anchors: string[]) => Promise<LibraryVariables>,
+	read: (ids: string[], anchors: Anchor[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
 ): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
 	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
 	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	// A few of the payload's own variables, so the read can check it runs in
 	// their file (fetchLibraryVariables).
-	const anchors = payload.variables.filter((v) => !v.remote).slice(0, 3).map((v) => v.id);
+	// Spread across collections (the first variables of each, up to 10), so
+	// one renamed group or a few deleted variables don't fail the check.
+	const anchors: Anchor[] = [];
+	const perCollection = new Map<string, number>();
+	for (let round = 0; round < 10 && anchors.length < 10; round++) {
+		let added = false;
+		for (const v of payload.variables) {
+			if (anchors.length >= 10) break;
+			if (v.remote || typeof v.name !== "string" || (perCollection.get(v.variableCollectionId) ?? 0) !== round) continue;
+			if (anchors.some((a) => a.id === v.id)) continue;
+			anchors.push({ id: v.id, name: v.name });
+			perCollection.set(v.variableCollectionId, round + 1);
+			added = true;
+		}
+		if (!added) break;
+	}
 	try {
 		const lib = await read(ids, anchors);
 		return {

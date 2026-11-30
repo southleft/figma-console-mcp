@@ -513,16 +513,17 @@ describe("fourth review fixes", () => {
 	it("checks the file by its own variables too, for a plugin that can't report its key", async () => {
 		let code = "";
 		const wrong = { executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { wrongFile: true, fileKey: null } }) };
-		await expect(fetchLibraryVariables(wrong as any, ["x"], undefined, { anchors: ["VariableID:1:1"] })).rejects.toThrow(/different Figma file/);
-		expect(code).toMatch(/const anchors = \["VariableID:1:1"\]/);
-		expect(code).toMatch(/if \(!found\.some\(\(v\) => v && !v\.remote\)\) return \{ wrongFile: true/);
+		await expect(fetchLibraryVariables(wrong as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "color/bg" }] })).rejects.toThrow(/different Figma file/);
+		expect(code).toMatch(/const anchors = \[\{"id":"VariableID:1:1","name":"color\/bg"\}\]/);
+		// Local IDs are per-file counters: the name must match too.
+		expect(code).toMatch(/v && !v\.remote && v\.name === anchors\[i\]\.name\)\) return \{ wrongFile: true/);
 	});
 
 	it("resolveLibraryAliases passes some of the payload's own variables as anchors", async () => {
-		let got: string[] = [];
+		let got: any[] = [];
 		await resolveLibraryAliases(local, async (_ids, anchors) => ((got = anchors), library));
 		expect(got.length).toBeGreaterThan(0);
-		expect(got.every((id) => local.variables.some((v) => v.id === id))).toBe(true);
+		expect(got.every((a: any) => local.variables.some((v) => v.id === a.id && v.name === a.name))).toBe(true);
 	});
 });
 
@@ -1001,6 +1002,56 @@ describe("Style Dictionary's written mode", () => {
 		// t is written from Brand (the primary across all sets), which is skipped: so is s.
 		expect(json.t).toBeUndefined();
 		expect(JSON.stringify(json)).not.toMatch(/\{t\}/);
+	});
+
+	it("counts skipped values only in the mode it writes", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const d: any = {
+			sets: [
+				{ name: "tt", modes: ["Light", "Dark"], tokens: [tok("t", { Light: { literal: "#FFFFFF" }, Dark: { reference: "{__library:VariableID:gone/1:1}" } })] },
+				{ name: "ss", modes: ["Light", "Dark"], tokens: [tok("s", { Light: { reference: "{tt.t}" }, Dark: { reference: "{tt.t}" } })] },
+			],
+		};
+		// Single-file Style Dictionary writes Light: nothing it writes is skipped.
+		expect(documentForFormat(d, "style-dictionary-v3").unresolved).toBe(0);
+		expect(documentForFormat(d, "css-vars").unresolved).toBe(2);
+	});
+});
+
+// From the twelfth /code-review.
+describe("twelfth review fixes", () => {
+	it("the anchor check runs only when the plugin can't report its file key", async () => {
+		let code = "";
+		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "a" }] });
+		expect(code).toMatch(/if \(anchors\.length && !figma\.fileKey\) \{/);
+	});
+
+	it("anchors are spread across collections", async () => {
+		let got: any[] = [];
+		const payload = {
+			collections: [{ id: "C:1", name: "one", modes: [] }, { id: "C:2", name: "two", modes: [] }],
+			variables: [
+				...Array.from({ length: 12 }, (_, i) => ({ id: `V:1:${i}`, name: `a/${i}`, variableCollectionId: "C:1", valuesByMode: { m: alias("VariableID:lib/1:1") } })),
+				{ id: "V:2:0", name: "b/0", variableCollectionId: "C:2", valuesByMode: { m: 1 } },
+			],
+		};
+		await resolveLibraryAliases(payload, async (_ids, anchors) => ((got = anchors), { collections: [], variables: [], missing: [], truncated: false }));
+		expect(got.length).toBe(10);
+		expect(got.map((a) => a.id)).toContain("V:2:0");
+	});
+
+	it("Tailwind v3 counts skipped values only in each set's primary mode", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const d: any = { sets: [{ name: "theme", modes: ["Light", "Dark"], tokens: [tok("a", { Light: { reference: "{__library:VariableID:x/1:1}" }, Dark: { reference: "{__library:VariableID:x/1:1}" } })] }] };
+		expect(documentForFormat(d, "tailwind-v3").unresolved).toBe(1);
+		expect(documentForFormat(d, "tailwind-v3", { splitByMode: true }).unresolved).toBe(2);
+		expect(documentForFormat(d, "css-vars").unresolved).toBe(2);
+	});
+
+	it("documents of one kind are built once", () => {
+		const d = doc();
+		expect(documentForFormat(d, "scss").doc).toBe(documentForFormat(d, "scss").doc);
+		expect(documentForFormat(d, "css-vars").doc).toBe(documentForFormat(d, "tailwind-v4").doc);
 	});
 });
 
