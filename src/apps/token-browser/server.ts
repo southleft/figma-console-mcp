@@ -60,7 +60,9 @@ export function registerTokenBrowserApp(
 	const readLibraryCached = async (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
 		const cacheKey = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const hit = libraryCache.get(cacheKey);
-		if (hit && Date.now() - hit.at < 5 * 60 * 1000) {
+		// Successful reads last 5 minutes; a failure only 30 seconds, so opening
+		// the plugin or switching to the right file is picked up quickly.
+		if (hit && Date.now() - hit.at < (hit.error ? 30 * 1000 : 5 * 60 * 1000)) {
 			if (hit.error) throw hit.error;
 			return hit.lib!;
 		}

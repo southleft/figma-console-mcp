@@ -10,6 +10,7 @@
  *   - a reference can't be named in the output.
  */
 import type { ComposedColor, Token, TokenValue } from "../types.js";
+import { isOpaqueLibraryRef } from "../alias-resolver.js";
 
 export type ComposedOpacity = { percent: number } | { ref: string };
 
@@ -26,10 +27,7 @@ export type ComposedResult =
   | { kind: "expression"; text: string }
   | { kind: "fallback"; reason: string };
 
-function isLibraryRef(reference: string): boolean {
-  const bare = reference.replace(/^\{|\}$/g, "");
-  return bare.startsWith("__library:") || bare === "unknown";
-}
+const isLibraryRef = isOpaqueLibraryRef;
 
 export function renderComposed(composed: ComposedColor, r: ComposedRenderer): ComposedResult {
   if (composed.colorOpaque === false) {

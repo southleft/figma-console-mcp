@@ -112,5 +112,7 @@ export {
   documentForFormat,
   needsLibraryContext,
   isOpaqueLibraryRef,
+  libraryTokenEdits,
+  skipReferencesToUnresolved,
   type LibrarySummary,
 } from "./library-variables.js";

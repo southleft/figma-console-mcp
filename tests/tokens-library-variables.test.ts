@@ -13,6 +13,7 @@ import {
 	fetchLibraryVariables,
 	needsLibraryContext,
 	isOpaqueLibraryRef,
+	libraryTokenEdits,
 	format,
 	inlineLibraryReferences,
 	unknownAliasIds,
@@ -489,5 +490,85 @@ describe("fourth review fixes", () => {
 		await expect(fetchLibraryVariables(ran("OTHER") as any, ["x"], undefined, { expectFileKey: "MINE" })).rejects.toThrow(/different file/);
 		await expect(fetchLibraryVariables(ran("MINE") as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
 		await expect(fetchLibraryVariables(ran(null) as any, ["x"], undefined, { expectFileKey: "MINE" })).resolves.toBeTruthy();
+	});
+});
+
+// From the fifth review and the independent re-review.
+describe("fifth review fixes", () => {
+	// theme/fg/accent → library (aaa unreadable in Light); other/x → theme/fg/accent.
+	const chained = () => {
+		const withAlias = {
+			...local,
+			variables: [...local.variables.filter((v) => v.name !== "x"), { id: "VariableID:9:1", name: "x", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:9:0", valuesByMode: { "9:0": alias("VariableID:1:1") } }],
+		};
+		const lib: LibraryVariables = { ...library, variables: library.variables.filter((v) => v.id !== "VariableID:aaa/1:1"), missing: ["VariableID:aaa/1:1"] };
+		return { withAlias, lib };
+	};
+	const defined = (css: string) => new Set([...css.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((m) => m[1]));
+	const used = (css: string) => [...css.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]);
+
+	it("a token that aliases a skipped token is skipped too, in every format", () => {
+		const { withAlias, lib } = chained();
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(withAlias, lib), {}).document;
+		const { doc: out, unresolved } = documentForFormat(d, "css-vars");
+		expect(unresolved).toBeGreaterThanOrEqual(1); // x, skipped because its target is
+		const css = format(out, { target: { format: "css-vars" } }).files[0].content;
+		expect(used(css).filter((u) => !defined(css).has(u))).toEqual([]);
+		const scss = format(documentForFormat(d, "scss").doc, { target: { format: "scss" } }).files[0].content;
+		expect(scss).not.toMatch(/\$x: \$fg-accent;/);
+		const sd = format(documentForFormat(d, "style-dictionary-v3").doc, { target: { format: "style-dictionary-v3" } }).files[0].content;
+		expect(sd).not.toMatch(/"\{fg\.accent\}"/);
+	});
+
+	it("does the same for a 'skip' export (no library sets at all)", () => {
+		const { withAlias } = chained();
+		const d = convertFigmaVariablesToDocument(withAlias, {}).document;
+		const css = format(documentForFormat(d, "css-vars").doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(used(css).filter((u) => !defined(css).has(u))).toEqual([]);
+	});
+
+	it("leaves files without library references byte-identical", () => {
+		const plain = { ...local, variables: local.variables.map((v) => ({ ...v, valuesByMode: Object.fromEntries(Object.keys(v.valuesByMode).map((m) => [m, hex(0.1, 0.2, 0.3)])) })) };
+		const d = convertFigmaVariablesToDocument(plain, {}).document;
+		expect(documentForFormat(d, "css-vars").doc).toBe(d);
+	});
+
+	it("DTCG split by collection is self-contained: the theme file imported alone plans nothing", () => {
+		const figmaDoc = doc();
+		const out = documentForFormat(figmaDoc, "dtcg", { splitByCollection: true }).doc;
+		const files = format(out, { target: { format: "dtcg", splitByCollection: true } }).files;
+		const themeFile = files.find((f) => /theme/i.test(f.path))!;
+		expect(themeFile.content).not.toMatch(/"\{base-color-/);
+		const code = parseDtcg({ payload: themeFile.content, sourcePath: themeFile.path }).document;
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(code, figmaDoc)));
+		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
+	});
+
+	it("DTCG split with resolveAliases gets the values", () => {
+		const out = documentForFormat(doc(), "dtcg", { splitByMode: true, resolveAliases: true }).doc;
+		const all = format(out, { target: { format: "dtcg", splitByMode: true, resolveAliases: true } }).files.map((f) => f.content).join("\n");
+		expect(all).toMatch(/#7E2011/);
+		expect(all).not.toMatch(/__library:VariableID:aaa\/1:1/);
+	});
+
+	it("reports tokens added or changed inside library sets on import", () => {
+		const exported = parseDtcg({ payload: format(doc(), { target: { format: "dtcg" } }).files[0].content }).document;
+		expect(libraryTokenEdits(exported)).toEqual([]);
+		const edited = {
+			...exported,
+			sets: exported.sets.map((s) =>
+				s.meta?.library && s.name.endsWith("(aaaaaa)")
+					? { ...s, tokens: [...s.tokens.map((t) => (t.path.join(".") === "coral.8" ? { ...t, values: { default: { literal: "#123456" } } } : t)), { path: ["new"], type: "color", values: { default: { literal: "#000000" } } } as any] }
+					: s,
+			),
+		};
+		expect(libraryTokenEdits(edited).sort()).toEqual(["base/color (aaaaaa)/coral/8", "base/color (aaaaaa)/new"]);
+	});
+
+	it("the library walk reports non-remote and truncated variables as missing", async () => {
+		let code = "";
+		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
+		expect(code).toMatch(/if \(!v \|\| !v\.remote\) \{ missing\.push/);
+		expect(code).toMatch(/missing\.push\(\.\.\.level\.slice\(keep\)\)/);
 	});
 });

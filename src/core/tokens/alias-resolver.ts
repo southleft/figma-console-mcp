@@ -235,6 +235,16 @@ export function resolveReference(
  * (unresolvable / cycle) into `null` rather than throwing; formatters can
  * then emit a comment or skip the token instead of failing the whole export.
  */
+/**
+ * The opaque forms a reference takes when its target is a library variable
+ * that wasn't read: `{__library:<variableId>}`, or `{unknown}` without an ID.
+ */
+export function isOpaqueLibraryRef(reference: string | undefined): boolean {
+  if (!reference) return false;
+  const bare = reference.replace(/^\{|\}$/g, "");
+  return bare.startsWith("__library:") || bare === "unknown";
+}
+
 export function resolveAliasChain(
   value: TokenValue,
   mode: string,
@@ -243,8 +253,7 @@ export function resolveAliasChain(
   if (!value.reference) return value;
 
   // Cross-library aliases are not resolvable — formatters should skip with a comment.
-  const bare = value.reference.replace(/^\{|\}$/g, "");
-  if (bare.startsWith("__library:") || bare === "unknown") return null;
+  if (isOpaqueLibraryRef(value.reference)) return null;
 
   try {
     const resolved = resolveReference(value.reference, mode, index);

@@ -16,7 +16,8 @@
  *     without the library tokens themselves.
  */
 import type { IFigmaConnector } from "../figma-connector.js";
-import { buildTokenLookup, slugifySetName } from "./alias-resolver.js";
+import { buildTokenLookup, isOpaqueLibraryRef, slugifySetName } from "./alias-resolver.js";
+import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "./types.js";
 
@@ -82,11 +83,13 @@ const targetsOf = (val) => {
 	return [];
 };
 while (level.length) {
-	if (variables.length + level.length > ${limit}) { level = level.slice(0, Math.max(0, ${limit} - variables.length)); truncated = true; }
+	if (variables.length + level.length > ${limit}) { const keep = Math.max(0, ${limit} - variables.length); missing.push(...level.slice(keep)); level = level.slice(0, keep); truncated = true; }
 	const found = await Promise.all(level.map((id) => figma.variables.getVariableByIdAsync(id).catch(() => null)));
 	const next = [];
 	found.forEach((v, i) => {
-		if (!v) { missing.push(level[i]); return; }
+		// Not found, or not actually from another library (a local variable the
+		// caller's snapshot didn't have): neither can be included as a library token.
+		if (!v || !v.remote) { missing.push(level[i]); return; }
 		const valuesByMode = {};
 		for (const [modeId, val] of Object.entries(v.valuesByMode)) {
 			valuesByMode[modeId] = val;
@@ -201,12 +204,7 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 	return out;
 }
 
-/** The opaque forms a reference takes when its library variable couldn't be read: `{__library:<id>}` or `{unknown}`. */
-export function isOpaqueLibraryRef(reference: string | undefined): boolean {
-	if (!reference) return false;
-	const bare = reference.replace(/^\{|\}$/g, "");
-	return bare.startsWith("__library:") || bare === "unknown";
-}
+export { isOpaqueLibraryRef };
 
 export function isLibrarySet(set: TokenSet): boolean {
 	return !!set.meta?.library;
@@ -456,11 +454,95 @@ export function canonicalizeLibraryReferences(doc: TokenDocument, context?: Toke
 export function documentForFormat(
 	doc: TokenDocument,
 	format: string,
-	opts: { splitByMode?: boolean } = {},
+	opts: { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean } = {},
 ): { doc: TokenDocument; unresolved: number } {
-	if (format === "dtcg") return { doc: opts.splitByMode ? withoutLibrarySets(canonicalizeLibraryReferences(doc)) : doc, unresolved: 0 };
+	const split = opts.splitByMode || opts.splitByCollection;
+	if (format === "dtcg" && !split) return { doc, unresolved: 0 };
+	// Split DTCG: each file must stand on its own (a theme file imported
+	// alone, or a per-mode file that can't hold a library's own modes), so
+	// library references take the self-contained {__library:<id>} form —
+	// or, with resolveAliases, their values.
+	if (format === "dtcg" && !opts.resolveAliases) {
+		return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
+	}
 	const { doc: inlined, unresolved } = inlineLibraryReferences(doc);
-	return { doc: inlined, unresolved };
+	const { doc: closed, skipped } = skipReferencesToUnresolved(inlined);
+	return { doc: closed, unresolved: unresolved + skipped };
+}
+
+/**
+ * A token whose alias chain ends at an unresolvable library reference can't
+ * be written either: its target is skipped. Give it the same opaque form, so
+ * formatters skip it with a comment instead of emitting a reference
+ * (var(--x), $x, {x}) to a token the output doesn't define. Applies to
+ * files without library sets too ("skip" exports, failed reads).
+ */
+export function skipReferencesToUnresolved(doc: TokenDocument): { doc: TokenDocument; skipped: number } {
+	const lookup = buildTokenLookup(doc);
+	const endsOpaque = (reference: string, mode: string): string | null => {
+		let ref = reference;
+		const seen = new Set<string>();
+		for (let hop = 0; hop < 64; hop++) {
+			if (isOpaqueLibraryRef(ref)) return ref;
+			const key = ref.replace(/^\{|\}$/g, "");
+			if (seen.has(key)) return null;
+			seen.add(key);
+			const e = lookup.get(key);
+			if (!e) return null;
+			const vals = Object.values(e.token.values);
+			let v = e.token.values[mode] ?? (vals.length === 1 ? vals[0] : undefined);
+			if (!v) {
+				// No matching mode (an alias across collections with different
+				// modes): the output references the target in every mode, so if
+				// any of its modes is skipped, so is this reference.
+				for (const [m, other] of Object.entries(e.token.values)) {
+					const r = other.reference ?? (other.composed && other.literal === undefined ? [other.composed.color, other.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined)).find((x) => isOpaqueLibraryRef(x)) : undefined);
+					if (r && isOpaqueLibraryRef(r)) return r;
+					if (other.reference) {
+						const deeper = endsOpaque(other.reference, m);
+						if (deeper) return deeper;
+					}
+				}
+				return null;
+			}
+			if (v.composed) {
+				const parts = [v.composed.color, v.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined));
+				const opaque = parts.find((r) => isOpaqueLibraryRef(r));
+				if (opaque && v.literal === undefined) return opaque;
+				return null;
+			}
+			if (!v.reference) return null;
+			ref = v.reference;
+		}
+		return null;
+	};
+	let skipped = 0;
+	const sets = doc.sets.map((set) => ({
+		...set,
+		tokens: set.tokens.map((token) => {
+			let changed = false;
+			const values: Record<string, TokenValue> = {};
+			for (const [mode, value] of Object.entries(token.values)) {
+				let next = value;
+				const refs = value.composed
+					? [value.composed.color, value.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined))
+					: [value.reference];
+				for (const r of refs) {
+					if (!r || isOpaqueLibraryRef(r)) continue;
+					const opaque = endsOpaque(r, mode);
+					if (opaque) {
+						next = { reference: opaque };
+						skipped++;
+						break;
+					}
+				}
+				if (next !== value) changed = true;
+				values[mode] = next;
+			}
+			return changed ? { ...token, values } : token;
+		}),
+	}));
+	return skipped ? { doc: { ...doc, sets }, skipped } : { doc, skipped: 0 };
 }
 
 /** Counts for a library read, for callers that report it (the Token Browser's toast). */
@@ -484,15 +566,14 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	payload: P,
 	read: (ids: string[]) => Promise<LibraryVariables>,
 	opts: { collectionIds?: string[] } = {},
-): Promise<{ payload: P; warnings: string[]; failed: boolean; summary: LibrarySummary }> {
+): Promise<{ payload: P; warnings: string[]; summary: LibrarySummary }> {
 	const ids = unknownAliasIds(payload, opts.collectionIds);
-	if (ids.length === 0) return { payload, warnings: [], failed: false, summary: { referenced: 0, included: 0, missing: 0, failed: false } };
+	if (ids.length === 0) return { payload, warnings: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
 	try {
 		const lib = await read(ids);
 		return {
 			payload: withLibraryVariables(payload, lib),
 			warnings: describeLibraryFetch(lib),
-			failed: false,
 			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.length, failed: false },
 		};
 	} catch (err) {
@@ -502,7 +583,6 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 			warnings: [
 				`${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`,
 			],
-			failed: true,
 		};
 	}
 }
@@ -532,4 +612,31 @@ export function needsLibraryContext(doc: TokenDocument): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * Tokens in a token file's library sets that were added or changed after
+ * export: no recorded library variable ID, or a value that differs from the
+ * value recorded when it was exported (lastSyncedValue). Import never writes
+ * library sets, so these are reported, not applied.
+ */
+export function libraryTokenEdits(doc: TokenDocument): string[] {
+	const out: string[] = [];
+	for (const set of doc.sets) {
+		if (!isLibrarySet(set)) continue;
+		for (const token of set.tokens) {
+			const mcp = token.extensions?.["figma-console-mcp"] as Record<string, any> | undefined;
+			const synced = mcp?.lastSyncedValue as Record<string, TokenValue> | undefined;
+			const changed =
+				typeof mcp?.variableId !== "string" ||
+				(synced !== undefined &&
+					Object.entries(token.values).some(
+						([mode, v]) =>
+							JSON.stringify(canonicalizeTokenValueForComparison(v)) !==
+							JSON.stringify(canonicalizeTokenValueForComparison(synced[mode])),
+					));
+			if (changed) out.push(`${set.name}/${token.path.join("/")}`);
+		}
+	}
+	return out;
 }

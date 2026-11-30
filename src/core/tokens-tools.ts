@@ -55,6 +55,7 @@ import {
 	canonicalizeLibraryReferences,
 	documentForFormat,
 	fetchLibraryVariables,
+	libraryTokenEdits,
 	needsLibraryContext,
 	resolveLibraryAliases,
 	withoutLibrarySets,
@@ -367,11 +368,25 @@ async function handleExport(
 	// 3d. Variables from other libraries that the exported collections alias
 	//     into: read them so references resolve (library-variables.ts). After
 	//     the checks above, so a request that's about to fail doesn't wait on it.
+	//     Skipped when no output would use them: split DTCG without
+	//     resolveAliases writes the self-contained {__library:<id>} form, which
+	//     the converter produces without reading anything.
 	const libraryWarnings: string[] = [];
-	if (args.libraryTokens !== "skip") {
-		const lib = await resolveLibraryAliases(payload, (ids) => fetchLibraryVariables(connector, ids, fileKey), {
-			collectionIds: args.collectionIds,
-		});
+	const plannedTargets = resolveOutputTargets(loaded?.config ?? null, args.format);
+	const usesLibraryValues = plannedTargets.some(
+		(t) =>
+			t.format !== "dtcg" ||
+			!((args.splitByMode ?? t.splitByMode) || (args.splitByCollection ?? t.splitByCollection)) ||
+			(args.resolveAliases ?? t.resolveAliases) === true,
+	);
+	if (args.libraryTokens !== "skip" && usesLibraryValues) {
+		const lib = await resolveLibraryAliases(
+			payload,
+			// The read must run in the file the variables came from: refused if the
+			// active file changed in between (fileKey routes it when the config pins one).
+			(ids) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: sourceFileKey ?? undefined }),
+			{ collectionIds: args.collectionIds },
+		);
 		payload = lib.payload;
 		libraryWarnings.push(...lib.warnings);
 	}
@@ -406,21 +421,25 @@ async function handleExport(
 	// Single-file DTCG carries library collections as flagged sets, DTCG split
 	// per mode keeps opaque library references, and every other format gets
 	// the referenced values written in place (library-variables.ts).
-	const docsByKind = new Map<string, typeof document>();
-	const documentFor = (format: string, splitByMode?: boolean): typeof document => {
-		const kind = format === "dtcg" ? (splitByMode ? "dtcg-split" : "dtcg") : "values";
-		let d = docsByKind.get(kind);
-		if (!d) {
-			const r = documentForFormat(document, format, { splitByMode });
-			d = r.doc;
-			docsByKind.set(kind, d);
-			if (r.unresolved > 0) {
-				allWarnings.push(
-					`${r.unresolved} value${r.unresolved === 1 ? "" : "s"} referencing other libraries couldn't be resolved, so ${r.unresolved === 1 ? "its token was" : "those tokens were"} skipped in the ${format} output (see the per-token notes).`,
-				);
-			}
+	const docsByKind = new Map<string, { doc: typeof document; unresolved: number }>();
+	const documentFor = (
+		format: string,
+		o: { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean },
+	): typeof document => {
+		const split = !!(o.splitByMode || o.splitByCollection);
+		const kind = format === "dtcg" ? (!split ? "dtcg" : o.resolveAliases ? "values" : "dtcg-split") : "values";
+		let r = docsByKind.get(kind);
+		if (!r) {
+			r = documentForFormat(document, format, o);
+			docsByKind.set(kind, r);
 		}
-		return d;
+		// Said once per output format that skips something.
+		if (r.unresolved > 0) {
+			allWarnings.push(
+				`${r.unresolved} token value${r.unresolved === 1 ? "" : "s"} (counting each mode) referencing other libraries couldn't be resolved and ${r.unresolved === 1 ? "is" : "are"} skipped in the ${format} output; see the comments in the file.`,
+			);
+		}
+		return r.doc;
 	};
 	if (
 		args.scope === "collection" &&
@@ -433,7 +452,13 @@ async function handleExport(
 
 	for (const target of targets) {
 		try {
-			const result = formatTokenDocument(documentFor(target.format, args.splitByMode ?? target.splitByMode), {
+			const result = formatTokenDocument(
+				documentFor(target.format, {
+					splitByMode: args.splitByMode ?? target.splitByMode,
+					splitByCollection: args.splitByCollection ?? target.splitByCollection,
+					resolveAliases: args.resolveAliases ?? target.resolveAliases,
+				}),
+				{
 				target: {
 					...target,
 					splitByMode: args.splitByMode ?? target.splitByMode,
@@ -721,9 +746,7 @@ async function handleImport(
 	// Figma variable as "removed in code" and, under replace, delete them all.
 	// Library sets are references, not import targets: a file holding only
 	// library tokens imports nothing, so it's refused like an empty one.
-	const parsedTokenCount = merged.sets
-		.filter((set) => !set.meta?.library)
-		.reduce((n, set) => n + set.tokens.length, 0);
+	const parsedTokenCount = withoutLibrarySets(merged).sets.reduce((n, set) => n + set.tokens.length, 0);
 	if (parsedTokenCount === 0) {
 		throw new Error(
 			`[figma-console-mcp] Nothing was imported or changed: ${inputFiles.length} input file(s) produced 0 tokens. ` +
@@ -756,7 +779,10 @@ async function handleImport(
 	// files written by export carry what they need (see needsLibraryContext).
 	let figmaPayloadForDoc = figmaPayload;
 	if (needsLibraryContext(merged)) {
-		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) => fetchLibraryVariables(connector, ids, fileKey));
+		const liveKey = (typeof variableData?.fileKey === "string" && variableData.fileKey) || fileKey;
+		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids) =>
+			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined }),
+		);
 		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
 		figmaPayloadForDoc = figmaLib.payload;
 	}
@@ -768,6 +794,14 @@ async function handleImport(
 	// at, however the file wrote them (a library set path, a differently
 	// tagged path from a scoped export, or the opaque form older exports use).
 	const codeDoc = canonicalizeLibraryReferences(merged, figmaDoc);
+	// Library sets are read-only references: edits to them can't be imported
+	// here. Say so instead of dropping them silently.
+	const editedLibraryTokens = libraryTokenEdits(merged);
+	if (editedLibraryTokens.length > 0) {
+		parseWarnings.push(
+			`${editedLibraryTokens.length} token${editedLibraryTokens.length === 1 ? "" : "s"} in library sets (variables from other libraries) ${editedLibraryTokens.length === 1 ? "was" : "were"} added or changed in the file and ${editedLibraryTokens.length === 1 ? "is" : "are"} not imported: ${editedLibraryTokens.slice(0, 5).join(", ")}${editedLibraryTokens.length > 5 ? ", …" : ""}. Change ${editedLibraryTokens.length === 1 ? "it" : "them"} in ${editedLibraryTokens.length === 1 ? "its" : "their"} own library file.`,
+		);
+	}
 	// Everything after this point works on LOCAL sets only. References into
 	// libraries are in the {__library:<id>} form, which the alias resolver
 	// maps straight to the library variable; keeping library sets in its
