@@ -76,7 +76,6 @@ import {
 	opaqueLibraryId,
 	bareReference,
 	resolveOutputTargets,
-	slugifySetName,
 	stripRawColorFromValues,
 	type TokenDocument,
 } from "./tokens/index.js";
@@ -388,6 +387,9 @@ async function handleExport(
 		resolveAliases: args.resolveAliases ?? t.resolveAliases,
 	});
 	const usesLibraryValues = targets.some((t) => formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split");
+	// Split DTCG is written from the variables as read, without the library
+	// read, so its files don't change with which other targets an export has.
+	const payloadWithoutLibrary = payload;
 	if (args.libraryTokens !== "skip" && usesLibraryValues) {
 		const lib = await resolveLibraryAliases(
 			payload,
@@ -401,7 +403,7 @@ async function handleExport(
 	}
 
 	// 4. Convert to canonical TokenDocument.
-	const { document, warnings } = convertFigmaVariablesToDocument(payload, {
+	const convertOptions = {
 		// The file the data was ACTUALLY read from — stamped into DTCG output so a
 		// later export from a different Figma file can be recognized and refused.
 		figmaFileKey: sourceFileKey ?? undefined,
@@ -409,7 +411,13 @@ async function handleExport(
 		modes: args.modes,
 		stripPrefix: args.prefix,
 		mcpVersion: MCP_VERSION,
-	});
+	};
+	const { document, warnings } = convertFigmaVariablesToDocument(payload, convertOptions);
+	let documentWithoutLibrary: TokenDocument | undefined;
+	const splitDtcgDocument = () =>
+		payload === payloadWithoutLibrary
+			? document
+			: (documentWithoutLibrary ??= convertFigmaVariablesToDocument(payloadWithoutLibrary, convertOptions).document);
 
 	// 5. Format the document for each target.
 	const allFiles: Array<{
@@ -432,7 +440,11 @@ async function handleExport(
 		format: string,
 		o: FormatDocumentOptions,
 	): typeof document => {
-		const r = documentForFormat(document, format, o);
+		const r = documentForFormat(
+			formatDocumentKind(format, o) === "dtcg-split" ? splitDtcgDocument() : document,
+			format,
+			o,
+		);
 		// Said once per output format that skips something (two targets of the
 		// same format, e.g. different output dirs, say it once).
 		if (r.unresolved > 0) {
@@ -777,16 +789,10 @@ async function handleImport(
 	let figmaDoc = convertFigma(figmaPayload);
 	if (needsLibraryContext(merged, figmaDoc)) {
 		const liveKey = (typeof variableData?.fileKey === "string" && variableData.fileKey) || fileKey;
-		// Only the collections the token files cover are compared, so only
-		// their aliases (and the chains they lead through) need the read.
-		const covered = new Set(withoutLibrarySets(merged).sets.map((s) => slugifySetName(s.name)));
-		const coveredIds = figmaPayload.collections
-			.filter((c: { name: string }) => covered.has(slugifySetName(c.name)))
-			.map((c: { id: string }) => c.id);
-		const figmaLib = await resolveLibraryAliases(
-			figmaPayload,
-			(ids, anchors) => fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined, anchors }),
-			coveredIds.length > 0 ? { collectionIds: coveredIds } : {},
+		// Every collection's aliases: a token file can point at a library
+		// variable that only a collection it doesn't hold aliases.
+		const figmaLib = await resolveLibraryAliases(figmaPayload, (ids, anchors) =>
+			fetchLibraryVariables(connector, ids, fileKey, { expectFileKey: liveKey || undefined, anchors }),
 		);
 		parseWarnings.push(...figmaLib.warnings.filter((w) => !w.startsWith("Included ")));
 		if (figmaLib.payload !== figmaPayload) figmaDoc = convertFigma(figmaLib.payload);

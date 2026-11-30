@@ -172,10 +172,18 @@ export function convertFigmaVariablesToDocument(
     ? payload.collections.filter((c) => opts.collectionIds!.includes(c.id) || c.library)
     : payload.collections;
 
+  // Variables per collection in one pass (library reads add thousands of
+  // variables across many collections).
+  const variablesByCollection = new Map<string, FigmaVariable[]>();
+  for (const v of payload.variables) {
+    const list = variablesByCollection.get(v.variableCollectionId);
+    if (list) list.push(v);
+    else variablesByCollection.set(v.variableCollectionId, [v]);
+  }
   const sets: TokenSet[] = wantedCollections.map((collection) =>
     convertCollection(
       collection,
-      payload.variables,
+      variablesByCollection.get(collection.id) ?? [],
       variableById,
       collectionNameById,
       opts,

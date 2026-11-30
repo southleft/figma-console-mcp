@@ -119,14 +119,14 @@ export function unknownAliasIds(
  * a local variable there with the same name (local IDs are per-file
  * counters, so an ID alone can exist elsewhere).
  */
-function libraryScript(ids: string[], limit: number, anchors: Anchor[] = []): string {
+function libraryScript(ids: string[], limit: number, anchors: Anchor[] = [], expectFileKey?: string): string {
 	// Each level of the walk is read in parallel; levels follow alias chains.
 	return `
 const anchors = ${JSON.stringify(anchors)};
-// Only needed when the plugin can't report its file key (the caller checks
-// the key): anchors come from the caller's variables, which may be a stale
-// snapshot, so they're the fallback, not the first check.
-if (anchors.length && !figma.fileKey) {
+// Only when the file key can't be compared (the plugin reports none, or the
+// caller doesn't know the expected one): anchors come from the caller's
+// variables, which may be a stale snapshot, so they're the fallback.
+if (anchors.length && !(${JSON.stringify(expectFileKey ?? null)} && figma.fileKey)) {
 	const found = await Promise.all(anchors.map((a) => figma.variables.getVariableByIdAsync(a.id).catch(() => null)));
 	if (!found.some((v, i) => v && !v.remote && v.name === anchors[i].name)) return { wrongFile: true, fileKey: figma.fileKey || null };
 }
@@ -193,7 +193,7 @@ export async function fetchLibraryVariables(
 	opts: { expectFileKey?: string; anchors?: Anchor[] } = {},
 ): Promise<LibraryVariables> {
 	if (ids.length === 0) return { collections: [], variables: [], missing: [], truncated: false };
-	const res = await connector.executeCodeViaUI(libraryScript(ids, LIBRARY_VARIABLE_LIMIT, opts.anchors), 60000, fileKey);
+	const res = await connector.executeCodeViaUI(libraryScript(ids, LIBRARY_VARIABLE_LIMIT, opts.anchors, opts.expectFileKey), 60000, fileKey);
 	const out = res?.result;
 	// Variable IDs only mean something in the file that references them. The
 	// script checks, in the same call so a file switch can't slip in, that
@@ -337,7 +337,8 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 			return { literal: r.literal, ...(r.rawColor ? { rawColor: r.rawColor } : {}) };
 		}
 		unresolved++;
-		return { reference: lib.sentinel(reference) };
+		// Name the variable the chain broke at, not the first one it reached.
+		return { reference: lib.brokenAt(reference, mode) };
 	};
 	const sets = doc.sets.filter((s) => !isLibrarySet(s)).map((set) => ({
 		...set,
@@ -364,7 +365,7 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						if ((colorRef && !color) || (opacityRef && typeof opacity?.literal !== "number")) {
 							// Writing the color without its opacity would be wrong: skip it.
 							unresolved++;
-							next = { reference: lib.sentinel(colorRef && !color ? colorRef : opacityRef!) };
+							next = { reference: lib.brokenAt(colorRef && !color ? colorRef : opacityRef!, mode) };
 						} else {
 							inlined++;
 							const { reference: _fallbackRef, ...rest } = value;
@@ -431,8 +432,12 @@ function libraryContext(doc: TokenDocument) {
 		const e = entry(reference);
 		return !!e && librarySetNames.has(e.setName);
 	};
-	const resolve = (reference: string, startMode: string): TokenValue | null => {
+	// The value a reference resolves to, or what stopped it: the opaque
+	// reference the chain ran into, else the last token it reached.
+	const walk = (reference: string, startMode: string): { value: TokenValue } | { brokenAt: string } => {
 		let ref = reference;
+		let last = reference;
+		const fail = () => ({ brokenAt: isOpaqueLibraryRef(ref) ? ref : sentinel(last) });
 		// Each hop continues in the mode chosen for the previous one, as the
 		// converter resolves composed colors (figma-converter.ts), so a plain
 		// alias and a composed color over the same chain agree.
@@ -440,10 +445,11 @@ function libraryContext(doc: TokenDocument) {
 		const seen = new Set<string>();
 		for (let hop = 0; hop < 64; hop++) {
 			const key = bareReference(ref);
-			if (seen.has(key)) return null;
+			if (seen.has(key)) return fail();
 			seen.add(key);
 			const e = lookup.get(key);
-			if (!e) return null;
+			if (!e) return fail();
+			last = ref;
 			const modes = setModes.get(e.setName) ?? [];
 			const picked =
 				(e.token.values[mode] !== undefined ? mode : undefined) ??
@@ -451,26 +457,38 @@ function libraryContext(doc: TokenDocument) {
 				(modes[0] !== undefined && e.token.values[modes[0]] !== undefined ? modes[0] : undefined) ??
 				Object.keys(e.token.values)[0];
 			const v = picked !== undefined ? e.token.values[picked] : undefined;
-			if (!v) return null;
+			if (!v) return fail();
 			mode = picked!;
 			// A composed color (color at an opacity) renders as its literal; one
 			// the converter couldn't resolve carries no literal and a reference
 			// to just its color part, which would drop the opacity.
-			if (v.composed) return v.literal === undefined ? null : { literal: v.literal, ...(v.rawColor ? { rawColor: v.rawColor } : {}) };
+			if (v.composed) {
+				if (v.literal !== undefined) return { value: { literal: v.literal, ...(v.rawColor ? { rawColor: v.rawColor } : {}) } };
+				return { brokenAt: opaquePart(v.composed) ?? sentinel(last) };
+			}
 			if (v.reference) {
 				ref = v.reference;
 				continue;
 			}
-			return v.literal === undefined ? null : v;
+			return v.literal === undefined ? fail() : { value: v };
 		}
-		return null;
+		return fail();
+	};
+	const resolve = (reference: string, mode: string): TokenValue | null => {
+		const r = walk(reference, mode);
+		return "value" in r ? r.value : null;
+	};
+	/** The opaque reference naming what a reference couldn't be resolved through. */
+	const brokenAt = (reference: string, mode: string): string => {
+		const r = walk(reference, mode);
+		return "brokenAt" in r ? r.brokenAt : sentinel(reference);
 	};
 	const sentinel = (reference: string): string => {
 		const id = entry(reference)?.token.extensions?.[FIGMA_MCP_EXTENSION_KEY]?.variableId;
 		return typeof id === "string" ? `{__library:${id}}` : "{unknown}";
 	};
 	const exists = (reference: string): boolean => !!entry(reference);
-	return { isLibraryRef, resolve, sentinel, exists };
+	return { isLibraryRef, resolve, brokenAt, sentinel, exists };
 }
 
 /**
@@ -612,16 +630,15 @@ const documentsByKind = new WeakMap<TokenDocument, Map<string, TokenDocument>>()
 /**
  * For a format that writes one mode per token, that mode; undefined when
  * every mode is written. Single-file Style Dictionary picks one across all
- * sets; Tailwind v3 writes each set's primary mode (split by mode, every
- * file writes its own, so all of them count).
+ * sets (split by mode, each file writes its own, so all count); Tailwind v3
+ * writes each set's primary mode and has no per-mode split.
  */
 function writtenModeOf(
 	format: string,
 	opts: FormatDocumentOptions,
 	doc: TokenDocument,
 ): ((setName: string, token: Token) => string | undefined) | undefined {
-	if (opts.splitByMode) return undefined;
-	if (format === "style-dictionary-v3" && !opts.splitByCollection) return styleDictionaryWrittenMode(doc);
+	// Tailwind v3 writes each set's primary mode, split or not.
 	if (format === "tailwind-v3") {
 		const primaryBySet = new Map(doc.sets.map((s) => [s.name, s.modes.length ? pickPrimaryMode(s.modes) : undefined]));
 		return (setName, token) => {
@@ -629,6 +646,8 @@ function writtenModeOf(
 			return m !== undefined && token.values[m] ? m : undefined;
 		};
 	}
+	if (opts.splitByMode) return undefined;
+	if (format === "style-dictionary-v3" && !opts.splitByCollection) return styleDictionaryWrittenMode(doc);
 	return undefined;
 }
 
@@ -678,7 +697,8 @@ export function formatDocumentKind(
 	// Style Dictionary in one file writes each token's value in one mode,
 	// chosen across every set's modes together (style-dictionary-v3.ts).
 	if (format === "style-dictionary-v3" && !opts.splitByMode && !opts.splitByCollection) return "values:written";
-	return primaryModeMatters(format) ? "values:primary" : "values:mode";
+	// Split by mode, each file holds one mode and references within it.
+	return primaryModeMatters(format) && !opts.splitByMode ? "values:primary" : "values:mode";
 }
 
 /**
@@ -893,6 +913,9 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	}
 }
 
+/** A reference path into a library set, whose name ends in its key tag ("name (a1b2c3)" → "name-a1b2c3"). */
+const LIBRARY_SET_PATH = /^[^.]*-[0-9a-f]{6,}(\.|$)/i;
+
 /**
  * Whether import needs Figma's library variables to compare this token file:
  * is there a reference the file can't map to a library variable ID on its
@@ -910,7 +933,11 @@ export function needsLibraryContext(doc: TokenDocument, local?: TokenDocument): 
 	const localLookup = local ? buildTokenLookup(local) : null;
 	const needs = (reference: string | undefined): boolean => {
 		if (!reference || isOpaqueLibraryRef(reference)) return false;
-		if (!lib.exists(reference)) return !localLookup?.has(bareReference(reference));
+		// A reference that resolves nowhere: a library reference only if it
+		// points into a tagged library set ("palette-light-a1b2c3.blue.500"),
+		// as export always names them; anything else (a typo, a local
+		// collection outside the file) can't be mapped by reading libraries.
+		if (!lib.exists(reference)) return LIBRARY_SET_PATH.test(bareReference(reference)) && !localLookup?.has(bareReference(reference));
 		return lib.isLibraryRef(reference) && lib.sentinel(reference) === "{unknown}";
 	};
 	for (const set of doc.sets) {

@@ -204,7 +204,7 @@ describe("review fixes", () => {
 		expect(unresolved).toBe(1);
 		const css = format(inlined, { target: { format: "css-vars" } }).files[0].content;
 		expect(css).toMatch(/--fg-accent: #7E2011;/); // Light → the library's Default mode
-		expect(css).toMatch(/fg-muted: skipped — cross-library alias to VariableID:aaa\/1:2/);
+		expect(css).toMatch(/fg-muted: skipped — cross-library alias to VariableID:aaa\/1:3/ /* the variable the chain broke at */);
 		expect(css).not.toMatch(/var\(--gray/);
 	});
 
@@ -435,8 +435,11 @@ describe("final review fixes", () => {
 		expect(needsLibraryContext(convertFigmaVariablesToDocument(local, {}).document)).toBe(false); // opaque form
 		// A reference that resolves nowhere in the file (a split file imported
 		// alone): only the library read can tell whether it names a library token.
-		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
+		const orphan: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-aaaaaa.coral.8}" } })] }] };
 		expect(needsLibraryContext(orphan)).toBe(true);
+		// An untagged path (a typo, a collection outside the file) can't be a library set's.
+		const typo: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{base-color-zzz.coral.8}" } })] }] };
+		expect(needsLibraryContext(typo)).toBe(false);
 	});
 });
 
@@ -490,8 +493,10 @@ describe("fourth review fixes", () => {
 	it("reads the library for references into library tokens that lost their ID, and for references the file can't map", () => {
 		const mapped: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}" } })] }] };
 		expect(needsLibraryContext(mapped)).toBe(false);
-		const dangling: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{colors.missing}" } })] }] };
+		const dangling: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } }, "VariableID:L/1")]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{palette-a1b2c3.missing}" } })] }] };
 		expect(needsLibraryContext(dangling)).toBe(true);
+		const typo: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{colors.missing}" } })] }] };
+		expect(needsLibraryContext(typo)).toBe(false);
 		const lostId: any = { sets: [libSet("lib", ["default"], [tok("a", { default: { literal: "#000000" } })]), { name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{lib.a}" } })] }] };
 		expect(needsLibraryContext(lostId)).toBe(true);
 	});
@@ -669,8 +674,8 @@ describe("seventh review fixes", () => {
 	});
 
 	it("import skips the library read for references to the Figma file's own variables", () => {
-		const partial: any = { sets: [{ name: "colors", modes: ["Default"], tokens: [tok("gap", { Default: { reference: "{spacing.base}" } })] }] };
-		const figma: any = { sets: [{ name: "spacing", modes: ["Default"], tokens: [{ path: ["base"], type: "dimension", values: { Default: { literal: 4 } } }] }] };
+		const partial: any = { sets: [{ name: "colors", modes: ["Default"], tokens: [tok("gap", { Default: { reference: "{spacing-abcdef.base}" } })] }] };
+		const figma: any = { sets: [{ name: "spacing-abcdef", modes: ["Default"], tokens: [{ path: ["base"], type: "dimension", values: { Default: { literal: 4 } } }] }] };
 		expect(needsLibraryContext(partial)).toBe(true);
 		expect(needsLibraryContext(partial, figma)).toBe(false);
 	});
@@ -1020,12 +1025,6 @@ describe("Style Dictionary's written mode", () => {
 
 // From the twelfth /code-review.
 describe("twelfth review fixes", () => {
-	it("the anchor check runs only when the plugin can't report its file key", async () => {
-		let code = "";
-		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "a" }] });
-		expect(code).toMatch(/if \(anchors\.length && !figma\.fileKey\) \{/);
-	});
-
 	it("anchors are spread across collections", async () => {
 		let got: any[] = [];
 		const payload = {
@@ -1044,7 +1043,7 @@ describe("twelfth review fixes", () => {
 		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
 		const d: any = { sets: [{ name: "theme", modes: ["Light", "Dark"], tokens: [tok("a", { Light: { reference: "{__library:VariableID:x/1:1}" }, Dark: { reference: "{__library:VariableID:x/1:1}" } })] }] };
 		expect(documentForFormat(d, "tailwind-v3").unresolved).toBe(1);
-		expect(documentForFormat(d, "tailwind-v3", { splitByMode: true }).unresolved).toBe(2);
+		expect(documentForFormat(d, "tailwind-v3", { splitByMode: true }).unresolved).toBe(1); // it has no per-mode split
 		expect(documentForFormat(d, "css-vars").unresolved).toBe(2);
 	});
 
@@ -1055,3 +1054,46 @@ describe("twelfth review fixes", () => {
 	});
 });
 
+// From the twelfth independent review.
+describe("thirteenth review fixes", () => {
+	it("SCSS split by mode references the same mode, so it doesn't over-skip", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const d: any = {
+			sets: [
+				{ name: "uu", modes: ["Light", "Dark"], tokens: [tok("u", { Light: { reference: "{__library:VariableID:gone/1:1}" }, Dark: { literal: "#000000" } })] },
+				{ name: "tt", modes: ["Light", "Dark"], tokens: [tok("t", { Light: { literal: "#FFFFFF" }, Dark: { reference: "{uu.u}" } })] },
+			],
+		};
+		expect(formatDocumentKind("scss", { splitByMode: true })).toBe("values:mode");
+		const t = documentForFormat(d, "scss", { splitByMode: true }).doc.sets.find((s: any) => s.name === "tt")!.tokens[0].values;
+		expect(t.Dark.reference).toBe("{uu.u}");
+		// One file: $t's Dark entry references $u, whose primary (Light) is skipped.
+		expect(isOpaqueLibraryRef(documentForFormat(d, "scss").doc.sets.find((s: any) => s.name === "tt")!.tokens[0].values.Dark.reference)).toBe(true);
+	});
+
+	it("the anchor check runs whenever the file key can't be compared", async () => {
+		const run = async (expectFileKey?: string) => {
+			let code = "";
+			await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"], undefined, { anchors: [{ id: "VariableID:1:1", name: "a" }], expectFileKey });
+			return code;
+		};
+		expect(await run()).toMatch(/if \(anchors\.length && !\(null && figma\.fileKey\)\)/);
+		expect(await run("KEY")).toMatch(/if \(anchors\.length && !\("KEY" && figma\.fileKey\)\)/);
+	});
+
+	it("a library chain that breaks at a later hop is skipped naming the variable it broke at", () => {
+		const lib: LibraryVariables = {
+			collections: [{ id: "VariableCollectionId:l/1:0", name: "l", key: "abcdef1", modes: [{ modeId: "a", name: "Default" }], variableIds: [], library: { collectionKey: "abcdef1" } }],
+			variables: [{ id: "VariableID:l/1:1", name: "mid", key: "k", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:l/1:0", valuesByMode: { a: alias("VariableID:gone/2:2") }, remote: true }],
+			missing: ["VariableID:gone/2:2"],
+			truncated: false,
+		};
+		const theme = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] }],
+			variables: [{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:l/1:1") } }],
+		};
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(theme, lib), {}).document;
+		const fg = documentForFormat(d, "css-vars").doc.sets.find((s: any) => s.name === "theme")!.tokens[0].values.Light;
+		expect(fg.reference).toBe("{__library:VariableID:gone/2:2}");
+	});
+});

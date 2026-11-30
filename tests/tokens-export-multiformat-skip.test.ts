@@ -47,3 +47,45 @@ describe("figma_export_tokens with several formats", () => {
 		expect(css).toMatch(/--link:\s*var\(--fg\)/);
 	});
 });
+
+describe("split DTCG and the library read", () => {
+	it("writes the same split files whether or not another target triggered the library read", async () => {
+		const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+		const theme = {
+			fileKey: "fileA",
+			variableCollections: [{ id: "C:1", name: "theme", modes: [{ modeId: "m1", name: "Light" }], defaultModeId: "m1", variableIds: ["V:1"] }],
+			variables: [{ id: "V:1", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:1", valuesByMode: { m1: { color: alias("VariableID:lib/1:1"), opacity: 50 } } }],
+		};
+		const library = {
+			collections: [{ id: "VariableCollectionId:lib/1:0", name: "palette", key: "abcdef1", modes: [{ modeId: "p", name: "Default" }], variableIds: ["VariableID:lib/1:1"], library: { collectionKey: "abcdef1" } }],
+			variables: [{ id: "VariableID:lib/1:1", name: "red", key: "k", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:lib/1:0", valuesByMode: { p: { r: 1, g: 0, b: 0, a: 1 } }, remote: true }],
+			missing: [],
+			truncated: false,
+			fileKey: "fileA",
+		};
+		const run = async (formats: string[]) => {
+			const tmp = mkdtempSync(join(tmpdir(), "fcm-split-lib-"));
+			try {
+				let handler: any;
+				const server = { registerTool: (_n: string, _c: any, h: any) => (handler = h) };
+				const conn = {
+					getVariablesFromPluginUI: async () => theme,
+					getVariables: async () => theme,
+					executeCodeViaUI: async (code: string) => (code.includes("const anchors =") ? { success: true, result: library } : { success: false, error: "n/a" }),
+				};
+				registerExportTokensTool(server as any, async () => conn as any, {});
+				const cfg = join(tmp, "tokens.config.json");
+				writeFileSync(cfg, JSON.stringify({ source: { dir: "tokens", canonical: "dtcg" }, generated: { dir: "gen", formats: formats.map((format) => (format === "dtcg" ? { format, splitByMode: true } : { format })) } }));
+				const res = await handler({ configPath: cfg });
+				expect(res.isError).toBeFalsy();
+				const dir = join(tmp, "tokens");
+				return readdirSync(dir).sort().map((f) => readFileSync(join(dir, f), "utf-8").replace(/"(exportedAt|lastSyncedAt)": "[^"]*"/g, ""));
+			} finally {
+				rmSync(tmp, { recursive: true, force: true });
+			}
+		};
+		const alone = await run(["dtcg"]);
+		expect(alone.length).toBeGreaterThan(0);
+		expect(await run(["dtcg", "css-vars"])).toEqual(alone);
+	});
+});

@@ -30,7 +30,7 @@ import type {
   TokenValue,
 } from "../types.js";
 import { FIGMA_MCP_EXTENSION_KEY } from "../types.js";
-import { formatDtcgReference } from "../alias-resolver.js";
+import { bareReference, formatDtcgReference } from "../alias-resolver.js";
 import {
   colorValueTo2025,
   dimensionLiteralTo2025,
@@ -426,7 +426,7 @@ function encodeValue(
     return "";
   }
   if (value.reference) {
-    return formatDtcgReference(value.reference.replace(/^\{|\}$/g, "").split("."));
+    return formatDtcgReference(bareReference(value.reference).split("."));
   }
   if (value.literal === undefined) {
     warnings.push(

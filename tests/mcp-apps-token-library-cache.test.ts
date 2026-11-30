@@ -137,3 +137,18 @@ describe("Token Browser download message", () => {
 		expect(out.library?.skippedValues).toBe(1);
 	});
 });
+
+describe("Token Browser failed library reads", () => {
+	it("aren't reused once they finish: the next download reads again", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		const reads = jest.fn(async () => {
+			throw new Error("a different Figma file is open");
+		});
+		registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "", getLibraryVariables: reads as any });
+		await tools.token_browser_export({ format: "css-vars" });
+		await tools.token_browser_export({ format: "css-vars" });
+		expect(reads).toHaveBeenCalledTimes(2);
+	});
+});
+

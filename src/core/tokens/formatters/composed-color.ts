@@ -10,7 +10,7 @@
  *   - a reference can't be named in the output.
  */
 import type { ComposedColor, Token, TokenValue } from "../types.js";
-import { isOpaqueLibraryRef } from "../alias-resolver.js";
+import { bareReference, isOpaqueLibraryRef } from "../alias-resolver.js";
 
 export type ComposedOpacity = { percent: number } | { ref: string };
 
@@ -74,5 +74,5 @@ export function composedFallbackNote(path: string[], formatName: string, reason:
  * is never declared.
  */
 export function referenceInExport(reference: string, tokenIndex: Map<string, Token>): boolean {
-  return tokenIndex.has(reference.replace(/^\{|\}$/g, ""));
+  return tokenIndex.has(bareReference(reference));
 }

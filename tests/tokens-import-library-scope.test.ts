@@ -1,6 +1,7 @@
 /**
- * When import needs Figma's library variables, it reads only those behind
- * the collections the token files cover (plus the chains they lead through).
+ * When import needs Figma's library variables, it reads those behind every
+ * collection: a token file can point at a library variable that only a
+ * collection it doesn't hold aliases.
  */
 import { registerImportTokensTool } from "../src/core/tokens-tools.js";
 
@@ -18,7 +19,7 @@ const live = {
 	],
 };
 
-it("reads only the library variables behind the collections being imported", async () => {
+it("reads library variables aliased by collections the files don't hold too", async () => {
 	const libraryScripts: string[] = [];
 	const conn = {
 		getVariables: async () => ({ success: true, result: live }),
@@ -34,10 +35,15 @@ it("reads only the library variables behind the collections being imported", asy
 	};
 	let h: any;
 	registerImportTokensTool({ registerTool: (_n: string, _c: any, cb: any) => (h = cb) } as any, async () => conn as any, { isRemoteMode: false } as any);
-	// A hand-written reference the file can't map on its own triggers the read.
-	const payload = JSON.stringify({ Theme: { other: { $type: "color", $value: "{somewhere.else}" } } });
+	// A reference into a library set the file doesn't hold triggers the read.
+	const payload = JSON.stringify({ Theme: { other: { $type: "color", $value: "{palette-a1b2c3.blue}" } } });
 	await h({ payload, format: "dtcg", strategy: "dry-run" });
 	expect(libraryScripts.length).toBe(1);
 	expect(libraryScripts[0]).toMatch(/VariableID:lib\/1:1/);
-	expect(libraryScripts[0]).not.toMatch(/VariableID:lib\/2:2/);
+	expect(libraryScripts[0]).toMatch(/VariableID:lib\/2:2/); // only Spacing aliases it
+
+	// A typo (not a library set's tagged path) doesn't trigger a read at all.
+	libraryScripts.length = 0;
+	await h({ payload: JSON.stringify({ Theme: { other: { $type: "color", $value: "{theme.colr}" } } }), format: "dtcg", strategy: "dry-run" });
+	expect(libraryScripts.length).toBe(0);
 });

@@ -64,9 +64,9 @@ export function registerTokenBrowserApp(
 	// or its result. A read in progress is always shared, so downloading
 	// several formats at once reads the library once. A result then lasts
 	// libraryCacheMs (5 minutes locally; 0 in Cloud Mode, which doesn't cache
-	// variables either); a failure at most 30 seconds, so opening the plugin
-	// or switching to the right file is picked up quickly. Refreshing the
-	// browser clears it.
+	// variables either); a failure isn't reused once it finishes, so opening
+	// the plugin or switching to the right file is picked up on the next
+	// download. Refreshing the browser clears it.
 	let librarySlot: {
 		key: string;
 		at: number;
@@ -87,7 +87,9 @@ export function registerTokenBrowserApp(
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const slot = librarySlot;
 		if (slot && slot.key === key) {
-			const ttl = slot.failed ? Math.min(30 * 1000, libraryCacheMs) : libraryCacheMs;
+			// A failed read isn't reused once it finishes: switching to the right
+			// file or opening the plugin is picked up on the next download.
+			const ttl = slot.failed ? 0 : libraryCacheMs;
 			if (!slot.settled || (!slot.stale && Date.now() - slot.at < ttl)) return slot.read;
 		}
 		const read = getLibraryVariables!(ids, fileKey, anchors);
