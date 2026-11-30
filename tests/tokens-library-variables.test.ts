@@ -1584,3 +1584,60 @@ describe("thirty-second review fixes", () => {
 	});
 });
 
+
+describe("thirty-third review fixes", () => {
+	const tok = (path: string, values: any, variableId?: string, type = "color") => ({ path: path.split("."), type, values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+	const doc = (color: string): any => ({
+		sets: [
+			{ name: "lib (abcde1)", modes: ["Default"], meta: { library: { collectionKey: "abcde1" } }, tokens: [tok("c", { Default: { literal: color } }, "VariableID:lib/1:1")] },
+			{
+				name: "theme",
+				modes: ["Light"],
+				tokens: [
+					tok("alpha", { Light: { literal: 50 } }, "V:o", "number"),
+					// Figma couldn't resolve it (library color), so no literal; the opacity is a local variable.
+					tok("scrim", { Light: { reference: "{__library:VariableID:lib/1:1}", composed: { color: { reference: "{lib-abcde1.c}" }, opacity: { reference: "{theme.alpha}" } } } }),
+				],
+			},
+		],
+	});
+
+	it("a library color at a local opacity variable gets its resolved color, so single-value formats write it", () => {
+		const r = documentForFormat(doc("#FF0000"), "json-flat");
+		expect(r.unresolved).toBe(0);
+		const json = format(r.doc, { target: { format: "json-flat" } }).files[0].content;
+		expect(json).toMatch(/#FF000080/i);
+		// CSS still writes the expression over the opacity variable.
+		const css = format(documentForFormat(doc("#FF0000"), "css-vars").doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--scrim:.*--alpha/);
+	});
+
+	it("a composed color with no color to write is skipped with a comment, not dropped", () => {
+		const r = documentForFormat(doc("not-a-color"), "json-flat");
+		expect(r.unresolved).toBe(1);
+		const scrim = r.doc.sets.find((s: any) => s.name === "theme")!.tokens.find((t: any) => t.path[0] === "scrim")!.values.Light;
+		expect(scrim.reference).toBe("{__library:VariableID:lib/1:1}");
+	});
+
+	it("a multi-mode remote variable the read doesn't return is reported missing", async () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Dark" }], variableIds: ["V:t"] }],
+			variables: [
+				{ id: "V:t", name: "bg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:lib/1:1") } },
+				{ id: "VariableID:lib/1:1", name: "surface", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:lib/1:0", remote: true, valuesByMode: { "m:0": hex(1, 1, 1), "m:1": hex(0, 0, 0) } },
+			],
+		};
+		const read = async () => ({ collections: [], variables: [], missing: ["VariableID:lib/1:1"], truncated: false });
+		const out = await resolveLibraryAliases(payload, read);
+		expect(out.summary.missing).toBe(1);
+		expect(out.warnings.some((w) => /couldn't be read/.test(w))).toBe(true);
+		// A single-mode one keeps its value, so it isn't missing.
+		const single = { ...payload, variables: [payload.variables[0], { ...payload.variables[1], valuesByMode: { "m:0": hex(0, 0, 0) } }] };
+		expect((await resolveLibraryAliases(single, read)).summary.missing).toBe(0);
+	});
+
+	it("a library set with the numbered fallback tag is recognized", () => {
+		const one: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{palette-a1b2c3-2.blue}" } })] }] };
+		expect(needsLibraryContext(one)).toBe(true);
+	});
+});

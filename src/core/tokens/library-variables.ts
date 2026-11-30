@@ -483,9 +483,25 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						} else {
 							// Every part resolved where the converter couldn't: write the
 							// color it renders too, so formats that need one value have it.
-							const { reference: _fallbackRef, ...rest } = value;
-							const opaque = colorPartOpaque(parts);
-							next = { ...rest, composed: opaque === undefined ? parts : { ...parts, colorOpaque: opaque }, ...composedLiteral(parts) };
+							// A part that's a local reference (an opacity variable in this
+							// file) is resolved for that color; the parts keep it.
+							const local = <P extends { literal: unknown } | { reference: string }>(p: P): P | { literal: unknown } => {
+								if (!("reference" in p)) return p;
+								const w = lib.walk(p.reference, mode);
+								return "value" in w && w.value.literal !== undefined ? { literal: w.value.literal } : p;
+							};
+							const literal = composedLiteral({ ...parts, color: local(parts.color) as typeof parts.color, opacity: local(parts.opacity) as typeof parts.opacity });
+							if (literal.literal === undefined) {
+								// No color to write (a part that doesn't resolve to a hex color
+								// or a number): skip it, as formats that need one value can't
+								// write it, rather than leave it with neither.
+								unresolved++;
+								next = { reference: lib.sentinel((colorRef ?? opacityRef)!) };
+							} else {
+								const { reference: _fallbackRef, ...rest } = value;
+								const opaque = colorPartOpaque(parts);
+								next = { ...rest, composed: opaque === undefined ? parts : { ...parts, colorOpaque: opaque }, ...literal };
+							}
 						}
 					}
 				} else if (value.reference && lib.isLibraryRef(value.reference)) {
@@ -833,8 +849,7 @@ export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?:
  *   - "values:mode": values in place, a reference needing only its target's
  *     value in the same mode (most formats).
  *   - "values:primary": values in place, a reference needing its target's
- *     primary-mode value too (SCSS, and Style Dictionary split by collection;
- *     see primaryModeMatters).
+ *     primary-mode value too (SCSS; see primaryModeMatters).
  *   - "values:written" / "values:written-per-set": values in place, a
  *     reference needing the target's value in the one mode the output writes
  *     for it (Style Dictionary in one file, or split by collection).
@@ -1107,7 +1122,10 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 			const read = new Set(lib.variables.map((v) => v.id));
 			const leftover = orphans.filter((v) => !read.has(v.id));
 			if (leftover.length > 0) out = withRemoteAsLibrary({ ...out, variables: [...out.variables, ...leftover] });
-			lib = { ...lib, missing: lib.missing.filter((id) => !orphanIds.has(id) || read.has(id)) };
+			// Those it keeps (single-mode ones) aren't missing; a multi-mode one
+			// it drops (no mode names to choose by) stays missing, so it's reported.
+			const kept = new Set(out.variables.map((v: { id: string }) => v.id));
+			lib = { ...lib, missing: lib.missing.filter((id) => !orphanIds.has(id) || !kept.has(id)) };
 		}
 		return {
 			payload: out,
@@ -1140,7 +1158,8 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
  * isn't taken for one. A name with no ASCII characters slugs to the tag alone.
  */
 const TAG = "(?=[0-9a-f]*\\d)[0-9a-f]{6,}";
-const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-)?${TAG}(\\.|$)`, "i");
+// With withLibraryVariables' numbered fallback ("palette (<key>-2)") too.
+const LIBRARY_SET_PATH = new RegExp(`^(?:[^.]*-)?${TAG}(?:-\\d+)?(\\.|$)`, "i");
 
 /**
  * Whether import needs Figma's library variables to compare this token file:
