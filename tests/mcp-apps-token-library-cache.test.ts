@@ -193,3 +193,30 @@ describe("Token Browser conversion", () => {
 	});
 });
 
+describe("Token Browser notes", () => {
+	it("counts each note once (formatters warn once per token and mode)", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		// Two modes, a value of each that no format can name: one note per mode from the formatter.
+		const twoModes = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }], variableIds: ["V:t"] }],
+			variables: [
+				{
+					id: "V:t",
+					name: "scrim",
+					resolvedType: "COLOR",
+					variableCollectionId: "C:t",
+					valuesByMode: {
+						l: { color: { type: "VARIABLE_ALIAS", id: "VariableID:gone/1:1" }, opacity: 50 },
+						d: { color: { type: "VARIABLE_ALIAS", id: "VariableID:gone/1:1" }, opacity: 50 },
+					},
+				},
+			],
+		};
+		registerTokenBrowserApp(server, async () => twoModes as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "" });
+		const out = JSON.parse((await tools.token_browser_export({ format: "css-vars" })).content[0].text);
+		expect(out.warnings.length).toBeGreaterThan(0);
+		expect(new Set(out.warnings).size).toBe(out.warnings.length);
+	});
+});
+

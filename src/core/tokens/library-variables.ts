@@ -70,6 +70,8 @@ export function unknownAliasIds(
 	const wanted = new Map<string, Set<string>>();
 	if (Array.isArray(modes) && modes.length > 0) {
 		for (const c of payload.collections ?? []) {
+			// Library collections keep all their modes (as the converter does).
+			if (c.library) continue;
 			const ids = (c.modes ?? []).filter((m: any) => modes.includes(m.name)).map((m: any) => m.modeId);
 			wanted.set(c.id, new Set(ids));
 		}
@@ -223,6 +225,20 @@ export async function fetchLibraryVariables(
 		local: Array.isArray(out.local) ? out.local : [],
 		truncated: out.truncated === true,
 	};
+}
+
+/**
+ * The Token Browser's library reader for a connector. `routesByFileKey`:
+ * whether the connector can send the read to a given file (Local Mode); when
+ * it can't (Cloud Mode), the read runs in the paired file and is checked
+ * against the expected key in the same call.
+ */
+export function libraryReader(
+	getConnector: () => Promise<Pick<IFigmaConnector, "executeCodeViaUI">>,
+	opts: { routesByFileKey: boolean },
+): (ids: string[], fileKey?: string, anchors?: Anchor[]) => Promise<LibraryVariables> {
+	return async (ids, fileKey, anchors) =>
+		fetchLibraryVariables(await getConnector(), ids, opts.routesByFileKey ? fileKey : undefined, { expectFileKey: fileKey, anchors });
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 	format,
 	inlineLibraryReferences,
 	isLibraryWarning,
+	libraryReader,
 	resolveLibraryAliases,
 	withRemoteAsLibrary,
 	describeLibraryFetch,
@@ -1156,6 +1157,34 @@ describe("where skipped values are marked", () => {
 		expect(skippedWhere("json-flat")).toMatch(/null/);
 		expect(skippedWhere("ts-module")).toMatch(/null/);
 		expect(skippedWhere("style-dictionary-v3")).toMatch(/left out/);
+	});
+});
+
+describe("modes filter and library collections", () => {
+	it("doesn't narrow a library collection's modes (the converter keeps them all)", () => {
+		const payload = {
+			collections: [
+				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
+				{ id: "C:lib", name: "palette", key: "abcdef1", library: { collectionKey: "abcdef1" }, modes: [{ modeId: "p", name: "default" }], variableIds: ["V:p"] },
+			],
+			variables: [
+				// No exported token aliases it, but DTCG still writes the whole library set.
+				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: hex(0, 0, 0) } },
+				{ id: "V:p", name: "blue", resolvedType: "COLOR", variableCollectionId: "C:lib", remote: true, valuesByMode: { p: alias("VariableID:lib/9:9") } },
+			],
+		};
+		expect(unknownAliasIds(payload, undefined, ["Light"])).toEqual(["VariableID:lib/9:9"]);
+	});
+});
+
+describe("libraryReader", () => {
+	it("routes by file key only where the connector can (Local), and always checks it", async () => {
+		const calls: Array<{ fileKey?: string; code: string }> = [];
+		const connector = { executeCodeViaUI: async (code: string, _t: number, fileKey?: string) => (calls.push({ fileKey, code }), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) };
+		await libraryReader(async () => connector as any, { routesByFileKey: true })(["x"], "KEY");
+		await libraryReader(async () => connector as any, { routesByFileKey: false })(["x"], "KEY");
+		expect(calls.map((c) => c.fileKey)).toEqual(["KEY", undefined]);
+		expect(calls.every((c) => c.code.includes('const expectedKey = "KEY"'))).toBe(true);
 	});
 });
 

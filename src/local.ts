@@ -120,7 +120,7 @@ import { createNodeExecPort, killAllCliChildren } from "./core/codeconnect/exec-
 import { applyToolAnnotations } from "./core/tool-annotations.js";
 import { applyToolsets, parseToolsetsEnv, registerToolsetTools } from "./core/toolsets.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "./core/mcp-apps.js";
-import { fetchLibraryVariables } from "./core/tokens/library-variables.js";
+import { libraryReader } from "./core/tokens/library-variables.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./apps/shared/data.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
 import { registerAdherenceTools } from "./core/adherence-tools.js";
@@ -3654,8 +3654,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				createTokenBrowserDataFetcher(this.appDataDeps()),
 				() => this.getCurrentFileUrl(),
 				{
-					getLibraryVariables: async (ids, fileKey, anchors) =>
-						fetchLibraryVariables(await this.getDesktopConnector(), ids, fileKey, { expectFileKey: fileKey, anchors }),
+					getLibraryVariables: libraryReader(() => this.getDesktopConnector(), { routesByFileKey: true }),
 				},
 			);
 

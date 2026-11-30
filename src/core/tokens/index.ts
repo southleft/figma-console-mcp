@@ -109,6 +109,7 @@ export {
   withLibraryVariables,
   describeLibraryFetch,
   withRemoteAsLibrary,
+  libraryReader,
   type Anchor,
   isLibrarySet,
   withoutLibrarySets,

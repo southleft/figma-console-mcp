@@ -32,6 +32,9 @@ export type { TokenBrowserData } from "./export.js";
 
 const TOKEN_BROWSER_URI = "ui://figma-console/token-browser";
 
+/** How long a finished library read is reused by downloads (Local Mode). */
+const DEFAULT_LIBRARY_CACHE_MS = 5 * 60 * 1000;
+
 /**
  * Register the Token Browser MCP App with the server.
  *
@@ -57,7 +60,7 @@ export function registerTokenBrowserApp(
 		libraryCacheMs?: number;
 	} = {},
 ): void {
-	const { loadHtml = builtAppHtml("token-browser"), getLibraryVariables, libraryCacheMs = 5 * 60 * 1000 } = options;
+	const { loadHtml = builtAppHtml("token-browser"), getLibraryVariables, libraryCacheMs = DEFAULT_LIBRARY_CACHE_MS } = options;
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
 	// The library read for downloads: one slot, holding the read in progress
@@ -67,6 +70,7 @@ export function registerTokenBrowserApp(
 	// doesn't hold it); a failed one is dropped at once, so opening the plugin
 	// or switching to the right file is picked up on the next download.
 	// The last download's converted document and what it was built from.
+	let conversionTimer: ReturnType<typeof setTimeout> | undefined;
 	let lastConversion: {
 		variables: unknown;
 		collections: unknown;
@@ -273,9 +277,19 @@ export function registerTokenBrowserApp(
 					conv && conv.variables === data.variables && conv.collections === data.collections && conv.library === libraryRead && conv.fileKey === key
 						? conv.converted
 						: convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key);
+				if (conv?.converted !== converted) {
+					// Kept for a while, not for the life of the server (even when no
+					// library read set a slot timer).
+					if (conversionTimer) clearTimeout(conversionTimer);
+					conversionTimer = setTimeout(() => (lastConversion = null), Math.max(libraryCacheMs, 30 * 1000));
+					(conversionTimer as { unref?: () => void }).unref?.();
+				}
 				lastConversion = { variables: data.variables, collections: data.collections, library: libraryRead, fileKey: key, converted };
 				const out = exportTokenBrowserDocument(converted, format);
 				if (lib) out.warnings.unshift(...lib.warnings);
+				// Formatters warn once per token and mode; say each note once, as
+				// figma_export_tokens does.
+				out.warnings = [...new Set(out.warnings)];
 				return {
 					content: [
 						{

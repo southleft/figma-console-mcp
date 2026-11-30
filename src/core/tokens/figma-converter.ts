@@ -649,14 +649,15 @@ function resolveFigmaValue(
       // formatters resolve aliases), else that collection's default mode.
       const names = modeNameRegistry.get(variableById);
       const ownerModeName = names?.get(owner.variableCollectionId)?.get(modeId);
-      const targetModes = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
-      // A library collection's modes match ignoring case ("dark" for "Dark"),
-      // as library values written in place do; local collections stay exact.
-      const ignoreCase = libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
-      const sameName = ownerModeName
-        ? (targetModes.find(([, n]) => n === ownerModeName) ??
-            (ignoreCase ? targetModes.find(([, n]) => n.toLowerCase() === ownerModeName.toLowerCase()) : undefined))?.[0]
-        : undefined;
+      let sameName: string | undefined;
+      if (ownerModeName) {
+        const targetModes = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
+        // A library collection's modes match ignoring case ("dark" for "Dark"),
+        // as library values written in place do; local collections stay exact.
+        const ignoreCase = libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
+        sameName = (targetModes.find(([, n]) => n === ownerModeName) ??
+          (ignoreCase ? targetModes.find(([, n]) => n.toLowerCase() === ownerModeName.toLowerCase()) : undefined))?.[0];
+      }
       const defaults = defaultModeRegistry.get(variableById);
       targetMode =
         (sameName && target.valuesByMode[sameName] !== undefined ? sameName : undefined) ??

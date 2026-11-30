@@ -8,7 +8,7 @@ import { registerDesignSystemAuditTool, registerDesignSystemDashboardApp } from 
 import { registerTokenBrowserApp } from "../token-browser/server.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./data.js";
 import { appsMode, listAppToolsOnlyForAppClients } from "../../core/mcp-apps.js";
-import { fetchLibraryVariables } from "../../core/tokens/library-variables.js";
+import { libraryReader } from "../../core/tokens/library-variables.js";
 import type { AppHtmlLoader } from "./server.js";
 
 /** A cache that never holds anything. */
@@ -72,8 +72,7 @@ export function registerCloudMcpApps(server: unknown, opts: CloudAppsOptions): b
 		// The read checks, in the same call, that it runs in the browsed file:
 		// by the file key the plugin reports, or, when it reports none, by a few
 		// of the browsed file's own variables (anchors).
-		getLibraryVariables: async (ids, fileKey, anchors) =>
-			fetchLibraryVariables(await opts.getDesktopConnector(), ids, undefined, { expectFileKey: fileKey, anchors }),
+		getLibraryVariables: libraryReader(opts.getDesktopConnector, { routesByFileKey: false }),
 		// A short lifetime: downloads a few seconds apart share one read, while
 		// a refresh, a new file (part of the key) or 30 seconds re-read it.
 		libraryCacheMs: 30 * 1000,

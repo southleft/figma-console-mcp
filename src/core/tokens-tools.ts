@@ -58,6 +58,7 @@ import {
 	skippedWhere,
 	type FormatDocumentOptions,
 	fetchLibraryVariables,
+	isLibrarySet,
 	libraryTokenEdits,
 	needsLibraryContext,
 	resolveLibraryAliases,
@@ -674,10 +675,10 @@ async function handleExport(
 						})),
 						// Collections from other libraries read so references resolve.
 						// Their tokens appear only in single-file DTCG output.
-						...(document.sets.some((s) => s.meta?.library)
+						...(document.sets.some(isLibrarySet)
 							? {
 									libraryCollections: document.sets
-										.filter((s) => s.meta?.library)
+										.filter(isLibrarySet)
 										.map((s) => ({ name: s.name, tokenCount: s.tokens.length })),
 								}
 							: {}),
