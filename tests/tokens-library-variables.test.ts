@@ -1273,3 +1273,31 @@ describe("library read triggers and notes", () => {
 	});
 });
 
+describe("library set tags import can recognize", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+	const one = (ref: string): any => ({ sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: ref } })] }] });
+	it("a library collection named without ASCII letters slugs to its tag alone, still recognized", () => {
+		expect(needsLibraryContext(one("{a1b2c3.blue}"))).toBe(true);
+	});
+	it("a collection without a key gets a tag from its ID's alphanumerics", () => {
+		const payload = {
+			collections: [
+				{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
+				{ id: "VariableCollectionId:abc123def456/12:3", name: "palette", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
+			],
+			variables: [
+				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:p") } },
+				{ id: "V:p", name: "blue", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:abc123def456/12:3", remote: true, valuesByMode: { p: hex(0, 0, 1) } },
+			],
+		};
+		// Local collections already hold the short tags, so the full one is used.
+		payload.collections.push(
+			{ id: "C:x", name: "palette (abc123)", modes: [{ modeId: "x", name: "Default" }], variableIds: [] } as any,
+			{ id: "C:y", name: "palette (abc123def456)", modes: [{ modeId: "y", name: "Default" }], variableIds: [] } as any,
+		);
+		const name = withRemoteAsLibrary(payload).collections.find((c: any) => c.remote)!.name;
+		expect(name).toBe("palette (abc123def456123)");
+		expect(needsLibraryContext(one("{palette-abc123def456123.blue}"))).toBe(true);
+	});
+});
+

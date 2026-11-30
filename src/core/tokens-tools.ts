@@ -437,15 +437,18 @@ async function handleExport(
 			// Notes only this conversion gives describe the split files. Its
 			// per-alias notes (one per library alias and mode) become one line.
 			const mainNotes = new Set(warnings);
-			let opaque = 0;
+			// Distinct library variables (the converter notes each per token and mode).
+			const opaqueIds = new Set<string>();
 			for (const w of converted.warnings) {
 				if (mainNotes.has(w)) continue;
-				if (/^Alias to unknown variable ID /.test(w)) opaque++;
+				const alias = /^Alias to unknown variable ID (\S+)/.exec(w);
+				if (alias) opaqueIds.add(alias[1]);
 				else addWarning(`[dtcg split] ${w}`);
 			}
+			const opaque = opaqueIds.size;
 			if (opaque > 0) {
 				addWarning(
-					`[dtcg split] ${opaque} reference${opaque === 1 ? "" : "s"} to variables in other libraries stay in the self-contained {__library:<id>} form in the split files.`,
+					`[dtcg split] References to ${opaque} variable${opaque === 1 ? "" : "s"} in other libraries stay in the self-contained {__library:<id>} form in the split files.`,
 				);
 			}
 		}
@@ -847,6 +850,8 @@ async function handleImport(
 	const figmaPlanDoc = withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc));
 
 	// 6. Compute the diff plan. Library sets are references, never import targets.
+	// (Only DTCG is imported, and it keeps library references, so no format
+	// that writes library values in place can come back here.)
 	const codeLocal = withoutLibrarySets(codeDoc);
 	const diff = computeDiffPlan(figmaPlanDoc, codeLocal);
 

@@ -90,7 +90,7 @@ describe("split DTCG and the library read", () => {
 		expect(alone.length).toBeGreaterThan(0);
 		expect(await run(["dtcg", "css-vars"])).toEqual(alone);
 		// The split files' notes are kept, as one line rather than one per alias.
-		expect(lastWarnings.filter((w) => /^\[dtcg split\] 1 reference to variables in other libraries stay/.test(w))).toHaveLength(1);
+		expect(lastWarnings.filter((w) => /^\[dtcg split\] References to 1 variable in other libraries stay/.test(w))).toHaveLength(1);
 		expect(lastWarnings.some((w) => /^\[dtcg split\] Alias to unknown variable ID/.test(w))).toBe(false);
 	});
 });

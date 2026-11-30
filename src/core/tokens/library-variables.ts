@@ -91,8 +91,11 @@ export function unknownAliasIds(
 	// may be used, so every local target of it is followed the same way.
 	// A same-collection target missing a kept mode resolves in another mode
 	// (the converter falls back to the collection's default): follow it too.
-	const missesAKeptMode = (target: any, keep?: Set<string>) =>
-		!!keep && [...keep].some((m) => target.valuesByMode?.[m] === undefined);
+	const missesAKeptMode = (target: any, keep?: Set<string>) => {
+		if (!keep) return false;
+		for (const m of keep) if (target.valuesByMode?.[m] === undefined) return true;
+		return false;
+	};
 	const visit = (v: any, keep?: Set<string>, allModes = false) => {
 		// (A variable's own missing mode is just left out by the converter.)
 		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
@@ -267,7 +270,9 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 	const slug = (name: string) => slugifySetName(name);
 	const used = new Set(payload.collections.map((c) => slug(c.name)));
 	const renamed = added.map((c) => {
-		const key = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "");
+		// The collection key; without one (some REST data), its ID's
+		// alphanumerics, so the tag stays a word import can recognize.
+		const key = String(c.key ?? c.id).replace(/^VariableCollectionId:/, "").replace(/[^0-9a-z]/gi, "").toLowerCase();
 		for (const len of [6, 12, key.length]) {
 			const name = `${c.name} (${key.slice(0, len)})`;
 			if (!used.has(slug(name))) {
@@ -391,13 +396,9 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 					const c = value.composed;
 					const colorRef = "reference" in c.color && lib.isLibraryRef(c.color.reference) ? c.color.reference : null;
 					const opacityRef = "reference" in c.opacity && lib.isLibraryRef(c.opacity.reference) ? c.opacity.reference : null;
-					// A part already in the opaque form points at a library variable
-					// that couldn't be read: the color can't be written correctly.
-					const opaque = opaquePart(c);
-					if (value.literal !== undefined && (colorRef || opacityRef)) {
-						// Figma resolved this color: it's written as that color. Library
-						// parts that resolve become values; one that doesn't takes the
-						// opaque form, which formatters answer with the resolved color.
+					if (colorRef || opacityRef) {
+						// Each library part becomes its value, or the opaque form
+						// naming the variable it couldn't be resolved through.
 						const resolvePart = (ref: string): { literal: unknown } | { reference: string } => {
 							const w = lib.walk(ref, mode);
 							if ("value" in w && w.value.literal !== undefined) return { literal: w.value.literal };
@@ -413,33 +414,22 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 							const r = resolvePart(opacityRef);
 							opacity = "literal" in r && typeof r.literal === "number" ? { literal: r.literal } : { reference: "reference" in r ? r.reference : lib.sentinel(opacityRef) };
 						}
-						inlined++;
-						next = { ...value, composed: { ...c, color, opacity } };
-					} else if (opaque && (colorRef || opacityRef)) {
-						unresolved++;
-						next = { reference: opaque.startsWith("{") ? opaque : `{${opaque}}` };
-					} else if (colorRef || opacityRef) {
-						const colorWalk = colorRef ? lib.walk(colorRef, mode) : null;
-						const opacityWalk = opacityRef ? lib.walk(opacityRef, mode) : null;
-						const color = colorWalk && "value" in colorWalk ? colorWalk.value : null;
-						const opacity = opacityWalk && "value" in opacityWalk ? opacityWalk.value : null;
-						if ((colorRef && !color) || (opacityRef && typeof opacity?.literal !== "number")) {
-							// Writing the color without its opacity would be wrong: skip it,
+						const parts = { ...c, color, opacity };
+						const failed = opaquePart(parts);
+						if (value.literal !== undefined) {
+							// Figma resolved this color: it's written as that color (a part
+							// left opaque is answered with it by the formatters).
+							inlined++;
+							next = { ...value, composed: parts };
+						} else if (failed) {
+							// Writing the color without a part would be wrong: skip it,
 							// naming the variable that couldn't be read.
 							unresolved++;
-							const failed = colorRef && !color ? colorWalk : opacityWalk;
-							next = { reference: failed && "brokenAt" in failed ? failed.brokenAt : lib.sentinel((colorRef && !color ? colorRef : opacityRef)!) };
+							next = { reference: failed.startsWith("{") ? failed : `{${failed}}` };
 						} else {
 							inlined++;
 							const { reference: _fallbackRef, ...rest } = value;
-							next = {
-								...rest,
-								composed: {
-									...c,
-									...(colorRef ? { color: { literal: String(color!.literal) } } : {}),
-									...(opacityRef ? { opacity: { literal: opacity!.literal as number } } : {}),
-								},
-							};
+							next = { ...rest, composed: parts };
 						}
 					}
 				} else if (value.reference && lib.isLibraryRef(value.reference)) {
@@ -1026,9 +1016,11 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 /**
  * A reference path into a library set, whose name ends in its key tag
  * ("name (a1b2c3)" → "name-a1b2c3"): 6 or 12 characters of the collection
- * key, or all 40 (withLibraryVariables).
+ * key, or all of it (withLibraryVariables): 40 characters for a Figma key,
+ * other lengths past 12 for a tag made from a collection ID. A name with no
+ * ASCII characters slugs to the tag alone.
  */
-const LIBRARY_SET_PATH = /^[^.]*-(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{40})(\.|$)/i;
+const LIBRARY_SET_PATH = /^(?:[^.]*-)?(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})(\.|$)/i;
 
 /**
  * Whether import needs Figma's library variables to compare this token file:

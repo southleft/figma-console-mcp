@@ -66,7 +66,7 @@ function readVariablesCache(deps: AppDataDeps, fileKey: string): { variables: an
 	if (!entry || Date.now() - entry.timestamp >= 5 * 60 * 1000) return null;
 	const cached = entry.data;
 	// Desktop Bridge caches arrays directly; REST API data needs formatVariables
-	if (Array.isArray(cached.variables)) return { variables: cached.variables, collections: cached.variableCollections || [] };
+	if (Array.isArray(cached.variables)) return { variables: cached.variables, collections: cached.variableCollections || NO_COLLECTIONS };
 	// Formatted once per cached response, so its arrays stay the same between
 	// calls (the Token Browser reuses its conversion of the same arrays).
 	let formatted = formattedRest.get(cached);
@@ -78,6 +78,8 @@ function readVariablesCache(deps: AppDataDeps, fileKey: string): { variables: an
 }
 
 const formattedRest = new WeakMap<object, { variables: any[]; collections: any[] }>();
+// One empty list, so cached data without collections returns the same array each time.
+const NO_COLLECTIONS: any[] = [];
 
 /** Variables for the Token Browser. */
 export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: string) => Promise<TokenBrowserData> {

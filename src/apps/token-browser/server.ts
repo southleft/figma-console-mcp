@@ -63,20 +63,23 @@ export function registerTokenBrowserApp(
 	const { loadHtml = builtAppHtml("token-browser"), getLibraryVariables, libraryCacheMs = DEFAULT_LIBRARY_CACHE_MS } = options;
 	// Shared state: remember last URL so refresh tool can reuse it
 	let lastFileUrl: string | undefined;
-	// The converted document for the latest download of each variables array
-	// (the cached data), reused while the collections, library read and file
-	// key are the same: downloading several formats converts once, and
-	// documentForFormat shares the rest. An entry goes with its variables
-	// array. Data fetched anew each time (Cloud Mode) converts each time.
+	// The library step and converted document for the latest download of each
+	// variables array (the cached data), reused while the collections, file
+	// key and library read are the same: downloading several formats walks the
+	// aliases and converts once, and documentForFormat shares the rest. An
+	// entry goes with its variables array. Data fetched anew each time (Cloud
+	// Mode) does it all each time.
 	type Converted = ReturnType<typeof convertTokenBrowserData>;
-	const conversions = new WeakMap<object, { collections: unknown; library: LibraryVariables | null; fileKey: string | undefined; converted: Converted }>();
-	const convertedFor = (data: TokenBrowserData, library: LibraryVariables | null, fileKey: string | undefined, convert: () => Converted): Converted => {
-		if (!data.variables) return convert();
-		const last = conversions.get(data.variables);
-		if (last && last.collections === data.collections && last.library === library && last.fileKey === fileKey) return last.converted;
-		const converted = convert();
-		conversions.set(data.variables, { collections: data.collections, library, fileKey, converted });
-		return converted;
+	type Prepared = { lib: Awaited<ReturnType<typeof resolveLibraryAliases>> | null; converted: Converted };
+	const prepared = new WeakMap<
+		object,
+		{ collections: unknown; fileKey: string | undefined; read: Promise<LibraryVariables> | null; result: Prepared }
+	>();
+	// Whether a read an entry was built from is still the one downloads get.
+	const readStillCurrent = (read: Promise<LibraryVariables> | null) => {
+		if (read === null) return true; // nothing needed reading
+		const slot = librarySlot;
+		return !!slot && slot.read === read && !slot.stale && (slot.expiresAt === undefined || Date.now() < slot.expiresAt);
 	};
 	// The library read for downloads: one slot, holding the read in progress
 	// or its result. A read in progress is shared, so downloading several
@@ -262,11 +265,19 @@ export function registerTokenBrowserApp(
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
 				const key = data.sourceFileKey ?? fileKeyOf(url);
 				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
-				let libraryRead: LibraryVariables | null = null;
-				const lib = getLibraryVariables
-					? await resolveLibraryAliases(base, async (ids, anchors) => (libraryRead = await readLibraryCached(ids, key, anchors)))
-					: null;
-				const converted = convertedFor(data, libraryRead, key, () => convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key));
+				const last = data.variables ? prepared.get(data.variables) : undefined;
+				let lib: Prepared["lib"];
+				let converted: Converted;
+				if (last && last.collections === data.collections && last.fileKey === key && readStillCurrent(last.read)) {
+					({ lib, converted } = last.result);
+				} else {
+					let read: Promise<LibraryVariables> | null = null;
+					lib = getLibraryVariables
+						? await resolveLibraryAliases(base, (ids, anchors) => (read = readLibraryCached(ids, key, anchors)))
+						: null;
+					converted = convertTokenBrowserData({ ...data, ...(lib?.payload ?? base) }, key);
+					if (data.variables) prepared.set(data.variables, { collections: data.collections, fileKey: key, read, result: { lib, converted } });
+				}
 				const out = exportTokenBrowserDocument(converted, format);
 				if (lib) out.warnings.unshift(...lib.warnings);
 				// Formatters warn once per token and mode; say each note once, as

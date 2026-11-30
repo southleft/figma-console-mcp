@@ -178,18 +178,22 @@ describe("Token Browser library slot lifetime", () => {
 describe("Token Browser conversion", () => {
 	it("converts once for several downloads of the same data", async () => {
 		const exportModule = require("../src/apps/token-browser/export");
+		const libModule = require("../src/core/tokens/library-variables");
 		const spy = jest.spyOn(exportModule, "convertTokenBrowserData");
+		const walk = jest.spyOn(libModule, "resolveLibraryAliases");
 		try {
 			const { tools, download } = setup();
 			await download("css-vars");
 			await download("scss");
 			await download("dtcg");
 			expect(spy).toHaveBeenCalledTimes(1);
+			expect(walk).toHaveBeenCalledTimes(1); // the alias walk too
 			await tools.token_browser_refresh({});
 			await download("css-vars");
 			expect(spy).toHaveBeenCalledTimes(2);
 		} finally {
 			spy.mockRestore();
+			walk.mockRestore();
 		}
 	});
 });
