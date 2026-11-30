@@ -5,6 +5,13 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.1] - 2026-11-30
+
+### Fixed
+
+- **The bridge stays reachable when the Mac's IPv6 loopback stops accepting connections.** The server binds `localhost`, which Node can resolve to the IPv6 address `::1` only. A Mac that has been up for a long time (past about 50 days) can run out of local ports, because closed connections get stuck and never clear. `::1` usually runs out first. The server then came up "running" while nothing could connect to it, and the plugin sat at "Looking for connections". The server now checks its own address after binding and, if `::1` can't be reached, listens on `127.0.0.1` instead. `figma_get_status` shows a `loopbackFallback` note naming the likely cause. Restarting the Mac is the real fix, and the [troubleshooting guide](https://docs.figma-console-mcp.southleft.com/troubleshooting) explains how to confirm it. An explicit `FIGMA_WS_HOST` is used as given. No plugin re-import needed.
+
+
 ## [2.5.0] - 2026-11-30
 
 ### Added
@@ -2024,6 +2031,7 @@ Connection health protocol — agents no longer need custom health-check logic t
 - Real-time Figma Desktop Bridge plugin
 - Support for both local (stdio) and Cloudflare Workers deployment
 
+[2.5.1]: https://github.com/southleft/figma-console-mcp/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/southleft/figma-console-mcp/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/southleft/figma-console-mcp/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/southleft/figma-console-mcp/compare/v2.3.3...v2.4.0
