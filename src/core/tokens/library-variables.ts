@@ -490,7 +490,8 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 								const w = lib.walk(p.reference, mode);
 								return "value" in w && w.value.literal !== undefined ? { literal: w.value.literal } : p;
 							};
-							const literal = composedLiteral({ ...parts, color: local(parts.color) as typeof parts.color, opacity: local(parts.opacity) as typeof parts.opacity });
+							const resolvedParts = { ...parts, color: local(parts.color) as typeof parts.color, opacity: local(parts.opacity) as typeof parts.opacity };
+							const literal = composedLiteral(resolvedParts);
 							if (literal.literal === undefined) {
 								// No color to write (a part that doesn't resolve to a hex color
 								// or a number): skip it, as formats that need one value can't
@@ -499,7 +500,10 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 								next = { reference: lib.sentinel((colorRef ?? opacityRef)!) };
 							} else {
 								const { reference: _fallbackRef, ...rest } = value;
-								const opaque = colorPartOpaque(parts);
+								// From the color as resolved (a local part whose chain runs into
+								// a library has no colorOpaque from the converter), so formats
+								// fall back to the literal where Figma ignores the opacity.
+								const opaque = colorPartOpaque(resolvedParts);
 								next = { ...rest, composed: opaque === undefined ? parts : { ...parts, colorOpaque: opaque }, ...literal };
 							}
 						}

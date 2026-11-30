@@ -1641,3 +1641,27 @@ describe("thirty-third review fixes", () => {
 		expect(needsLibraryContext(one)).toBe(true);
 	});
 });
+
+describe("thirty-third review fixes, continued", () => {
+	it("a local color part that runs into a library records whether it's opaque", () => {
+		const tok = (path: string, values: any, variableId?: string) => ({ path: path.split("."), type: "color", values, extensions: variableId ? { "figma-console-mcp": { variableId } } : undefined });
+		const d: any = {
+			sets: [
+				{ name: "lib (abcde1)", modes: ["Default"], meta: { library: { collectionKey: "abcde1" } }, tokens: [tok("c", { Default: { literal: "#FF000080" } }, "VariableID:lib/1:1"), { path: ["o"], type: "number", values: { Default: { literal: 50 } }, extensions: { "figma-console-mcp": { variableId: "VariableID:lib/1:2" } } }] },
+				{
+					name: "theme",
+					modes: ["Light"],
+					tokens: [
+						tok("base", { Light: { reference: "{lib-abcde1.c}" } }, "V:b"),
+						// The opacity is a library variable; the color is local but runs into the library.
+						tok("scrim", { Light: { reference: "{__library:VariableID:lib/1:2}", composed: { color: { reference: "{theme.base}" }, opacity: { reference: "{lib-abcde1.o}" } } } }),
+					],
+				},
+			],
+		};
+		const r = documentForFormat(d, "css-vars");
+		const scrim = r.doc.sets.find((s: any) => s.name === "theme")!.tokens.find((t: any) => t.path[0] === "scrim")!.values.Light;
+		expect(scrim.composed?.colorOpaque).toBe(false);
+		expect(scrim.literal).toMatch(/^#FF000080$/i); // the color's own alpha wins, as in Figma
+	});
+});
