@@ -55,6 +55,7 @@ import {
 	canonicalizeLibraryReferences,
 	documentForFormat,
 	formatDocumentKind,
+	type FormatDocumentOptions,
 	fetchLibraryVariables,
 	libraryTokenEdits,
 	needsLibraryContext,
@@ -423,7 +424,7 @@ async function handleExport(
 	const docsByKind = new Map<string, { doc: typeof document; unresolved: number }>();
 	const documentFor = (
 		format: string,
-		o: { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean },
+		o: FormatDocumentOptions,
 	): typeof document => {
 		const kind = formatDocumentKind(format, o);
 		let r = docsByKind.get(kind);
@@ -450,15 +451,16 @@ async function handleExport(
 
 	for (const target of targets) {
 		try {
+			// One set of options for the document and the formatter, so the
+			// document kind always matches what the formatter writes.
+			const options = targetOptions(target);
 			const result = formatTokenDocument(
-				documentFor(target.format, targetOptions(target)),
+				documentFor(target.format, options),
 				{
 				target: {
 					...target,
-					splitByMode: args.splitByMode ?? target.splitByMode,
-					splitByCollection: args.splitByCollection ?? target.splitByCollection,
+					...options,
 					prefix: args.prefix ?? target.prefix,
-					resolveAliases: args.resolveAliases ?? target.resolveAliases,
 					dtcgDialect: args.dtcgDialect ?? target.dtcgDialect,
 					transforms: {
 						colorFormat: args.colorFormat ?? target.transforms?.colorFormat,
@@ -473,9 +475,7 @@ async function handleExport(
 					format: target.format,
 					...file,
 					content: stampSourceFile(file.content, sourceFileKey),
-					splitByCollection: !!(
-						args.splitByCollection ?? target.splitByCollection
-					),
+					splitByCollection: !!options.splitByCollection,
 				});
 			}
 			// Formatters warn once per (token, mode); keep each message once.

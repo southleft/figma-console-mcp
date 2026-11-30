@@ -166,7 +166,7 @@ export function referenceTargetPath(
   reference: string,
   index: Map<string, Token>,
 ): string[] {
-  const bare = reference.replace(/^\{|\}$/g, "");
+  const bare = bareReference(reference);
   const target = index.get(bare);
   if (target) return target.path;
   return bare.split(".");
@@ -183,7 +183,7 @@ export function resolveReference(
   seen: Set<string> = new Set(),
 ): TokenValue {
   // Strip the curly braces if present: "{color.primary}" → "color.primary"
-  const path = reference.replace(/^\{|\}$/g, "");
+  const path = bareReference(reference);
 
   if (seen.has(path)) {
     throw new Error(
@@ -221,6 +221,11 @@ export function resolveReference(
   return value;
 }
 
+/** A reference without its braces: "{color.bg}" → "color.bg". */
+export function bareReference(reference: string): string {
+  return reference.replace(/^\{|\}$/g, "");
+}
+
 /**
  * The mode a single-value format writes for a set: the first mode named
  * default, light or value (ignoring case), else the first mode.
@@ -235,7 +240,7 @@ export function pickPrimaryMode(modes: string[]): string {
  */
 export function opaqueLibraryId(reference: string | undefined): string | null {
   if (!isOpaqueLibraryRef(reference)) return null;
-  const bare = reference!.replace(/^\{|\}$/g, "");
+  const bare = bareReference(reference!);
   return bare === "unknown" ? "unknown" : bare.slice("__library:".length);
 }
 
@@ -245,7 +250,7 @@ export function opaqueLibraryId(reference: string | undefined): string | null {
  */
 export function isOpaqueLibraryRef(reference: string | undefined): boolean {
   if (!reference) return false;
-  const bare = reference.replace(/^\{|\}$/g, "");
+  const bare = bareReference(reference);
   return bare.startsWith("__library:") || bare === "unknown";
 }
 

@@ -850,3 +850,122 @@ describe("ninth review fixes", () => {
 	});
 });
 
+// From the tenth review round.
+describe("tenth review fixes", () => {
+	it("a token aliasing a composed color whose part ends in an unreadable library variable is skipped too", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:a", "V:x", "V:t"] }],
+			variables: [
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:gone/1:1") } },
+				{ id: "V:x", name: "x", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: { color: alias("V:a"), opacity: 50 } } },
+				{ id: "V:t", name: "t", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:x") } },
+			],
+		};
+		const d = convertFigmaVariablesToDocument(payload, {}).document;
+		for (const f of ["css-vars", "scss", "tailwind-v4"]) {
+			const out = format(documentForFormat(d, f).doc, { target: { format: f as any } }).files.map((x) => x.content).join("\n");
+			expect(out).not.toMatch(/var\(--x\)|:\s*\$x\b/);
+		}
+	});
+
+	it("with a modes filter, a cross-collection alias's fallback mode is read too", () => {
+		const payload = {
+			collections: [
+				{ id: "C:x", name: "x", modes: [{ modeId: "n", name: "Night" }], variableIds: ["V:x"] },
+				{ id: "C:y", name: "y", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }], variableIds: ["V:y"] },
+			],
+			variables: [
+				{ id: "V:x", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:x", valuesByMode: { n: { color: alias("V:y"), opacity: 50 } } },
+				{ id: "V:y", name: "t", resolvedType: "COLOR", variableCollectionId: "C:y", valuesByMode: { l: alias("VariableID:lib/1:1"), d: hex(0, 0, 0) } },
+			],
+		};
+		expect(unknownAliasIds(payload, undefined, ["Night", "Dark"])).toEqual(["VariableID:lib/1:1"]);
+	});
+});
+
+// From the tenth /code-review: one skip rule, so nothing references a skipped token.
+describe("one skip rule", () => {
+	const scssDangling = (out: string) => {
+		const defined = new Set([...out.matchAll(/^\s*(\$[A-Za-z0-9_-]+)\s*:/gm)].map((m) => m[1]));
+		const used = [...out.matchAll(/"[^"]+":\s*(\$[A-Za-z0-9_-]+)|:\s(\$[A-Za-z0-9_-]+)\s*;/g)].map((m) => m[1] ?? m[2]);
+		return used.filter((u) => !defined.has(u));
+	};
+	const cssDangling = (out: string) => {
+		const defined = new Set([...out.matchAll(/^\s*(--[A-Za-z0-9_-]+)\s*:/gm)].map((m) => m[1]));
+		return [...out.matchAll(/var\((--[A-Za-z0-9_-]+)/g)].map((m) => m[1]).filter((u) => !defined.has(u));
+	};
+	const render = (payload: any, f: string) =>
+		format(documentForFormat(convertFigmaVariablesToDocument(payload, {}).document, f).doc, { target: { format: f as any } }).files.map((x) => x.content).join("\n");
+
+	it("a composed color with a resolved literal and a skipped part stays (as its literal), and so do references to it", () => {
+		const payload = {
+			collections: [
+				{ id: "C:p", name: "prim", modes: [{ modeId: "pd", name: "Default" }, { modeId: "pa", name: "Alt" }], variableIds: ["V:b"] },
+				{ id: "C:t", name: "theme", modes: [{ modeId: "tl", name: "Light" }], variableIds: ["V:a", "V:c"] },
+			],
+			variables: [
+				{ id: "V:b", name: "b", resolvedType: "COLOR", variableCollectionId: "C:p", valuesByMode: { pd: hex(1, 0, 0), pa: alias("VariableID:gone/1:1") } },
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { tl: { color: alias("V:b"), opacity: 50 } } },
+				{ id: "V:c", name: "c", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { tl: alias("V:a") } },
+			],
+		};
+		const css = render(payload, "css-vars");
+		expect(cssDangling(css)).toEqual([]);
+		expect(css).toMatch(/--a:/); // written as its resolved color, not skipped
+		expect(scssDangling(render(payload, "scss"))).toEqual([]);
+	});
+
+	it("SCSS: a primary-mode composed color skipped through its opacity chain takes its references with it", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }], variableIds: ["V:o2", "V:o", "V:a", "V:c"] }],
+			variables: [
+				{ id: "V:o2", name: "o2", resolvedType: "FLOAT", variableCollectionId: "C:t", valuesByMode: { l: alias("VariableID:gone/1:1"), d: 50 } },
+				{ id: "V:o", name: "o", resolvedType: "FLOAT", variableCollectionId: "C:t", valuesByMode: { l: alias("V:o2"), d: alias("V:o2") } },
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: { color: hex(1, 0, 0), opacity: alias("V:o") }, d: { color: hex(1, 0, 0), opacity: alias("V:o") } } },
+				{ id: "V:c", name: "c", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: hex(0, 0, 0), d: alias("V:a") } },
+			],
+		};
+		expect(scssDangling(render(payload, "scss"))).toEqual([]);
+		expect(cssDangling(render(payload, "css-vars"))).toEqual([]);
+	});
+
+	it("with a modes filter, aliases followed from a fallback-mode target are followed in every mode", () => {
+		const payload = {
+			collections: [
+				{ id: "C:a", name: "a", modes: [{ modeId: "al", name: "Light" }], variableIds: ["V:a"] },
+				{ id: "C:x", name: "x", modes: [{ modeId: "xd", name: "Dark" }, { modeId: "xl", name: "Light" }], variableIds: ["V:t", "V:t2"] },
+			],
+			variables: [
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:a", valuesByMode: { al: { color: alias("V:t"), opacity: 50 } } },
+				{ id: "V:t", name: "t", resolvedType: "COLOR", variableCollectionId: "C:x", valuesByMode: { xd: alias("V:t2") } },
+				{ id: "V:t2", name: "t2", resolvedType: "COLOR", variableCollectionId: "C:x", valuesByMode: { xd: alias("VariableID:lib/1:1"), xl: hex(0, 0, 0) } },
+			],
+		};
+		expect(unknownAliasIds(payload, undefined, ["Light"])).toEqual(["VariableID:lib/1:1"]);
+	});
+});
+
+describe("library warnings are recognized in every format", () => {
+	it("every warning a formatter gives for an unresolvable library value counts as a library warning", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }], variableIds: ["V:a", "V:b", "V:c", "V:d"] }],
+			variables: [
+				// A plain alias to a library variable that wasn't read.
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: alias("VariableID:gone/1:1"), d: alias("VariableID:gone/1:1") } },
+				// A token aliasing it.
+				{ id: "V:b", name: "b", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: alias("V:a"), d: alias("V:a") } },
+				// Composed colors over a library part, with and without a resolvable literal.
+				{ id: "V:c", name: "c", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: { color: alias("VariableID:gone/1:1"), opacity: 50 }, d: { color: hex(1, 0, 0), opacity: alias("VariableID:gone/1:2") } } },
+				{ id: "V:d", name: "d", resolvedType: "FLOAT", variableCollectionId: "C:t", valuesByMode: { l: alias("VariableID:gone/1:3"), d: 4 } },
+			],
+		};
+		const { document, warnings: convertWarnings } = convertFigmaVariablesToDocument(payload, {});
+		const library = [...convertWarnings];
+		for (const f of ["css-vars", "tailwind-v4", "tailwind-v3", "scss", "ts-module", "json-flat", "json-nested", "style-dictionary-v3", "tokens-studio"]) { // every implemented non-DTCG format (DTCG keeps library references; less isn't implemented)
+			library.push(...format(documentForFormat(document, f).doc, { target: { format: f as any } }).warnings);
+		}
+		expect(library.length).toBeGreaterThan(0);
+		expect(library.filter((w) => !isLibraryWarning(w))).toEqual([]);
+	});
+});
+

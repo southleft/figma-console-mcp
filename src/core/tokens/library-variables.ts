@@ -16,7 +16,7 @@
  *     without the library tokens themselves.
  */
 import type { IFigmaConnector } from "../figma-connector.js";
-import { buildTokenLookup, isOpaqueLibraryRef, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
+import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
 import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
 import type { Token, TokenDocument, TokenSet, TokenValue } from "./types.js";
@@ -76,19 +76,27 @@ export function unknownAliasIds(
 	}
 	const byId = new Map(payload.variables.map((v) => [v.id, v]));
 	const unknown = new Set<string>();
-	// Local variables outside the scope that in-scope ones alias: their own
-	// aliases count too (Theme → Brand → library), since the converter
-	// resolves composed colors through them. Every mode of those, as the
-	// converter may land in any of them.
+	// Local variables in another collection (or outside the scope) that
+	// in-scope ones alias: their own aliases count too (Theme → Brand →
+	// library), since the converter resolves composed colors through them.
+	// Every mode of those, as the converter may land in any of them (a mode
+	// the filter excluded, when the alias has no same-named mode).
 	const visited = new Set<string>();
 	const queue: any[] = [];
-	const visit = (v: any, keep?: Set<string>) => {
+	// `allModes`: a variable reached through such an alias, whose every mode
+	// may be used, so every local target of it is followed the same way.
+	const visit = (v: any, keep?: Set<string>, allModes = false) => {
 		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
 			if (keep && !keep.has(modeId)) continue;
 			for (const id of aliasTargets(value)) {
 				const target = byId.get(id);
 				if (!target) unknown.add(id);
-				else if (inScope && !inScope.has(target.variableCollectionId) && !visited.has(id)) {
+				else if (
+					!visited.has(id) &&
+					(allModes ||
+						target.variableCollectionId !== v.variableCollectionId ||
+						(inScope && !inScope.has(target.variableCollectionId)))
+				) {
 					visited.add(id);
 					queue.push(target);
 				}
@@ -99,7 +107,7 @@ export function unknownAliasIds(
 		if (inScope && !inScope.has(v.variableCollectionId)) continue;
 		visit(v, wanted.get(v.variableCollectionId));
 	}
-	while (queue.length > 0) visit(queue.pop());
+	while (queue.length > 0) visit(queue.pop(), undefined, true);
 	return [...unknown];
 }
 
@@ -390,7 +398,7 @@ function libraryContext(doc: TokenDocument) {
 	const lookup = buildTokenLookup(doc);
 	const librarySetNames = new Set(doc.sets.filter(isLibrarySet).map((s) => s.name));
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
-	const entry = (reference: string) => lookup.get(reference.replace(/^\{|\}$/g, ""));
+	const entry = (reference: string) => lookup.get(bareReference(reference));
 	const isLibraryRef = (reference: string | undefined): reference is string => {
 		if (!reference) return false;
 		const e = entry(reference);
@@ -404,7 +412,7 @@ function libraryContext(doc: TokenDocument) {
 		let mode = startMode;
 		const seen = new Set<string>();
 		for (let hop = 0; hop < 64; hop++) {
-			const key = ref.replace(/^\{|\}$/g, "");
+			const key = bareReference(ref);
 			if (seen.has(key)) return null;
 			seen.add(key);
 			const e = lookup.get(key);
@@ -616,11 +624,21 @@ export function primaryModeMatters(format: string): boolean {
 }
 
 /**
- * A token whose alias chain ends at an unresolvable library reference can't
- * be written either: its target is skipped. Give it the same opaque form, so
- * formatters skip it with a comment instead of emitting a reference
- * (var(--x), $x, {x}) to a token the output doesn't define. Applies to
- * files without library sets too ("skip" exports, failed reads).
+ * A value that leads to an unresolvable library reference can't be written,
+ * and neither can anything that references it: give those the same opaque
+ * form, so formatters skip them with a comment instead of emitting a
+ * reference (var(--x), $x, {x}) to a token the output doesn't define.
+ * Applies to files without library sets too ("skip" exports, failed reads).
+ *
+ * One rule decides what's skipped, computed to a fixed point over every
+ * (token, mode):
+ *   - a reference is skipped when it's opaque, or its target is skipped in
+ *     the mode the output uses: the same mode, the target's only value, or
+ *     (no matching mode) any of its modes; with primaryModeMatters, also the
+ *     target's primary mode (SCSS's $token, Style Dictionary's {token});
+ *   - a composed color without a literal is skipped when a part is;
+ *   - a composed color with a literal is written as that literal: a skipped
+ *     part takes the opaque form, which formatters answer with the literal.
  */
 export function skipReferencesToUnresolved(
 	doc: TokenDocument,
@@ -628,57 +646,66 @@ export function skipReferencesToUnresolved(
 ): { doc: TokenDocument; skipped: number } {
 	const lookup = buildTokenLookup(doc);
 	const setModes = new Map(doc.sets.map((s) => [s.name, s.modes]));
-	// `seen` is shared across the recursion below (keyed by token and mode),
-	// so an alias loop across collections can't recurse forever.
-	const endsOpaque = (reference: string, mode: string, seen: Set<string> = new Set()): string | null => {
-		let ref = reference;
-		for (let hop = 0; hop < 64; hop++) {
-			if (isOpaqueLibraryRef(ref)) return ref;
-			const key = ref.replace(/^\{|\}$/g, "");
-			if (seen.has(`${key}|${mode}`)) return null;
-			seen.add(`${key}|${mode}`);
-			const e = lookup.get(key);
-			if (!e) return null;
-			// Formats that name a token by its primary-mode value (SCSS's
-			// $token, Style Dictionary's {token}) reference that value from every
-			// mode: if it's skipped, so is the reference.
-			if (opts.primaryModeMatters) {
-				// The mode the format writes as the token itself (pickPrimaryMode).
-				const modes = setModes.get(e.setName);
-				const primary = modes?.length ? pickPrimaryMode(modes) : undefined;
-				const pv = primary !== undefined ? e.token.values[primary] : undefined;
-				if (pv && primary !== undefined && primary !== mode) {
-					const r = opaqueRefOf(pv);
-					if (r) return r;
-					if (pv.reference) {
-						const deeper = endsOpaque(pv.reference, primary, seen);
-						if (deeper) return deeper;
-					}
-				}
-			}
-			const vals = Object.values(e.token.values);
-			let v = e.token.values[mode] ?? (vals.length === 1 ? vals[0] : undefined);
-			if (!v) {
-				// No matching mode (an alias across collections with different
-				// modes): the output references the target in every mode, so if
-				// any of its modes is skipped, so is this reference.
-				for (const [m, other] of Object.entries(e.token.values)) {
-					const r = opaqueRefOf(other);
-					if (r) return r;
-					if (other.reference) {
-						const deeper = endsOpaque(other.reference, m, seen);
-						if (deeper) return deeper;
-					}
-				}
-				return null;
-			}
-			if (v.composed) return v.literal === undefined ? (opaquePart(v.composed) ?? null) : null;
-			if (!v.reference) return null;
-			ref = v.reference;
-		}
-		return null;
+	// token → mode → the opaque reference it's skipped for.
+	const skippedBy = new Map<Token, Map<string, string>>();
+	const cause = (token: Token, mode: string) => skippedBy.get(token)?.get(mode);
+	const mark = (token: Token, mode: string, why: string) => {
+		let m = skippedBy.get(token);
+		if (!m) skippedBy.set(token, (m = new Map()));
+		m.set(mode, why);
 	};
+	// Why a reference (in a value of the given mode) is skipped, if it is.
+	const refSkipped = (reference: string | undefined, mode: string): string | undefined => {
+		if (!reference) return undefined;
+		if (isOpaqueLibraryRef(reference)) return reference;
+		const e = lookup.get(bareReference(reference));
+		if (!e) return undefined;
+		const t = e.token;
+		if (opts.primaryModeMatters) {
+			const modes = setModes.get(e.setName);
+			const primary = modes?.length ? pickPrimaryMode(modes) : undefined;
+			if (primary !== undefined && primary !== mode && t.values[primary] !== undefined) {
+				const why = cause(t, primary);
+				if (why) return why;
+			}
+		}
+		if (t.values[mode] !== undefined) return cause(t, mode);
+		const modes = Object.keys(t.values);
+		if (modes.length === 1) return cause(t, modes[0]);
+		// No matching mode: the output references the target in every mode.
+		for (const m of modes) {
+			const why = cause(t, m);
+			if (why) return why;
+		}
+		return undefined;
+	};
+	const partRef = (p: { reference: string } | { literal: unknown } | any): string | undefined =>
+		p && "reference" in p ? p.reference : undefined;
+	const valueSkipped = (v: TokenValue, mode: string): string | undefined => {
+		if (v.composed) {
+			if (v.literal !== undefined) return undefined;
+			return refSkipped(partRef(v.composed.color), mode) ?? refSkipped(partRef(v.composed.opacity), mode);
+		}
+		return refSkipped(v.reference, mode);
+	};
+	// Fixed point: each pass can only add (token, mode) pairs, so it ends.
+	for (let changed = true; changed; ) {
+		changed = false;
+		for (const set of doc.sets) {
+			for (const token of set.tokens) {
+				for (const [mode, v] of Object.entries(token.values)) {
+					if (cause(token, mode)) continue;
+					const why = valueSkipped(v, mode);
+					if (why) {
+						mark(token, mode, why);
+						changed = true;
+					}
+				}
+			}
+		}
+	}
 	let skipped = 0;
+	let any = false;
 	const sets = doc.sets.map((set) => ({
 		...set,
 		tokens: set.tokens.map((token) => {
@@ -686,25 +713,37 @@ export function skipReferencesToUnresolved(
 			const values: Record<string, TokenValue> = {};
 			for (const [mode, value] of Object.entries(token.values)) {
 				let next = value;
-				const refs = value.composed
-					? [value.composed.color, value.composed.opacity].map((p) => ("reference" in p ? p.reference : undefined))
-					: [value.reference];
-				for (const r of refs) {
-					if (!r || isOpaqueLibraryRef(r)) continue;
-					const opaque = endsOpaque(r, mode);
-					if (opaque) {
-						next = { reference: opaque };
+				const why = cause(token, mode);
+				if (why) {
+					if (!(value.reference && isOpaqueLibraryRef(value.reference) && !value.composed)) {
+						next = { reference: why };
 						skipped++;
-						break;
+					}
+				} else if (value.composed && value.literal !== undefined) {
+					// Written as its literal: a part leading to a skipped token takes
+					// the opaque form, so formatters use the literal, not a reference.
+					const c = value.composed;
+					const colorWhy = isOpaqueLibraryRef(partRef(c.color)) ? undefined : refSkipped(partRef(c.color), mode);
+					const opacityWhy = isOpaqueLibraryRef(partRef(c.opacity)) ? undefined : refSkipped(partRef(c.opacity), mode);
+					if (colorWhy || opacityWhy) {
+						next = {
+							...value,
+							composed: {
+								...c,
+								...(colorWhy ? { color: { reference: colorWhy } } : {}),
+								...(opacityWhy ? { opacity: { reference: opacityWhy } } : {}),
+							},
+						};
 					}
 				}
 				if (next !== value) changed = true;
 				values[mode] = next;
 			}
+			if (changed) any = true;
 			return changed ? { ...token, values } : token;
 		}),
 	}));
-	return skipped ? { doc: { ...doc, sets }, skipped } : { doc, skipped: 0 };
+	return any ? { doc: { ...doc, sets }, skipped } : { doc, skipped: 0 };
 }
 
 /** Counts for a library read, for callers that report it (the Token Browser's toast). */
@@ -766,7 +805,7 @@ export function needsLibraryContext(doc: TokenDocument, local?: TokenDocument): 
 	const localLookup = local ? buildTokenLookup(local) : null;
 	const needs = (reference: string | undefined): boolean => {
 		if (!reference || isOpaqueLibraryRef(reference)) return false;
-		if (!lib.exists(reference)) return !localLookup?.has(reference.replace(/^\{|\}$/g, ""));
+		if (!lib.exists(reference)) return !localLookup?.has(bareReference(reference));
 		return lib.isLibraryRef(reference) && lib.sentinel(reference) === "{unknown}";
 	};
 	for (const set of doc.sets) {
