@@ -40,6 +40,9 @@ export interface FormatResult {
   warnings: string[];
 }
 
+/** Export formats that have no formatter yet (format() throws for them). */
+export const UNIMPLEMENTED_FORMATS: ReadonlySet<string> = new Set(["less"]);
+
 export function format(
   doc: TokenDocument,
   options: FormatOptions,

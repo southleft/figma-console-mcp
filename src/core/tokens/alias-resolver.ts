@@ -221,6 +221,31 @@ export function resolveReference(
   return value;
 }
 
+/**
+ * The mode an alias resolves to in its target's collection, given the mode
+ * it's reached from: the same name (ignoring case for a library collection)
+ * if the target has a value there, else the collection's first (default)
+ * mode. One rule for the converter's composed colors and the library values
+ * written in place, so both read a chain the same way.
+ */
+export function pickAliasMode(
+  targetModes: readonly string[],
+  from: string | undefined,
+  ignoreCase: boolean,
+  has: (mode: string) => boolean,
+): string | undefined {
+  if (from !== undefined) {
+    const exact = targetModes.find((m) => m === from);
+    if (exact !== undefined && has(exact)) return exact;
+    if (exact === undefined && ignoreCase) {
+      const lower = from.toLowerCase();
+      const loose = targetModes.find((m) => m.toLowerCase() === lower);
+      if (loose !== undefined && has(loose)) return loose;
+    }
+  }
+  return targetModes[0];
+}
+
 /** A reference without its braces: "{color.bg}" → "color.bg". */
 export function bareReference(reference: string): string {
   return reference.replace(/^\{|\}$/g, "");
@@ -241,7 +266,8 @@ export function pickPrimaryMode(modes: string[]): string {
 export function opaqueLibraryId(reference: string | undefined): string | null {
   if (!isOpaqueLibraryRef(reference)) return null;
   const bare = bareReference(reference!);
-  return bare === "unknown" ? "unknown" : bare.slice("__library:".length);
+  // "{__library:}" (no ID) is a library reference nothing can name: "unknown".
+  return bare === "unknown" ? "unknown" : bare.slice("__library:".length) || "unknown";
 }
 
 /**
@@ -251,8 +277,7 @@ export function opaqueLibraryId(reference: string | undefined): string | null {
 export function isOpaqueLibraryRef(reference: string | undefined): boolean {
   if (!reference) return false;
   const bare = bareReference(reference);
-  // "{__library:}" (no ID) names nothing: not an opaque library reference.
-  return (bare.startsWith("__library:") && bare.length > "__library:".length) || bare === "unknown";
+  return bare.startsWith("__library:") || bare === "unknown";
 }
 
 /**

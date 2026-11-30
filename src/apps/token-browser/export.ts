@@ -20,15 +20,6 @@ export interface TokenBrowserData {
 	[key: string]: any;
 }
 
-/** Format the browser's tokens for download. Pure, so it's testable without a server. */
-export function exportTokenBrowserData(
-	data: TokenBrowserData,
-	format: TokenBrowserExportFormat,
-	fileKey?: string,
-): { files: Array<{ path: string; content: string }>; warnings: string[]; unresolvedLibraryValues: number } {
-	return exportTokenBrowserDocument(convertTokenBrowserData(data, fileKey), format);
-}
-
 /**
  * The browser's variables as a token document (convert once, format many
  * times). Library collections REST data lists next to the file's own become

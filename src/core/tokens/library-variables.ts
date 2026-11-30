@@ -16,7 +16,7 @@
  *     without the library tokens themselves.
  */
 import type { IFigmaConnector } from "../figma-connector.js";
-import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
+import { bareReference, buildTokenLookup, isOpaqueLibraryRef, pickAliasMode, pickPrimaryMode, slugifySetName } from "./alias-resolver.js";
 import { canonicalizeTokenValueForComparison } from "./dialect.js";
 import { isComposedColor, isVariableAlias } from "./composed-value.js";
 import { FIGMA_MCP_EXTENSION_KEY, type Token, type TokenDocument, type TokenSet, type TokenValue } from "./types.js";
@@ -299,6 +299,14 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 export function withRemoteAsLibrary<P extends { collections: any[]; variables: any[] }>(payload: P): P {
 	// Already library-flagged ones (a payload this ran on) stay as they are.
 	const remote = payload.collections.filter((c) => c.remote && !c.library);
+	// A remote variable whose collection isn't listed can't be placed in a
+	// library set: leave it out, so it's read like any other library alias.
+	const listed = new Set(payload.collections.map((c) => c.id));
+	const orphans = payload.variables.filter((v) => v.remote && !listed.has(v.variableCollectionId));
+	if (orphans.length > 0) {
+		const orphanIds = new Set(orphans.map((v) => v.id));
+		payload = { ...payload, variables: payload.variables.filter((v) => !orphanIds.has(v.id)) };
+	}
 	if (remote.length === 0) return payload;
 	const remoteIds = new Set(remote.map((c) => c.id));
 	const local = {
@@ -365,10 +373,9 @@ export function withoutLibrarySets(doc: TokenDocument): TokenDocument {
  * collection, else its default, which a token file can't encode.) Returns
  * how many values were written and how many couldn't be resolved.
  */
-export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocument; inlined: number; unresolved: number } {
-	if (!doc.sets.some(isLibrarySet)) return { doc, inlined: 0, unresolved: 0 };
+export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocument; unresolved: number } {
+	if (!doc.sets.some(isLibrarySet)) return { doc, unresolved: 0 };
 	const lib = libraryContext(doc);
-	let inlined = 0;
 	let unresolved = 0;
 	// The value a reference into a library resolves to, or the opaque library
 	// sentinel (formatters skip it with a comment, as before) when it can't.
@@ -377,7 +384,6 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 		// broke at (named in the skip comment, not the first one it reached).
 		const r = lib.walk(reference, mode);
 		if ("value" in r) {
-			inlined++;
 			return { literal: r.value.literal, ...(r.value.rawColor ? { rawColor: r.value.rawColor } : {}) };
 		}
 		unresolved++;
@@ -419,7 +425,6 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						if (value.literal !== undefined) {
 							// Figma resolved this color: it's written as that color (a part
 							// left opaque is answered with it by the formatters).
-							inlined++;
 							next = { ...value, composed: parts };
 						} else if (failed) {
 							// Writing the color without a part would be wrong: skip it,
@@ -427,7 +432,6 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 							unresolved++;
 							next = { reference: failed.startsWith("{") ? failed : `{${failed}}` };
 						} else {
-							inlined++;
 							const { reference: _fallbackRef, ...rest } = value;
 							next = { ...rest, composed: parts };
 						}
@@ -441,7 +445,7 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 			return changed ? { ...token, values } : token;
 		}),
 	}));
-	return { doc: { ...doc, sets }, inlined, unresolved };
+	return { doc: { ...doc, sets }, unresolved };
 }
 
 /** A composed color's part that's in the opaque library form, if any. */
@@ -517,10 +521,10 @@ function buildLibraryContext(doc: TokenDocument) {
 			if (!e) return fail();
 			last = ref;
 			const modes = setModes.get(e.setName) ?? [];
+			// The converter's rule (pickAliasMode): same name, ignoring case in a
+			// library set, else the set's first mode.
 			const picked =
-				(e.token.values[mode] !== undefined ? mode : undefined) ??
-				modes.find((m) => m.toLowerCase() === mode.toLowerCase() && e.token.values[m] !== undefined) ??
-				(modes[0] !== undefined && e.token.values[modes[0]] !== undefined ? modes[0] : undefined) ??
+				pickAliasMode(modes, mode, librarySetNames.has(e.setName), (m) => e.token.values[m] !== undefined) ??
 				Object.keys(e.token.values)[0];
 			const v = picked !== undefined ? e.token.values[picked] : undefined;
 			if (!v) return fail();
@@ -540,16 +544,12 @@ function buildLibraryContext(doc: TokenDocument) {
 		}
 		return fail();
 	};
-	const resolve = (reference: string, mode: string): TokenValue | null => {
-		const r = walk(reference, mode);
-		return "value" in r ? r.value : null;
-	};
 	const sentinel = (reference: string): string => {
 		const id = entry(reference)?.token.extensions?.[FIGMA_MCP_EXTENSION_KEY]?.variableId;
 		return typeof id === "string" ? `{__library:${id}}` : "{unknown}";
 	};
 	const exists = (reference: string): boolean => !!entry(reference);
-	return { isLibraryRef, walk, resolve, sentinel, exists };
+	return { isLibraryRef, walk, sentinel, exists };
 }
 
 /**
@@ -1037,8 +1037,13 @@ const LIBRARY_SET_PATH = /^(?:[^.]*-)?(?:[0-9a-f]{6}|[0-9a-f]{12}|[0-9a-f]{13,})
 export function needsLibraryContext(doc: TokenDocument, local?: TokenDocument): boolean {
 	const lib = libraryContext(doc);
 	const localLookup = local ? buildTokenLookup(local) : null;
+	// Set names of the Figma file's own collections: a reference into one of
+	// them (a variable since deleted, say) isn't a library reference, however
+	// its name ends.
+	const localSets = new Set((local?.sets ?? []).filter((s) => !isLibrarySet(s)).map((s) => slugifySetName(s.name)));
 	const needs = (reference: string | undefined): boolean => {
 		if (!reference || isOpaqueLibraryRef(reference)) return false;
+		if (localSets.has(bareReference(reference).split(".")[0])) return false;
 		// A reference that resolves nowhere: a library reference only if it
 		// points into a tagged library set ("palette-light-a1b2c3.blue.500"),
 		// as export always names them; anything else (a typo, a local

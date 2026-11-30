@@ -62,6 +62,7 @@ export {
 
 export {
   format,
+  UNIMPLEMENTED_FORMATS,
   type FormatOptions,
   type FormatResult,
 } from "./formatters/index.js";

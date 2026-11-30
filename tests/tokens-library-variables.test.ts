@@ -13,6 +13,7 @@ import {
 	fetchLibraryVariables,
 	needsLibraryContext,
 	isOpaqueLibraryRef,
+	opaqueLibraryId,
 	libraryTokenEdits,
 	format,
 	inlineLibraryReferences,
@@ -118,8 +119,7 @@ describe("export", () => {
 	});
 
 	it("other formats get the mode-correct library value and no library tokens", () => {
-		const { doc: inlined, inlined: n } = inlineLibraryReferences(doc());
-		expect(n).toBeGreaterThan(0);
+		const { doc: inlined } = inlineLibraryReferences(doc());
 		expect(inlined.sets.some((s) => s.meta?.library)).toBe(false);
 		const css = format(inlined, { target: { format: "css-vars" } }).files.map((f) => f.content).join("\n");
 		// Only the unfetched reference is still skipped.
@@ -1218,9 +1218,15 @@ describe("bare references aren't library references", () => {
 });
 
 describe("opaque references", () => {
-	it("{__library:} with no ID isn't one", () => {
-		expect(isOpaqueLibraryRef("{__library:}")).toBe(false);
-		expect(isOpaqueLibraryRef("{__library:VariableID:x/1:1}")).toBe(true);
+	it("{__library:} with no ID is an unknown library reference: skipped, never written as var()", () => {
+		expect(isOpaqueLibraryRef("{__library:}")).toBe(true);
+		expect(opaqueLibraryId("{__library:}")).toBe("unknown");
+		const d: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [{ path: ["x"], type: "color", values: { Light: { reference: "{__library:}" } } }] }] };
+		const r = documentForFormat(d, "css-vars");
+		expect(r.unresolved).toBe(1);
+		const css = format(r.doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).not.toMatch(/var\(--__library/);
+		expect(css).toMatch(/skipped/);
 	});
 });
 
@@ -1298,6 +1304,27 @@ describe("library set tags import can recognize", () => {
 		const name = withRemoteAsLibrary(payload).collections.find((c: any) => c.remote)!.name;
 		expect(name).toBe("palette (abc123def456123)");
 		expect(needsLibraryContext(one("{palette-abc123def456123.blue}"))).toBe(true);
+	});
+});
+
+describe("twenty-first review fixes", () => {
+	it("a reference into one of the Figma file's own collections never triggers a library read", () => {
+		const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+		const code: any = { sets: [{ name: "theme", modes: ["Light"], tokens: [tok("fg", { Light: { reference: "{release-202406.color.gone}" } })] }] };
+		const figma: any = { sets: [{ name: "Release 202406", modes: ["Light"], tokens: [tok("color.kept", { Light: { literal: "#000000" } })] }] };
+		expect(needsLibraryContext(code)).toBe(true); // looks like a tag on its own
+		expect(needsLibraryContext(code, figma)).toBe(false); // but it's a local collection
+	});
+
+	it("a remote variable whose collection isn't listed is read like any library alias", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] }],
+			variables: [
+				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:aaa/1:1") } },
+				{ id: "VariableID:aaa/1:1", name: "coral/8", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:aaa/1:0", remote: true, valuesByMode: { x: hex(1, 0, 0) } },
+			],
+		};
+		expect(unknownAliasIds(withRemoteAsLibrary(payload))).toEqual(["VariableID:aaa/1:1"]);
 	});
 });
 

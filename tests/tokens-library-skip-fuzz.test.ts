@@ -73,6 +73,7 @@ const sd = (out: string) => {
 const CASES: Array<{ format: string; opts: any; dangling: (s: string) => string[] }> = [
 	{ format: "css-vars", opts: {}, dangling: css },
 	{ format: "tailwind-v4", opts: {}, dangling: css },
+	{ format: "css-vars", opts: { splitByMode: true }, dangling: css },
 	{ format: "scss", opts: {}, dangling: scss },
 	{ format: "scss", opts: { splitByMode: true }, dangling: scss },
 	{ format: "style-dictionary-v3", opts: {}, dangling: sd },

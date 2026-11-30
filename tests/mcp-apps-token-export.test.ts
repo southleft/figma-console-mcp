@@ -2,7 +2,10 @@
  * Token Browser downloads use the figma_export_tokens formatter on the data
  * the browser shows (two modes, an alias, a number).
  */
-import { TOKEN_BROWSER_EXPORT_FORMATS, exportTokenBrowserData, fileKeyOf } from "../src/apps/token-browser/export";
+import { TOKEN_BROWSER_EXPORT_FORMATS, convertTokenBrowserData, exportTokenBrowserDocument, fileKeyOf } from "../src/apps/token-browser/export";
+
+// The server's download path: convert once, then format.
+const exportTokenBrowserData = (data: any, format: any, fileKey?: string) => exportTokenBrowserDocument(convertTokenBrowserData(data, fileKey), format);
 
 const data = {
 	collections: [

@@ -78,6 +78,7 @@ import {
 	opaqueLibraryId,
 	bareReference,
 	resolveOutputTargets,
+	UNIMPLEMENTED_FORMATS,
 	stripRawColorFromValues,
 	type TokenDocument,
 } from "./tokens/index.js";
@@ -388,7 +389,10 @@ async function handleExport(
 		splitByCollection: args.splitByCollection ?? t.splitByCollection,
 		resolveAliases: args.resolveAliases ?? t.resolveAliases,
 	});
-	const usesLibraryValues = targets.some((t) => formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split");
+	// Formats without a formatter produce nothing, so they don't need a read.
+	const usesLibraryValues = targets.some(
+		(t) => !UNIMPLEMENTED_FORMATS.has(t.format) && formatDocumentKind(t.format, targetOptions(t)) !== "dtcg-split",
+	);
 	// Split DTCG is written from the variables as read, without the library
 	// read, so its files don't change with which other targets an export has.
 	const payloadWithoutLibrary = payload;
@@ -437,13 +441,13 @@ async function handleExport(
 			// Notes only this conversion gives describe the split files. Its
 			// per-alias notes (one per library alias and mode) become one line.
 			const mainNotes = new Set(warnings);
-			// Distinct library variables (the converter notes each per token and mode).
+			// Distinct library variables (the converter notes each per token and
+			// mode), including ones the main conversion couldn't read either.
 			const opaqueIds = new Set<string>();
 			for (const w of converted.warnings) {
-				if (mainNotes.has(w)) continue;
 				const alias = /^Alias to unknown variable ID (\S+)/.exec(w);
 				if (alias) opaqueIds.add(alias[1]);
-				else addWarning(`[dtcg split] ${w}`);
+				else if (!mainNotes.has(w)) addWarning(`[dtcg split] ${w}`);
 			}
 			const opaque = opaqueIds.size;
 			if (opaque > 0) {
@@ -500,8 +504,9 @@ async function handleExport(
 			// One set of options for the document and the formatter, so the
 			// document kind always matches what the formatter writes.
 			const options = targetOptions(target);
+			// No formatter: the error below says so, without a library note first.
 			const result = formatTokenDocument(
-				documentFor(target.format, options),
+				UNIMPLEMENTED_FORMATS.has(target.format) ? document : documentFor(target.format, options),
 				{
 				target: {
 					...target,

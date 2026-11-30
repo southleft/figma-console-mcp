@@ -20,7 +20,7 @@ import type {
   TokenValue,
   ComposedColor,
 } from "./types.js";
-import { slugifySetName } from "./alias-resolver.js";
+import { pickAliasMode, slugifySetName } from "./alias-resolver.js";
 import { composedAlpha, isComposedColor, isVariableAlias } from "./composed-value.js";
 import { stripRawColorFromValues } from "./dialect.js";
 
@@ -647,21 +647,22 @@ function resolveFigmaValue(
     if (target.variableCollectionId !== owner.variableCollectionId || target.valuesByMode[modeId] === undefined) {
       // Same mode NAME in the target collection if it has one (matching how
       // formatters resolve aliases), else that collection's default mode.
+      // pickAliasMode: same name (ignoring case for a library collection),
+      // else the collection's default mode; one rule with library-variables.ts.
       const names = modeNameRegistry.get(variableById);
       const ownerModeName = names?.get(owner.variableCollectionId)?.get(modeId);
-      let sameName: string | undefined;
-      if (ownerModeName) {
-        const targetModes = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
-        // A library collection's modes match ignoring case ("dark" for "Dark"),
-        // as library values written in place do; local collections stay exact.
-        const ignoreCase = libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
-        sameName = (targetModes.find(([, n]) => n === ownerModeName) ??
-          (ignoreCase ? targetModes.find(([, n]) => n.toLowerCase() === ownerModeName.toLowerCase()) : undefined))?.[0];
-      }
-      const defaults = defaultModeRegistry.get(variableById);
+      const targetEntries = [...(names?.get(target.variableCollectionId)?.entries() ?? [])];
+      const idByName = new Map(targetEntries.map(([id, n]) => [n, id]));
+      const ignoreCase = !!libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
+      const picked = pickAliasMode(
+        targetEntries.map(([, n]) => n),
+        ownerModeName,
+        ignoreCase,
+        (name) => target.valuesByMode[idByName.get(name)!] !== undefined,
+      );
       targetMode =
-        (sameName && target.valuesByMode[sameName] !== undefined ? sameName : undefined) ??
-        defaults?.get(target.variableCollectionId) ??
+        (picked !== undefined ? idByName.get(picked) : undefined) ??
+        defaultModeRegistry.get(variableById)?.get(target.variableCollectionId) ??
         Object.keys(target.valuesByMode)[0];
     }
     return resolveFigmaValue(target.valuesByMode[targetMode], target, targetMode, variableById, depth + 1);

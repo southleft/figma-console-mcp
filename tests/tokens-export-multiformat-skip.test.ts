@@ -94,3 +94,29 @@ describe("split DTCG and the library read", () => {
 		expect(lastWarnings.some((w) => /^\[dtcg split\] Alias to unknown variable ID/.test(w))).toBe(false);
 	});
 });
+
+describe("unimplemented formats", () => {
+	it("an export to less doesn't read libraries or note skipped library values", async () => {
+		const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+		const theme = {
+			fileKey: "fileA",
+			variableCollections: [{ id: "C:1", name: "theme", modes: [{ modeId: "m1", name: "Light" }], defaultModeId: "m1", variableIds: ["V:1"] }],
+			variables: [{ id: "V:1", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:1", valuesByMode: { m1: alias("VariableID:lib/1:1") } }],
+		};
+		let handler: any;
+		const reads: string[] = [];
+		const conn = {
+			getVariablesFromPluginUI: async () => theme,
+			getVariables: async () => theme,
+			executeCodeViaUI: async (code: string) => (reads.push(code), { success: false, error: "n/a" }),
+		};
+		registerExportTokensTool({ registerTool: (_n: string, _c: any, h: any) => (handler = h) } as any, async () => conn as any, {});
+		const res = await handler({ format: "less" });
+		const out = JSON.parse(res.content[0].text);
+		expect(reads.filter((c) => c.includes("const anchors ="))).toHaveLength(0);
+		const notes: string[] = out.warnings ?? [];
+		expect(notes.some((w) => /skipped in the less output/.test(w))).toBe(false);
+		expect(notes.some((w) => /not implemented/.test(w))).toBe(true);
+	});
+});
+
