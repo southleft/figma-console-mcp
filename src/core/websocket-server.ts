@@ -18,6 +18,7 @@ import { EventEmitter } from 'events';
 import { createServer as createHttpServer, IncomingMessage, ServerResponse } from 'http';
 import type { Server as HttpServer } from 'http';
 import { readFileSync } from 'fs';
+import { connect as netConnect } from 'net';
 import { join } from 'path';
 import { createChildLogger } from './logger.js';
 import { PACKAGE_ROOT } from './resolve-package-root.js';
@@ -271,6 +272,10 @@ export class FigmaWebSocketServer extends EventEmitter {
   private options: WebSocketServerOptions;
   private _isStarted = false;
   private _startedAt = Date.now();
+  /** Set when ::1 was unreachable and the server re-bound on IPv4. */
+  private _loopbackFallback: string | null = null;
+  /** Reachability check for the bound IPv6 loopback. Replaceable in tests. */
+  static loopbackProbe: (host: string, port: number) => Promise<boolean> = (host, port) => canConnect(host, port, 1000);
   private consoleBufferSize = 1000;
   private documentChangeBufferSize = 200;
   /** Heartbeat interval for detecting dead connections via ping/pong */
@@ -385,15 +390,42 @@ export class FigmaWebSocketServer extends EventEmitter {
         this.httpServer.on('error', onStartupError);
         this.wss.on('error', onStartupError);
 
-        // Start listening on the HTTP server (which also handles WS upgrades)
-        this.httpServer.listen(this.options.port, this.options.host || 'localhost', () => {
+        const onListening = () => {
           this._isStarted = true;
           this.startHeartbeat();
           logger.info(
-            { port: this.options.port, host: this.options.host || 'localhost' },
+            { port: this.options.port, address: (this.httpServer?.address() as any)?.address, loopbackFallback: this._loopbackFallback },
             'WebSocket bridge server started (with HTTP plugin UI endpoint)'
           );
           resolve();
+        };
+
+        // Start listening on the HTTP server (which also handles WS upgrades).
+        // With the default host, Node may bind `localhost` to the IPv6 loopback
+        // only. If ::1 doesn't accept connections on this machine, nothing can
+        // reach the server, so check once and fall back to 127.0.0.1. A
+        // re-bind that fails (e.g. another server holds 127.0.0.1 on this
+        // port) goes through onStartupError, so the caller tries the next port.
+        this.httpServer.listen(this.options.port, this.options.host || 'localhost', () => {
+          const bound = this.httpServer?.address() as import('net').AddressInfo | null;
+          // Only the default (`localhost`) is checked: an explicit address is the user's choice.
+          const explicitHost = this.options.host && this.options.host !== 'localhost';
+          if (explicitHost || !bound || bound.address !== '::1') {
+            onListening();
+            return;
+          }
+          FigmaWebSocketServer.loopbackProbe('::1', bound.port).then((ok) => {
+            if (ok || !this.httpServer) {
+              onListening();
+              return;
+            }
+            logger.warn({ port: bound.port }, 'IPv6 loopback (::1) is not accepting connections (often a Mac out of local ports after a long uptime); re-binding on 127.0.0.1');
+            this.httpServer.close(() => {
+              if (!this.httpServer) return;
+              this._loopbackFallback = '127.0.0.1';
+              this.httpServer.listen(bound.port, '127.0.0.1', onListening);
+            });
+          });
         });
 
         this.wss.on('connection', (ws: WebSocket) => {
@@ -1029,6 +1061,11 @@ export class FigmaWebSocketServer extends EventEmitter {
    * Only available after the server has started listening.
    * Returns the actual port — critical when using port 0 for OS-assigned ports.
    */
+  /** The address the server fell back to when ::1 was unreachable, or null. */
+  get loopbackFallback(): string | null {
+    return this._loopbackFallback;
+  }
+
   address(): import('net').AddressInfo | null {
     // Use the HTTP server's address (which is the actual listening socket)
     if (this.httpServer) {
@@ -1455,4 +1492,20 @@ export function heldPinMessage(pin: { fileKey: string; fileName: string | null }
     `Open the Desktop Bridge plugin in that file (it is pinned again when it connects), ` +
     `or call figma_navigate to choose a connected file (figma_list_open_files lists them).`
   );
+}
+
+/** True if a TCP connection to host:port succeeds within timeoutMs. */
+export function canConnect(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = netConnect({ host, port });
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
 }
