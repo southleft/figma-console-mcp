@@ -495,7 +495,7 @@ function convertValue(
         composed,
       };
     }
-    if (pointsOutside(rawValue, variableById)) {
+    if (pointsOutside(rawValue, variable, modeId, variableById)) {
       const composedNote = `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity, but one part points at a variable outside this file (likely a library) — exported without a resolved fallback color.`;
       warnings.push(composedNote);
       outsideRegistry.get(warnings)?.composed.push(composedNote);
@@ -667,6 +667,31 @@ function isRgb(value: unknown): value is Rgba {
  * semi-transparent color keeps its own alpha, which is what Figma does.
  * Returns undefined when a hop leaves the file (library variable) or loops.
  */
+/**
+ * The mode of `target` an alias from `owner`'s `modeId` resolves to: the same
+ * mode within a collection; across collections (or with no value there), the
+ * same mode name (ignoring case for a library collection) via pickAliasMode,
+ * else the target collection's default mode. One rule with library-variables.ts.
+ */
+function aliasTargetMode(target: FigmaVariable, owner: FigmaVariable, modeId: string, variableById: Map<string, FigmaVariable>): string {
+  if (target.variableCollectionId === owner.variableCollectionId && target.valuesByMode[modeId] !== undefined) return modeId;
+  const ownerModeName = modeNameRegistry.get(variableById)?.get(owner.variableCollectionId)?.get(modeId);
+  const lookup = modeLookupRegistry.get(variableById)?.get(target.variableCollectionId);
+  const idByName = lookup?.idByName ?? new Map<string, string>();
+  const ignoreCase = !!libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
+  const picked = pickAliasMode(
+    lookup?.names ?? [],
+    ownerModeName,
+    ignoreCase,
+    (name) => target.valuesByMode[idByName.get(name)!] !== undefined,
+  );
+  return (
+    (picked !== undefined ? idByName.get(picked) : undefined) ??
+    defaultModeRegistry.get(variableById)?.get(target.variableCollectionId) ??
+    Object.keys(target.valuesByMode)[0]
+  );
+}
+
 function resolveFigmaValue(
   raw: unknown,
   owner: FigmaVariable,
@@ -678,27 +703,7 @@ function resolveFigmaValue(
   if (isVariableAlias(raw)) {
     const target = variableById.get(raw.id);
     if (!target) return undefined;
-    let targetMode = modeId;
-    if (target.variableCollectionId !== owner.variableCollectionId || target.valuesByMode[modeId] === undefined) {
-      // Same mode NAME in the target collection if it has one (matching how
-      // formatters resolve aliases), else that collection's default mode.
-      // pickAliasMode: same name (ignoring case for a library collection),
-      // else the collection's default mode; one rule with library-variables.ts.
-      const ownerModeName = modeNameRegistry.get(variableById)?.get(owner.variableCollectionId)?.get(modeId);
-      const lookup = modeLookupRegistry.get(variableById)?.get(target.variableCollectionId);
-      const idByName = lookup?.idByName ?? new Map<string, string>();
-      const ignoreCase = !!libraryCollectionRegistry.get(variableById)?.has(target.variableCollectionId);
-      const picked = pickAliasMode(
-        lookup?.names ?? [],
-        ownerModeName,
-        ignoreCase,
-        (name) => target.valuesByMode[idByName.get(name)!] !== undefined,
-      );
-      targetMode =
-        (picked !== undefined ? idByName.get(picked) : undefined) ??
-        defaultModeRegistry.get(variableById)?.get(target.variableCollectionId) ??
-        Object.keys(target.valuesByMode)[0];
-    }
+    const targetMode = aliasTargetMode(target, owner, modeId, variableById);
     return resolveFigmaValue(target.valuesByMode[targetMode], target, targetMode, variableById, depth + 1);
   }
   if (isComposedColor(raw)) {
@@ -710,15 +715,29 @@ function resolveFigmaValue(
   return raw;
 }
 
-/** Whether an alias (or a composed color's parts), followed through the file, reaches a variable that isn't in it. */
-function pointsOutside(raw: unknown, variableById: Map<string, FigmaVariable>, seen = new Set<string>()): boolean {
-  if (isComposedColor(raw)) return pointsOutside(raw.color, variableById, seen) || pointsOutside(raw.opacity, variableById, seen);
+/**
+ * Whether an alias (or a composed color's parts), followed through the file in
+ * the modes the conversion uses (aliasTargetMode), reaches a variable that
+ * isn't in it.
+ */
+function pointsOutside(
+  raw: unknown,
+  owner: FigmaVariable,
+  modeId: string,
+  variableById: Map<string, FigmaVariable>,
+  seen = new Set<string>(),
+): boolean {
+  if (isComposedColor(raw)) {
+    return pointsOutside(raw.color, owner, modeId, variableById, seen) || pointsOutside(raw.opacity, owner, modeId, variableById, seen);
+  }
   if (!isVariableAlias(raw)) return false;
-  if (seen.has(raw.id)) return false;
-  seen.add(raw.id);
   const target = variableById.get(raw.id);
   if (!target) return true;
-  return Object.values(target.valuesByMode ?? {}).some((v) => pointsOutside(v, variableById, seen));
+  const targetMode = aliasTargetMode(target, owner, modeId, variableById);
+  const key = `${raw.id}|${targetMode}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  return pointsOutside(target.valuesByMode[targetMode], target, targetMode, variableById, seen);
 }
 
 /**

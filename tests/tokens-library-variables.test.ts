@@ -1541,3 +1541,46 @@ describe("thirtieth review fixes", () => {
 	});
 });
 
+describe("thirty-first review fixes", () => {
+	it("a failed read for a deleted local alias isn't reported as a library failure", async () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] }],
+			variables: [{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:12:34") } }],
+		};
+		const out = await resolveLibraryAliases(payload, async () => {
+			throw new Error("no plugin");
+		});
+		expect(out.summary).toMatchObject({ referenced: 0, failed: false });
+		expect(out.warnings.some((w) => /in other libraries/.test(w))).toBe(false);
+		expect(out.warnings.some(isLibraryWarning)).toBe(false);
+	});
+});
+
+describe("thirty-second review fixes", () => {
+	it("a pinned figmaFile resolves with or without a scheme, branch forms included", () => {
+		const { extractFileKey } = require("../src/core/tokens-tools");
+		expect(extractFileKey("figma.com/design/ABC123/Tokens")).toBe("ABC123");
+		expect(extractFileKey("www.figma.com/file/ABC123/Tokens")).toBe("ABC123");
+		expect(extractFileKey("https://www.figma.com/design/ABC123/Tokens?branch-id=XYZ789")).toBe("XYZ789");
+		expect(extractFileKey("https://www.figma.com/design/ABC123/branch/XYZ789/Tokens")).toBe("XYZ789");
+		expect(extractFileKey("ABC123")).toBe("ABC123");
+	});
+
+	it("'points outside this file' follows the mode being converted", () => {
+		const payload = {
+			collections: [
+				{ id: "C:t", name: "theme", modes: [{ modeId: "l", name: "Light" }], variableIds: ["V:s"] },
+				{ id: "C:x", name: "x", modes: [{ modeId: "xl", name: "Light" }, { modeId: "xd", name: "Dark" }], variableIds: ["V:x", "V:y"] },
+			],
+			variables: [
+				// x.Light loops locally (x ↔ y); x.Dark aliases a library variable.
+				{ id: "V:x", name: "x", resolvedType: "COLOR", variableCollectionId: "C:x", valuesByMode: { xl: alias("V:y"), xd: alias("VariableID:lib/1:1") } },
+				{ id: "V:y", name: "y", resolvedType: "COLOR", variableCollectionId: "C:x", valuesByMode: { xl: alias("V:x"), xd: hex(0, 0, 0) } },
+				{ id: "V:s", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { l: { color: alias("V:x"), opacity: 50 } } },
+			],
+		};
+		const r = convertFigmaVariablesToDocument(payload, {});
+		expect(r.outside.composed.filter((n) => /scrim/.test(n))).toEqual([]);
+	});
+});
+

@@ -1199,12 +1199,16 @@ async function readVariablesLive(
  * Extract a Figma file key from a URL or return the string as-is if it's
  * already a key.
  */
-function extractFileKey(figmaFileOrUrl: string): string {
+export function extractFileKey(figmaFileOrUrl: string): string {
 	// A branch URL (/branch/<key> or ?branch-id=<key>) names the branch's key,
 	// as everywhere else (extractFigmaUrlInfo).
 	if (/figma\.com\//.test(figmaFileOrUrl)) {
-		const info = extractFigmaUrlInfo(figmaFileOrUrl);
+		// A URL written without its scheme ("figma.com/design/…") parses too.
+		const url = /^[a-z]+:\/\//i.test(figmaFileOrUrl) ? figmaFileOrUrl : `https://${figmaFileOrUrl}`;
+		const info = extractFigmaUrlInfo(url);
 		if (info) return info.branchId || info.fileKey;
+		const match = figmaFileOrUrl.match(/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)/);
+		if (match) return match[1];
 	}
 	return figmaFileOrUrl;
 }

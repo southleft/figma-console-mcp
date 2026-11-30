@@ -1114,14 +1114,18 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 			warnings: describeLibraryFetch(lib),
 			// Without the summary of what was included (for callers like import).
 			problems: describeLibraryFetch(lib, { summary: false }),
-			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.filter(isLibraryVariableId).length, failed: false },
+			summary: { referenced: ids.filter(isLibraryVariableId).length, included: lib.variables.length, missing: lib.missing.filter(isLibraryVariableId).length, failed: false },
 		};
 	} catch (err) {
-		const failure = `${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`;
+		// Library-form IDs are variables in other libraries; local-form ones were
+		// deleted from this file (or created since its variables were read).
+		const libraryIds = ids.filter(isLibraryVariableId).length;
+		const what = libraryIds === ids.length ? "variables in other libraries" : libraryIds === 0 ? "variables not in this file's variables" : "variables in other libraries or not in this file";
+		const failure = `${ids.length} reference${ids.length === 1 ? "" : "s"} to ${what} stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`;
 		return {
 			// Values the payload came with (REST's) are kept.
 			payload: withStandIns(),
-			summary: { referenced: ids.length, included: 0, missing: ids.length, failed: true },
+			summary: { referenced: libraryIds, included: 0, missing: libraryIds, failed: libraryIds > 0 },
 			warnings: [failure],
 			problems: [failure],
 		};
@@ -1224,7 +1228,7 @@ export function isLibraryWarning(warning: string): boolean {
 	// (the converter's unknown-alias note, a formatter's skip note for them).
 	const ids = warning.match(/VariableID:[^\s.,;)]+/g);
 	if (ids) return ids.some(isLibraryVariableId);
-	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|\(variables from other libraries, or deleted ones\) couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries (?:or not in this file )?stayed unresolved|Stopped reading library variables|cross-library|\(variables from other libraries, or deleted ones\) couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
 }
