@@ -287,7 +287,12 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 				return { ...c, name };
 			}
 		}
-		return { ...c, name: `${c.name} (${key})` };
+		// Every tag taken (or none recognizable): the full key, numbered until
+		// unique, so no two library sets share a name.
+		let name = `${c.name} (${key})`;
+		for (let n = 2; used.has(slug(name)); n++) name = `${c.name} (${key}-${n})`;
+		used.add(slug(name));
+		return { ...c, name };
 	});
 	return {
 		...payload,
@@ -1032,10 +1037,24 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	opts: { collectionIds?: string[]; modes?: string[] | "all" } = {},
 ): Promise<{ payload: P; warnings: string[]; problems: string[]; summary: LibrarySummary }> {
 	// Every caller shares this: library collections a payload already lists
-	// (Figma's REST API includes them) become library sets first.
-	payload = withRemoteAsLibrary(payload);
-	const ids = unknownAliasIds(payload, opts.collectionIds, opts.modes);
-	if (ids.length === 0) return { payload, warnings: [], problems: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
+	// (Figma's REST API includes them) become library sets first. Remote
+	// variables listed without their collection are read like any library
+	// alias, so they get their real collection and mode names; any the read
+	// doesn't return keep the value they came with (withRemoteAsLibrary's
+	// stand-in collection).
+	const listed = new Set(payload.collections.map((c) => c.id));
+	const orphans = payload.variables.filter((v) => v.remote && !listed.has(v.variableCollectionId));
+	const orphanIds = new Set(orphans.map((v) => v.id));
+	const original = payload;
+	const withStandIns = () => withRemoteAsLibrary(original);
+	const base = orphans.length > 0
+		? withRemoteAsLibrary({ ...payload, variables: payload.variables.filter((v) => !orphanIds.has(v.id)) })
+		: withRemoteAsLibrary(payload);
+	const ids = unknownAliasIds(base, opts.collectionIds, opts.modes);
+	if (ids.length === 0) {
+		return { payload: withStandIns(), warnings: [], problems: [], summary: { referenced: 0, included: 0, missing: 0, failed: false } };
+	}
+	payload = base;
 	// A few of the payload's own variables, so the read can check it runs in
 	// their file (fetchLibraryVariables).
 	// Spread across collections (the first variables of each, up to 10), so
@@ -1055,9 +1074,17 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 		if (!added) break;
 	}
 	try {
-		const lib = await read(ids, anchors);
+		let lib = await read(ids, anchors);
+		let out = withLibraryVariables(payload, lib);
+		if (orphans.length > 0) {
+			// Remote variables the read didn't return keep the values they came with.
+			const read = new Set(lib.variables.map((v) => v.id));
+			const leftover = orphans.filter((v) => !read.has(v.id));
+			if (leftover.length > 0) out = withRemoteAsLibrary({ ...out, variables: [...out.variables, ...leftover] });
+			lib = { ...lib, missing: lib.missing.filter((id) => !orphanIds.has(id) || read.has(id)) };
+		}
 		return {
-			payload: withLibraryVariables(payload, lib),
+			payload: out,
 			warnings: describeLibraryFetch(lib),
 			// Without the summary of what was included (for callers like import).
 			problems: describeLibraryFetch(lib, { summary: false }),
@@ -1066,7 +1093,8 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 	} catch (err) {
 		const failure = `${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`;
 		return {
-			payload,
+			// Values the payload came with (REST's) are kept.
+			payload: withStandIns(),
 			summary: { referenced: ids.length, included: 0, missing: ids.length, failed: true },
 			warnings: [failure],
 			problems: [failure],
@@ -1157,8 +1185,9 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
  * Whether a warning is about variables from other libraries: the read's own
  * summaries (describeLibraryFetch, resolveLibraryAliases; not its note on
  * alias targets that turned out to be this file's own variables), the
- * converter's unresolved-alias note, and the formatters' per-token skip notes. Kept next
- * to the messages it matches, so callers can count or group them.
+ * converter's unresolved-alias note, and the formatters' per-token skip
+ * notes. Kept next to the messages it matches, so callers can count or group
+ * them.
  */
 export function isLibraryWarning(warning: string): boolean {
 	// The converter's note on an alias it can't find: a library variable only

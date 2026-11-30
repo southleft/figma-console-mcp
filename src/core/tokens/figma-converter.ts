@@ -495,9 +495,17 @@ function convertValue(
         composed,
       };
     }
-    const composedNote = `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity, but one part points at a variable outside this file (likely a library) — exported without a resolved fallback color.`;
-    warnings.push(composedNote);
-    outsideRegistry.get(warnings)?.composed.push(composedNote);
+    if (pointsOutside(rawValue, variableById)) {
+      const composedNote = `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity, but one part points at a variable outside this file (likely a library) — exported without a resolved fallback color.`;
+      warnings.push(composedNote);
+      outsideRegistry.get(warnings)?.composed.push(composedNote);
+    } else {
+      // Everything it points at is in this file (an alias loop, or a part
+      // that isn't a color): not a library matter.
+      warnings.push(
+        `Color "${variable.name}" (mode "${modeName}") combines a color and an opacity that couldn't be resolved in this file — exported without a resolved fallback color.`,
+      );
+    }
     // No resolved color: keep the color part as an alias so formats that
     // can't express the composition emit a reference (or their usual
     // cross-library skip) instead of an empty value.
@@ -706,6 +714,17 @@ function resolveFigmaValue(
  * Convert Figma's `{r, g, b, a}` floats (0–1 range) to a hex string. Returns
  * `#RRGGBB` when alpha is 1 (or absent), `#RRGGBBAA` when alpha < 1.
  */
+/** Whether an alias (or a composed color's parts), followed through the file, reaches a variable that isn't in it. */
+function pointsOutside(raw: unknown, variableById: Map<string, FigmaVariable>, seen = new Set<string>()): boolean {
+  if (isComposedColor(raw)) return pointsOutside(raw.color, variableById, seen) || pointsOutside(raw.opacity, variableById, seen);
+  if (!isVariableAlias(raw)) return false;
+  if (seen.has(raw.id)) return false;
+  seen.add(raw.id);
+  const target = variableById.get(raw.id);
+  if (!target) return true;
+  return Object.values(target.valuesByMode ?? {}).some((v) => pointsOutside(v, variableById, seen));
+}
+
 export function rgbaToHex(rgba: { r: number; g: number; b: number; a?: number }): string {
   const r = clampByte(rgba.r);
   const g = clampByte(rgba.g);

@@ -1450,3 +1450,56 @@ describe("twenty-seventh review fixes", () => {
 	});
 });
 
+describe("twenty-eighth review fixes", () => {
+	const orphanPayload = () => ({
+		collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Dark" }], variableIds: ["V:t"] }],
+		variables: [
+			{ id: "V:t", name: "bg", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("VariableID:lib/1:1") } },
+			// REST lists the remote variable, not its collection.
+			{ id: "VariableID:lib/1:1", name: "surface", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:lib/1:0", remote: true, valuesByMode: { "m:0": hex(1, 1, 1), "m:1": hex(0, 0, 0) } },
+		],
+	});
+	const realCollection = { id: "VariableCollectionId:lib/1:0", name: "palette", key: "a1b2c3d4", modes: [{ modeId: "m:0", name: "Light" }, { modeId: "m:1", name: "Dark" }], variableIds: ["VariableID:lib/1:1"], library: { collectionKey: "a1b2c3d4" } };
+
+	it("a remote variable listed without its collection is read, so it gets the real mode names", async () => {
+		let asked: string[] = [];
+		const out = await resolveLibraryAliases(orphanPayload(), async (ids) => {
+			asked = ids;
+			return { collections: [realCollection], variables: [{ ...orphanPayload().variables[1], key: "k" }], missing: [], truncated: false };
+		});
+		expect(asked).toEqual(["VariableID:lib/1:1"]);
+		const d = convertFigmaVariablesToDocument(out.payload, {}).document;
+		const css = format(documentForFormat(d, "css-vars").doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).toMatch(/--bg: #000000/i); // Dark, by name
+	});
+
+	it("without a read (it fails), the REST value is kept", async () => {
+		const out = await resolveLibraryAliases(orphanPayload(), async () => {
+			throw new Error("no plugin");
+		});
+		expect(unknownAliasIds(out.payload)).toEqual([]);
+		expect(out.payload.collections.some((c: any) => c.id === "VariableCollectionId:lib/1:0" && c.library)).toBe(true);
+	});
+
+	it("a composed color unresolved for reasons inside the file isn't reported as a library matter", () => {
+		const payload = {
+			collections: [{ id: "C:t", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:a", "V:b", "V:s"] }],
+			variables: [
+				{ id: "V:a", name: "a", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:b") } },
+				{ id: "V:b", name: "b", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: alias("V:a") } },
+				{ id: "V:s", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:t", valuesByMode: { t: { color: alias("V:a"), opacity: 50 } } },
+			],
+		};
+		const r = convertFigmaVariablesToDocument(payload, {});
+		expect(r.outside.composed).toEqual([]);
+		expect(r.warnings.some((w) => /couldn't be resolved in this file/.test(w))).toBe(true);
+		expect(r.warnings.some((w) => isLibraryWarning(w) && /scrim/.test(w))).toBe(false);
+	});
+
+	it("library set names stay unique even when every tag is taken", () => {
+		const lib = (id: string): any => ({ id, name: "palette", key: "abc", modes: [{ modeId: "p", name: "Default" }], variableIds: [], library: { collectionKey: "abc" } });
+		const names = withLibraryVariables({ collections: [], variables: [] }, { collections: [lib("C:1"), lib("C:2")], variables: [], missing: [], truncated: false }).collections.map((c: any) => c.name);
+		expect(new Set(names).size).toBe(2);
+	});
+});
+
