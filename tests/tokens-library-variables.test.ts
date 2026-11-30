@@ -1473,12 +1473,24 @@ describe("twenty-eighth review fixes", () => {
 		expect(css).toMatch(/--bg: #000000/i); // Dark, by name
 	});
 
-	it("without a read (it fails), the REST value is kept", async () => {
+	it("without a read, an unnamed multi-mode value is skipped, never given another mode's value", async () => {
 		const out = await resolveLibraryAliases(orphanPayload(), async () => {
 			throw new Error("no plugin");
 		});
-		expect(unknownAliasIds(out.payload)).toEqual([]);
-		expect(out.payload.collections.some((c: any) => c.id === "VariableCollectionId:lib/1:0" && c.library)).toBe(true);
+		const d = convertFigmaVariablesToDocument(out.payload, {}).document;
+		const css = format(documentForFormat(d, "css-vars").doc, { target: { format: "css-vars" } }).files[0].content;
+		expect(css).not.toMatch(/--bg: #FFFFFF/i); // not the first mode's (Light) value
+		expect(css).toMatch(/--bg: skipped/);
+	});
+
+	it("without a read, a single-mode value is kept (nothing to choose)", async () => {
+		const p = orphanPayload();
+		p.variables[1] = { ...p.variables[1], valuesByMode: { "m:0": hex(0, 0, 0) } } as any;
+		const out = await resolveLibraryAliases(p, async () => {
+			throw new Error("no plugin");
+		});
+		const d = convertFigmaVariablesToDocument(out.payload, {}).document;
+		expect(format(documentForFormat(d, "css-vars").doc, { target: { format: "css-vars" } }).files[0].content).toMatch(/--bg: #000000/i);
 	});
 
 	it("a composed color unresolved for reasons inside the file isn't reported as a library matter", () => {
@@ -1500,6 +1512,14 @@ describe("twenty-eighth review fixes", () => {
 		const lib = (id: string): any => ({ id, name: "palette", key: "abc", modes: [{ modeId: "p", name: "Default" }], variableIds: [], library: { collectionKey: "abc" } });
 		const names = withLibraryVariables({ collections: [], variables: [] }, { collections: [lib("C:1"), lib("C:2")], variables: [], missing: [], truncated: false }).collections.map((c: any) => c.name);
 		expect(new Set(names).size).toBe(2);
+	});
+});
+
+describe("twenty-ninth review fixes", () => {
+	it("a deleted local alias target isn't reported as a library variable", () => {
+		const notes = describeLibraryFetch({ collections: [], variables: [], missing: ["VariableID:12:34", "VariableID:lib/1:1"], truncated: false });
+		expect(notes.some((n) => /^1 referenced library variable couldn't be read/.test(n))).toBe(true);
+		expect(notes.some((n) => /^1 alias target is a variable deleted from this file/.test(n))).toBe(true);
 	});
 });
 

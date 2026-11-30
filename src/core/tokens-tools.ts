@@ -58,6 +58,7 @@ import {
 	skippedWhere,
 	type FormatDocumentOptions,
 	libraryReader,
+	isLibraryVariableId,
 	isLibrarySet,
 	libraryTokenEdits,
 	needsLibraryContext,
@@ -452,7 +453,7 @@ async function handleExport(
 			for (const a of converted.outside.aliases) {
 				// A library variable's ID has its library's key (VariableID:<key>/<id>);
 				// a deleted local one doesn't, and stays a note of its own.
-				if (a.id.includes("/")) {
+				if (isLibraryVariableId(a.id)) {
 					opaqueIds.add(a.id);
 					summarized.add(a.note);
 				}
@@ -1198,10 +1199,11 @@ async function readVariablesLive(
  * already a key.
  */
 function extractFileKey(figmaFileOrUrl: string): string {
+	// A branch URL (/design/<file>/branch/<branch>/…) names the branch's key.
 	const match = figmaFileOrUrl.match(
-		/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)/,
+		/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)(?:\/branch\/([a-zA-Z0-9]+))?/,
 	);
-	return match ? match[1] : figmaFileOrUrl;
+	return match ? (match[2] ?? match[1]) : figmaFileOrUrl;
 }
 
 /**

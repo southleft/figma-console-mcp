@@ -710,10 +710,6 @@ function resolveFigmaValue(
   return raw;
 }
 
-/**
- * Convert Figma's `{r, g, b, a}` floats (0–1 range) to a hex string. Returns
- * `#RRGGBB` when alpha is 1 (or absent), `#RRGGBBAA` when alpha < 1.
- */
 /** Whether an alias (or a composed color's parts), followed through the file, reaches a variable that isn't in it. */
 function pointsOutside(raw: unknown, variableById: Map<string, FigmaVariable>, seen = new Set<string>()): boolean {
   if (isComposedColor(raw)) return pointsOutside(raw.color, variableById, seen) || pointsOutside(raw.opacity, variableById, seen);
@@ -725,6 +721,10 @@ function pointsOutside(raw: unknown, variableById: Map<string, FigmaVariable>, s
   return Object.values(target.valuesByMode ?? {}).some((v) => pointsOutside(v, variableById, seen));
 }
 
+/**
+ * Convert Figma's `{r, g, b, a}` floats (0–1 range) to a hex string. Returns
+ * `#RRGGBB` when alpha is 1 (or absent), `#RRGGBBAA` when alpha < 1.
+ */
 export function rgbaToHex(rgba: { r: number; g: number; b: number; a?: number }): string {
   const r = clampByte(rgba.r);
   const g = clampByte(rgba.g);

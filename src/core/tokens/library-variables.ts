@@ -200,6 +200,11 @@ return { variables: placed, collections, missing, unread, local, truncated, file
 `;
 }
 
+/** Whether a variable ID is a library variable's (VariableID:<key>/<id>); a local one has no key part. */
+export function isLibraryVariableId(id: string): boolean {
+	return id.includes("/");
+}
+
 /** A variable of the file being exported, used to check a read runs in that file. */
 export interface Anchor {
 	id: string;
@@ -311,9 +316,9 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 export function withRemoteAsLibrary<P extends { collections: any[]; variables: any[] }>(payload: P): P {
 	// Already library-flagged ones (a payload this ran on) stay as they are.
 	const remote = payload.collections.filter((c) => c.remote && !c.library);
-	// A remote variable whose collection isn't listed keeps its value: its
-	// collection is described from what the variables give (their mode IDs),
-	// so they land in a library set instead of looking local.
+	// A remote variable whose collection isn't listed keeps its value when its
+	// collection can be described from what the variables give (their mode
+	// IDs), so they land in a library set instead of looking local.
 	const listed = new Set(payload.collections.map((c) => c.id));
 	const orphanCollections = new Map<string, { id: string; name: string; modes: Array<{ modeId: string; name: string }>; variableIds: string[]; remote: true }>();
 	for (const v of payload.variables) {
@@ -328,9 +333,19 @@ export function withRemoteAsLibrary<P extends { collections: any[]; variables: a
 			if (!c.modes.some((m) => m.modeId === modeId)) c.modes.push({ modeId, name: modeId });
 		}
 	}
-	if (orphanCollections.size > 0) {
-		payload = { ...payload, collections: [...payload.collections, ...orphanCollections.values()] };
-		remote.push(...orphanCollections.values());
+	// With one mode there's nothing to choose. With several, their names are
+	// unknown (only IDs), so no mode could be matched by name: those variables
+	// are left out, and references to them are skipped with a comment rather
+	// than given another mode's value.
+	const unnamed = new Set<string>();
+	for (const c of orphanCollections.values()) if (c.modes.length > 1) unnamed.add(c.id);
+	const standIns = [...orphanCollections.values()].filter((c) => !unnamed.has(c.id));
+	if (unnamed.size > 0) {
+		payload = { ...payload, variables: payload.variables.filter((v) => !unnamed.has(v.variableCollectionId)) };
+	}
+	if (standIns.length > 0) {
+		payload = { ...payload, collections: [...payload.collections, ...standIns] };
+		remote.push(...standIns);
 	}
 	if (remote.length === 0) return payload;
 	const remoteIds = new Set(remote.map((c) => c.id));
@@ -359,9 +374,18 @@ export function describeLibraryFetch(lib: LibraryVariables, opts: { summary?: bo
 			`Included ${lib.variables.length} variable${lib.variables.length === 1 ? "" : "s"} from ${lib.collections.length} library collection${lib.collections.length === 1 ? "" : "s"} (${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}) so references to them resolve. Single-file DTCG carries them as library sets (never created by figma_import_tokens), split DTCG keeps the self-contained library references, and other formats get their values.`,
 		);
 	}
-	if (lib.missing.length > 0) {
+	// A library variable's ID has its library's key (VariableID:<key>/<id>); a
+	// missing local-form ID is a variable deleted from this file.
+	const missingLibrary = lib.missing.filter(isLibraryVariableId);
+	const missingLocal = lib.missing.length - missingLibrary.length;
+	if (missingLibrary.length > 0) {
 		out.push(
-			`${lib.missing.length} referenced librar${lib.missing.length === 1 ? "y variable" : "y variables"} couldn't be read (deleted, or in a library this file can't access); references to ${lib.missing.length === 1 ? "it" : "them"} stay unresolved.`,
+			`${missingLibrary.length} referenced librar${missingLibrary.length === 1 ? "y variable" : "y variables"} couldn't be read (deleted, or in a library this file can't access); references to ${missingLibrary.length === 1 ? "it" : "them"} stay unresolved.`,
+		);
+	}
+	if (missingLocal > 0) {
+		out.push(
+			`${missingLocal} alias target${missingLocal === 1 ? " is a variable" : "s are variables"} deleted from this file; references to ${missingLocal === 1 ? "it" : "them"} stay unresolved.`,
 		);
 	}
 	const local = lib.local ?? [];
@@ -1088,7 +1112,7 @@ export async function resolveLibraryAliases<P extends { collections: any[]; vari
 			warnings: describeLibraryFetch(lib),
 			// Without the summary of what was included (for callers like import).
 			problems: describeLibraryFetch(lib, { summary: false }),
-			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.length, failed: false },
+			summary: { referenced: ids.length, included: lib.variables.length, missing: lib.missing.filter(isLibraryVariableId).length, failed: false },
 		};
 	} catch (err) {
 		const failure = `${ids.length} reference${ids.length === 1 ? "" : "s"} to variables in other libraries stayed unresolved: reading them failed (${err instanceof Error ? err.message : String(err)}).`;
@@ -1197,7 +1221,7 @@ export function isLibraryWarning(warning: string): boolean {
 	// library's form (VariableID:<key>/<id>); local IDs are deleted variables
 	// (the converter's unknown-alias note, a formatter's skip note for them).
 	const ids = warning.match(/VariableID:[^\s.,;)]+/g);
-	if (ids) return ids.some((id) => id.includes("/"));
+	if (ids) return ids.some(isLibraryVariableId);
 	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|\(variables from other libraries, or deleted ones\) couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
