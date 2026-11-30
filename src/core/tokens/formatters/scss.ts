@@ -174,7 +174,6 @@ function renderAllModes(
   return lines.join("\n");
 }
 
-
 function emitSassLines(
   token: Token,
   value: TokenValue,

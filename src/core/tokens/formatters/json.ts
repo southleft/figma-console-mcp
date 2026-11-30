@@ -195,7 +195,6 @@ function renderNested(
   return JSON.stringify(sortKeys(out), null, 2) + "\n";
 }
 
-
 function resolveValue(
   value: TokenValue,
   token: Token,

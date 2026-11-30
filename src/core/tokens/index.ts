@@ -105,6 +105,7 @@ export {
   fetchLibraryVariables,
   withLibraryVariables,
   describeLibraryFetch,
+  withRemoteAsLibrary,
   isLibrarySet,
   withoutLibrarySets,
   inlineLibraryReferences,

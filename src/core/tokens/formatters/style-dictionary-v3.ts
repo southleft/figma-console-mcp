@@ -186,7 +186,6 @@ function renderSdJson(
   return JSON.stringify(sortKeys(tree), null, 2) + "\n";
 }
 
-
 function sdValueFor(
   value: TokenValue,
   token: Token,

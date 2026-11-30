@@ -17,6 +17,8 @@ import {
 	format,
 	inlineLibraryReferences,
 	isLibraryWarning,
+	withRemoteAsLibrary,
+	describeLibraryFetch,
 	formatDocumentKind,
 	skipReferencesToUnresolved,
 	unknownAliasIds,
@@ -559,11 +561,16 @@ describe("fifth review fixes", () => {
 		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
 	});
 
-	it("DTCG split with resolveAliases gets the values", () => {
-		const out = documentForFormat(doc(), "dtcg", { splitByMode: true, resolveAliases: true }).doc;
-		const all = format(out, { target: { format: "dtcg", splitByMode: true, resolveAliases: true } }).files.map((f) => f.content).join("\n");
-		expect(all).toMatch(/#7E2011/);
-		expect(all).not.toMatch(/__library:VariableID:aaa\/1:1/);
+	it("DTCG split keeps library references even with resolveAliases (the DTCG writer keeps every alias)", () => {
+		const figmaDoc = doc();
+		const out = documentForFormat(figmaDoc, "dtcg", { splitByMode: true, resolveAliases: true }).doc;
+		const files = format(out, { target: { format: "dtcg", splitByMode: true, resolveAliases: true } }).files;
+		const all = files.map((f) => f.content).join("\n");
+		expect(all).toMatch(/__library:VariableID:aaa\/1:1/);
+		// So the unchanged files, imported together, plan no changes.
+		const code = mergeDocuments(files.map((f) => parseDtcg({ payload: f.content, sourcePath: f.path }).document));
+		const diff = computeDiffPlan(withoutLibrarySets(canonicalizeLibraryReferences(figmaDoc)), withoutLibrarySets(canonicalizeLibraryReferences(code, figmaDoc)));
+		expect(diff.toUpdate.map((u: any) => u.path)).toEqual([]);
 	});
 
 	it("reports tokens added or changed inside library sets on import", () => {
@@ -583,7 +590,8 @@ describe("fifth review fixes", () => {
 	it("the library walk reports non-remote and truncated variables as missing", async () => {
 		let code = "";
 		await fetchLibraryVariables({ executeCodeViaUI: async (c: string) => ((code = c), { success: true, result: { variables: [], collections: [], missing: [], truncated: false } }) } as any, ["x"]);
-		expect(code).toMatch(/if \(!v \|\| !v\.remote\) \{ missing\.push/);
+		expect(code).toMatch(/if \(!v\) \{ missing\.push/);
+		expect(code).toMatch(/if \(!v\.remote\) \{ local\.push/);
 		expect(code).toMatch(/missing\.push\(\.\.\.level\.slice\(keep\)\)/);
 	});
 });
@@ -658,7 +666,7 @@ describe("seventh review fixes", () => {
 	it("one rule decides each format's document", () => {
 		expect(formatDocumentKind("dtcg")).toBe("dtcg");
 		expect(formatDocumentKind("dtcg", { splitByMode: true })).toBe("dtcg-split");
-		expect(formatDocumentKind("dtcg", { splitByCollection: true, resolveAliases: true })).toBe("values:mode");
+		expect(formatDocumentKind("dtcg", { splitByCollection: true, resolveAliases: true })).toBe("dtcg-split");
 		expect(formatDocumentKind("css-vars")).toBe("values:mode");
 		expect(formatDocumentKind("tailwind-v4")).toBe("values:mode");
 		expect(formatDocumentKind("scss")).toBe("values:primary");
@@ -778,6 +786,67 @@ describe("eighth code-review fixes", () => {
 		expect(findUnmanagedTokenLoss(before, after, new Set())?.codeOnly).toEqual(["palette (k).mine"]);
 		// An exported library token that's no longer read isn't loss: it's regenerated.
 		expect(findUnmanagedTokenLoss(before.replace(',"mine":{"$value":"#123456","$type":"color"}', ""), JSON.stringify({}), new Set())).toBeNull();
+	});
+});
+
+// From the ninth review round.
+describe("ninth review fixes", () => {
+	const tok = (path: string, values: any) => ({ path: path.split("."), type: "color", values });
+
+	it("the skipped count includes values already in the opaque form, and what aliases them", () => {
+		const d: any = {
+			sets: [{ name: "theme", modes: ["Light"], tokens: [tok("a", { Light: { reference: "{__library:VariableID:x/1:1}" } }), tok("b", { Light: { reference: "{theme.a}" } })] }],
+		};
+		expect(documentForFormat(d, "css-vars").unresolved).toBe(2);
+		expect(documentForFormat(d, "dtcg").unresolved).toBe(0);
+	});
+
+	it("a scoped export reads library variables reached through an out-of-scope local collection", () => {
+		const payload = {
+			collections: [
+				{ id: "C:theme", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
+				{ id: "C:brand", name: "brand", modes: [{ modeId: "b", name: "Default" }], variableIds: ["V:b"] },
+			],
+			variables: [
+				{ id: "V:t", name: "scrim", resolvedType: "COLOR", variableCollectionId: "C:theme", valuesByMode: { t: { color: alias("V:b"), opacity: 50 } } },
+				{ id: "V:b", name: "x", resolvedType: "COLOR", variableCollectionId: "C:brand", valuesByMode: { b: alias("VariableID:lib/1:1") } },
+			],
+		};
+		expect(unknownAliasIds(payload, ["C:theme"])).toEqual(["VariableID:lib/1:1"]);
+	});
+
+	it("REST's remote collections become library sets (flagged, tagged, never planned on import)", () => {
+		const payload = {
+			collections: [
+				{ id: "C:theme", name: "theme", modes: [{ modeId: "t", name: "Light" }], variableIds: ["V:t"] },
+				{ id: "C:lib", name: "palette", key: "abcdef123", remote: true, modes: [{ modeId: "p", name: "Default" }], variableIds: ["V:p"] },
+			],
+			variables: [
+				{ id: "V:t", name: "fg", resolvedType: "COLOR", variableCollectionId: "C:theme", valuesByMode: { t: alias("V:p") } },
+				{ id: "V:p", name: "blue", resolvedType: "COLOR", variableCollectionId: "C:lib", valuesByMode: { p: hex(0, 0, 1) }, remote: true },
+			],
+		};
+		const d = convertFigmaVariablesToDocument(withRemoteAsLibrary(payload), {}).document;
+		const libSet = d.sets.find((s: any) => s.meta?.library)!;
+		expect(libSet.name).toBe("palette (abcdef)");
+		expect(withoutLibrarySets(d).sets.map((s: any) => s.name)).toEqual(["theme"]);
+		expect(withRemoteAsLibrary(local)).toBe(local); // no remote collections: unchanged
+	});
+
+	it("an unknown local variable ID isn't counted as a library warning", () => {
+		expect(isLibraryWarning("Alias to unknown variable ID VariableID:12:34 (likely a cross-library reference). Original ID preserved in reference for round-trip.")).toBe(false);
+		expect(isLibraryWarning("Alias to unknown variable ID VariableID:abc/12:34 (likely a cross-library reference). Original ID preserved in reference for round-trip.")).toBe(true);
+	});
+
+	it("alias targets that turn out to be local variables aren't reported as missing library variables", async () => {
+		const lib = await fetchLibraryVariables(
+			{ executeCodeViaUI: async () => ({ success: true, result: { variables: [], collections: [], missing: [], local: ["VariableID:9:9"], truncated: false } }) } as any,
+			["VariableID:9:9"],
+		);
+		expect(lib.missing).toEqual([]);
+		const notes = describeLibraryFetch(lib);
+		expect(notes.join(" ")).toMatch(/variable in this file that wasn't in the variables read/);
+		expect(notes.some(isLibraryWarning)).toBe(false);
 	});
 });
 

@@ -31,6 +31,12 @@ export interface LibraryVariables {
 	variables: any[];
 	/** Referenced IDs Figma couldn't return (deleted, or a library the file can't read). */
 	missing: string[];
+	/**
+	 * Referenced IDs that turned out to be local variables (missing from the
+	 * variables the caller read, e.g. created since a stale snapshot): not
+	 * library variables, so they aren't counted as missing ones.
+	 */
+	local?: string[];
 	/** True when the chain walk stopped at LIBRARY_VARIABLE_LIMIT. */
 	truncated: boolean;
 }
@@ -55,7 +61,6 @@ export function unknownAliasIds(
 	collectionIds?: string[],
 	modes?: string[] | "all",
 ): string[] {
-	const known = new Set(payload.variables.map((v) => v.id));
 	const inScope = collectionIds?.length
 		? new Set(collectionIds)
 		: payload.collections
@@ -69,15 +74,32 @@ export function unknownAliasIds(
 			if (ids.length > 0) wanted.set(c.id, new Set(ids));
 		}
 	}
+	const byId = new Map(payload.variables.map((v) => [v.id, v]));
 	const unknown = new Set<string>();
-	for (const v of payload.variables) {
-		if (inScope && !inScope.has(v.variableCollectionId)) continue;
-		const keep = wanted.get(v.variableCollectionId);
+	// Local variables outside the scope that in-scope ones alias: their own
+	// aliases count too (Theme → Brand → library), since the converter
+	// resolves composed colors through them. Every mode of those, as the
+	// converter may land in any of them.
+	const visited = new Set<string>();
+	const queue: any[] = [];
+	const visit = (v: any, keep?: Set<string>) => {
 		for (const [modeId, value] of Object.entries(v.valuesByMode ?? {})) {
 			if (keep && !keep.has(modeId)) continue;
-			for (const id of aliasTargets(value)) if (!known.has(id)) unknown.add(id);
+			for (const id of aliasTargets(value)) {
+				const target = byId.get(id);
+				if (!target) unknown.add(id);
+				else if (inScope && !inScope.has(target.variableCollectionId) && !visited.has(id)) {
+					visited.add(id);
+					queue.push(target);
+				}
+			}
 		}
+	};
+	for (const v of payload.variables) {
+		if (inScope && !inScope.has(v.variableCollectionId)) continue;
+		visit(v, wanted.get(v.variableCollectionId));
 	}
+	while (queue.length > 0) visit(queue.pop());
 	return [...unknown];
 }
 
@@ -92,6 +114,7 @@ let level = ${JSON.stringify(ids)};
 const seen = new Set(level);
 const variables = [];
 const missing = [];
+const local = [];
 const collectionIds = new Set();
 let truncated = false;
 const targetsOf = (val) => {
@@ -106,7 +129,8 @@ while (level.length) {
 	found.forEach((v, i) => {
 		// Not found, or not actually from another library (a local variable the
 		// caller's snapshot didn't have): neither can be included as a library token.
-		if (!v || !v.remote) { missing.push(level[i]); return; }
+		if (!v) { missing.push(level[i]); return; }
+		if (!v.remote) { local.push(level[i]); return; }
 		const valuesByMode = {};
 		for (const [modeId, val] of Object.entries(v.valuesByMode)) {
 			valuesByMode[modeId] = val;
@@ -125,7 +149,7 @@ const collections = (await Promise.all([...collectionIds].map((cid) => figma.var
 const readCollections = new Set(collections.map((c) => c.id));
 const placed = variables.filter((v) => readCollections.has(v.variableCollectionId));
 for (const v of variables) if (!readCollections.has(v.variableCollectionId)) missing.push(v.id);
-return { variables: placed, collections, missing, truncated, fileKey: figma.fileKey || null };
+return { variables: placed, collections, missing, local, truncated, fileKey: figma.fileKey || null };
 `;
 }
 
@@ -152,6 +176,7 @@ export async function fetchLibraryVariables(
 		collections: Array.isArray(out.collections) ? out.collections : [],
 		variables: out.variables,
 		missing: Array.isArray(out.missing) ? out.missing : [],
+		local: Array.isArray(out.local) ? out.local : [],
 		truncated: out.truncated === true,
 	};
 }
@@ -194,6 +219,30 @@ export function withLibraryVariables<P extends { collections: any[]; variables: 
 	};
 }
 
+/**
+ * A payload that already lists remote (library) collections next to the
+ * file's own, as Figma's REST API does: treat those as library collections
+ * (flagged and tagged, as a library read would add them), so DTCG marks them
+ * and import never creates them. A payload without remote collections is
+ * returned as is.
+ */
+export function withRemoteAsLibrary<P extends { collections: any[]; variables: any[] }>(payload: P): P {
+	const remote = payload.collections.filter((c) => c.remote);
+	if (remote.length === 0) return payload;
+	const remoteIds = new Set(remote.map((c) => c.id));
+	const local = {
+		...payload,
+		collections: payload.collections.filter((c) => !remoteIds.has(c.id)),
+		variables: payload.variables.filter((v) => !remoteIds.has(v.variableCollectionId)),
+	};
+	return withLibraryVariables(local, {
+		collections: remote.map((c) => ({ ...c, library: { collectionKey: c.key ?? c.id } })),
+		variables: payload.variables.filter((v) => remoteIds.has(v.variableCollectionId)),
+		missing: [],
+		truncated: false,
+	});
+}
+
 /** One-line summary for an export's warnings. */
 export function describeLibraryFetch(lib: LibraryVariables): string[] {
 	const out: string[] = [];
@@ -203,12 +252,18 @@ export function describeLibraryFetch(lib: LibraryVariables): string[] {
 		for (const c of lib.collections) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
 		const names = [...counts].map(([name, n]) => (n > 1 ? `"${name}" ×${n}` : `"${name}"`));
 		out.push(
-			`Included ${lib.variables.length} variable${lib.variables.length === 1 ? "" : "s"} from ${lib.collections.length} library collection${lib.collections.length === 1 ? "" : "s"} (${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}) so references to them resolve. They're marked as library tokens and are never created by figma_import_tokens.`,
+			`Included ${lib.variables.length} variable${lib.variables.length === 1 ? "" : "s"} from ${lib.collections.length} library collection${lib.collections.length === 1 ? "" : "s"} (${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}) so references to them resolve. DTCG carries them as library sets (never created by figma_import_tokens); other formats get their values.`,
 		);
 	}
 	if (lib.missing.length > 0) {
 		out.push(
 			`${lib.missing.length} referenced librar${lib.missing.length === 1 ? "y variable" : "y variables"} couldn't be read (deleted, or in a library this file can't access); references to ${lib.missing.length === 1 ? "it" : "them"} stay unresolved.`,
+		);
+	}
+	const local = lib.local ?? [];
+	if (local.length > 0) {
+		out.push(
+			`${local.length} alias target${local.length === 1 ? " is a variable" : "s are variables"} in this file that ${local.length === 1 ? "wasn't" : "weren't"} in the variables read (created since they were read?); export again to include ${local.length === 1 ? "it" : "them"}.`,
 		);
 	}
 	if (lib.truncated) out.push(`Stopped reading library variables at ${LIBRARY_VARIABLE_LIMIT}; some references may stay unresolved.`);
@@ -494,11 +549,32 @@ export function documentForFormat(
 	const kind = formatDocumentKind(format, opts);
 	if (kind === "dtcg") return { doc, unresolved: 0 };
 	if (kind === "dtcg-split") return { doc: withoutLibrarySets(canonicalizeLibraryReferences(doc)), unresolved: 0 };
-	const { doc: inlined, unresolved } = inlineLibraryReferences(doc);
-	const { doc: closed, skipped } = skipReferencesToUnresolved(inlined, {
+	const { doc: closed } = skipReferencesToUnresolved(inlinedOnce(doc), {
 		primaryModeMatters: kind === "values:primary",
 	});
-	return { doc: closed, unresolved: unresolved + skipped };
+	// Every value the formatters will skip: ones that couldn't be resolved,
+	// ones already in the opaque form (a failed read, "skip"), and the
+	// references to either.
+	return { doc: closed, unresolved: countOpaqueValues(closed) };
+}
+
+/** Values written in the opaque library form, which formatters skip. */
+function countOpaqueValues(doc: TokenDocument): number {
+	let n = 0;
+	for (const set of doc.sets) for (const token of set.tokens) for (const v of Object.values(token.values)) if (opaqueRefOf(v)) n++;
+	return n;
+}
+
+// inlineLibraryReferences for a document, once: an export emitting several
+// formats of the "values" kinds reuses it (documents are never mutated).
+const inlinedDocs = new WeakMap<TokenDocument, TokenDocument>();
+function inlinedOnce(doc: TokenDocument): TokenDocument {
+	let out = inlinedDocs.get(doc);
+	if (!out) {
+		out = inlineLibraryReferences(doc).doc;
+		inlinedDocs.set(doc, out);
+	}
+	return out;
 }
 
 export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?: boolean; resolveAliases?: boolean };
@@ -507,11 +583,14 @@ export type FormatDocumentOptions = { splitByMode?: boolean; splitByCollection?:
  * Which document documentForFormat gives a format; outputs of the same kind
  * get the same document, and only "dtcg-split" needs no library values.
  *   - "dtcg": single-file DTCG, with the library sets.
- *   - "dtcg-split": split DTCG without resolveAliases. Each file must stand on
- *     its own (a theme file imported alone, or a per-mode file that can't hold
- *     a library's own modes), so references take the {__library:<id>} form.
+ *   - "dtcg-split": split DTCG. Each file must stand on its own (a theme file
+ *     imported alone, or a per-mode file that can't hold a library's own
+ *     modes), so references take the {__library:<id>} form. resolveAliases
+ *     doesn't change this: the DTCG writer keeps every alias as a reference,
+ *     and flattening only the library ones would make import replace those
+ *     aliases with values.
  *   - "values:mode": values in place, a reference needing only its target's
- *     value in the same mode (most formats, and split DTCG with resolveAliases).
+ *     value in the same mode (most formats).
  *   - "values:primary": values in place, a reference needing its target's
  *     primary-mode value too (SCSS and Style Dictionary; see
  *     primaryModeMatters).
@@ -520,10 +599,7 @@ export function formatDocumentKind(
 	format: string,
 	opts: FormatDocumentOptions = {},
 ): "dtcg" | "dtcg-split" | "values:mode" | "values:primary" {
-	if (format === "dtcg") {
-		if (!(opts.splitByMode || opts.splitByCollection)) return "dtcg";
-		if (!opts.resolveAliases) return "dtcg-split";
-	}
+	if (format === "dtcg") return opts.splitByMode || opts.splitByCollection ? "dtcg-split" : "dtcg";
 	return primaryModeMatters(format) ? "values:primary" : "values:mode";
 }
 
@@ -740,7 +816,12 @@ export function libraryTokenEdits(doc: TokenDocument): string[] {
  * to the messages it matches, so callers can count or group them.
  */
 export function isLibraryWarning(warning: string): boolean {
-	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|^Alias to unknown variable ID|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
+	// The converter's note on an alias it can't find: a library variable only
+	// when the ID has a library's form (VariableID:<key>/<id>); a local ID is
+	// a deleted local variable.
+	const unknownAlias = /^Alias to unknown variable ID (\S+)/.exec(warning);
+	if (unknownAlias) return unknownAlias[1].includes("/");
+	return /^Included \d+ variables? from \d+ library collection|referenced library variables? couldn't be read|variables in other libraries stayed unresolved|Stopped reading library variables|cross-library|referencing other libraries couldn't be resolved|its (?:color|opacity) is a library variable|points at a variable outside this file \(likely a library\)/.test(
 		warning,
 	);
 }

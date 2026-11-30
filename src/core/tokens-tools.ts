@@ -369,9 +369,9 @@ async function handleExport(
 	// 3d. Variables from other libraries that the exported collections alias
 	//     into: read them so references resolve (library-variables.ts). After
 	//     the checks above, so a request that's about to fail doesn't wait on it.
-	//     Skipped when no output would use them: split DTCG without
-	//     resolveAliases writes the self-contained {__library:<id>} form, which
-	//     the converter produces without reading anything.
+	//     Skipped when no output would use them: split DTCG writes the
+	//     self-contained {__library:<id>} form, which the converter produces
+	//     without reading anything.
 	const libraryWarnings: string[] = [];
 	// Which output formats to emit (also decides whether library values are needed).
 	const targets = resolveOutputTargets(loaded?.config ?? null, args.format);
@@ -722,7 +722,6 @@ async function handleImport(
 	// 3. Parse each input file to a TokenDocument.
 	const documents: TokenDocument[] = [];
 	const parseWarnings: string[] = [];
-
 	for (const file of inputFiles) {
 		const parseResult = parseTokenPayload(args.format ?? "auto", {
 			payload: file.content,

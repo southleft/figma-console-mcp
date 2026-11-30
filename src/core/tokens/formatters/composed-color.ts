@@ -27,7 +27,6 @@ export type ComposedResult =
   | { kind: "expression"; text: string }
   | { kind: "fallback"; reason: string };
 
-
 export function renderComposed(composed: ComposedColor, r: ComposedRenderer): ComposedResult {
   if (composed.colorOpaque === false) {
     return {

@@ -26,7 +26,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AppHtmlLoader, builtAppHtml, fileUrlBase } from "../shared/server.js";
 import { TOKEN_BROWSER_EXPORT_FORMATS, type TokenBrowserData, exportTokenBrowserData, fileKeyOf } from "./export.js";
-import { type LibraryVariables, isLibraryWarning, resolveLibraryAliases } from "../../core/tokens/library-variables.js";
+import { type LibraryVariables, isLibraryWarning, resolveLibraryAliases, withRemoteAsLibrary } from "../../core/tokens/library-variables.js";
 
 export type { TokenBrowserData } from "./export.js";
 
@@ -66,16 +66,31 @@ export function registerTokenBrowserApp(
 	// variables either); a failure at most 30 seconds, so opening the plugin
 	// or switching to the right file is picked up quickly. Refreshing the
 	// browser clears it.
-	let librarySlot: { key: string; at: number; read: Promise<LibraryVariables>; settled: boolean; failed: boolean } | null = null;
+	let librarySlot: {
+		key: string;
+		at: number;
+		read: Promise<LibraryVariables>;
+		settled: boolean;
+		failed: boolean;
+		/** Set by a refresh while the read was in progress: not reused once it finishes. */
+		stale: boolean;
+	} | null = null;
+	// A refresh or reopening re-reads the library on the next download. A read
+	// still in progress keeps serving downloads until it finishes (it started
+	// moments ago), so a refresh mid-download doesn't start a second walk.
+	const invalidateLibrary = () => {
+		if (librarySlot && !librarySlot.settled) librarySlot.stale = true;
+		else librarySlot = null;
+	};
 	const readLibraryCached = (ids: string[], fileKey?: string): Promise<LibraryVariables> => {
 		const key = `${fileKey ?? ""}::${[...ids].sort().join(",")}`;
 		const slot = librarySlot;
 		if (slot && slot.key === key) {
 			const ttl = slot.failed ? Math.min(30 * 1000, libraryCacheMs) : libraryCacheMs;
-			if (!slot.settled || Date.now() - slot.at < ttl) return slot.read;
+			if (!slot.settled || (!slot.stale && Date.now() - slot.at < ttl)) return slot.read;
 		}
 		const read = getLibraryVariables!(ids, fileKey);
-		const entry = { key, at: Date.now(), read, settled: false, failed: false };
+		const entry = { key, at: Date.now(), read, settled: false, failed: false, stale: false };
 		librarySlot = entry;
 		read.then(
 			() => {
@@ -118,6 +133,7 @@ export function registerTokenBrowserApp(
 				// Record the file after the fetch: in Cloud Mode the fetch is what
 				// looks up the paired file, so getCurrentUrl is current only now.
 				lastFileUrl = fileUrl || getCurrentUrl?.() || lastFileUrl;
+				invalidateLibrary(); // opening the browser again re-reads the library too
 
 				const varCount = result.variables?.length || 0;
 				const colCount = result.collections?.length || 0;
@@ -177,7 +193,7 @@ export function registerTokenBrowserApp(
 		},
 		async ({ fileUrl }) => {
 			try {
-				librarySlot = null; // a refresh re-reads the library on the next download
+				invalidateLibrary(); // a refresh re-reads the library on the next download
 				const url = fileUrl || lastFileUrl;
 				const result = await getVariablesHandler(url);
 				const resolvedUrl = url || getCurrentUrl?.() || undefined;
@@ -233,7 +249,8 @@ export function registerTokenBrowserApp(
 				// fetcher reports it), even if the active file changed meanwhile.
 				const url = lastFileUrl || getCurrentUrl?.() || undefined;
 				const key = data.sourceFileKey ?? fileKeyOf(url);
-				const base = { collections: data.collections ?? [], variables: data.variables ?? [] };
+				// REST data lists the library collections a file uses next to its own.
+				const base = withRemoteAsLibrary({ collections: data.collections ?? [], variables: data.variables ?? [] });
 				const lib = getLibraryVariables
 					? await resolveLibraryAliases(base, (ids) => readLibraryCached(ids, key))
 					: null;

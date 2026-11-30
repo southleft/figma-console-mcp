@@ -263,7 +263,6 @@ export function isOpaqueLibraryRef(reference: string | undefined): boolean {
  * (unresolvable / cycle) into `null` rather than throwing; formatters can
  * then emit a comment or skip the token instead of failing the whole export.
  */
-
 export function resolveAliasChain(
   value: TokenValue,
   mode: string,

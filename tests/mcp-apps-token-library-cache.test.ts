@@ -55,6 +55,32 @@ describe("Token Browser library cache", () => {
 		expect(reads).toHaveBeenCalledTimes(2);
 	});
 
+	it("opening the browser again clears the slot", async () => {
+		const { tools, reads, download } = setup();
+		await download("css-vars");
+		await tools.figma_browse_tokens({});
+		await download("css-vars");
+		expect(reads).toHaveBeenCalledTimes(2);
+	});
+
+	it("a refresh during a read doesn't start a second one, and the next read after it is fresh", async () => {
+		const tools: Record<string, (args: any) => Promise<any>> = {};
+		const server: any = { registerTool: (n: string, _c: any, h: any) => (tools[n] = h), registerResource: () => undefined };
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const reads = jest.fn(async () => (await gate, library));
+		registerTokenBrowserApp(server, async () => data as any, () => "https://www.figma.com/design/FILE/x", { loadHtml: async () => "", getLibraryVariables: reads as any });
+		const first = tools.token_browser_export({ format: "css-vars" });
+		await new Promise((r) => setTimeout(r, 0));
+		await tools.token_browser_refresh({});
+		const second = tools.token_browser_export({ format: "scss" });
+		release();
+		await Promise.all([first, second]);
+		expect(reads).toHaveBeenCalledTimes(1);
+		await tools.token_browser_export({ format: "css-vars" });
+		expect(reads).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads every time with a 0 cache (Cloud Mode)", async () => {
 		const { reads, download } = setup(0);
 		await download("css-vars");

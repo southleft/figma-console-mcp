@@ -137,7 +137,6 @@ function renderConfigFile(
   return lines.join("\n");
 }
 
-
 function mapToNamespace(token: Token): {
   namespace: string;
   subPath: string[];
