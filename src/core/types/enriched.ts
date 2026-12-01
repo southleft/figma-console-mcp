@@ -144,7 +144,8 @@ export interface EnrichedFileData {
 		total_components: number;
 		unused_variables: number;
 		unused_styles: number;
-		average_token_coverage: number;
+		components_analyzed: number;
+		average_token_coverage: number | null;
 		total_hardcoded_values: number;
 		audit_issues_count: number;
 	};
