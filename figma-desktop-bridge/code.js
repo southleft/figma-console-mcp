@@ -1952,22 +1952,13 @@ figma.ui.onmessage = async (msg) => {
           }
         } catch (e) {}
 
-        // Component instance reference
+        // Component instance reference. The synchronous n.mainComponent getter
+        // throws under documentAccess: dynamic-page ("Use
+        // node.getMainComponentAsync instead"), and this walk is synchronous,
+        // so the slot is reserved here (it keeps its place in the output) and
+        // filled in after the walk by resolveMainComponents().
         if (n.type === 'INSTANCE') {
-          try {
-            if (n.mainComponent) {
-              props.mainComponent = {
-                id: n.mainComponent.id,
-                name: n.mainComponent.name,
-                key: n.mainComponent.key || null,
-                isVariant: n.mainComponent.parent && n.mainComponent.parent.type === 'COMPONENT_SET'
-              };
-              if (props.mainComponent.isVariant && n.mainComponent.parent) {
-                props.mainComponent.componentSetName = n.mainComponent.parent.name;
-                props.mainComponent.componentSetId = n.mainComponent.parent.id;
-              }
-            }
-          } catch (e) {}
+          props.mainComponent = null;
           try {
             if (n.componentProperties) props.componentProperties = n.componentProperties;
           } catch (e) {}
@@ -2017,6 +2008,7 @@ figma.ui.onmessage = async (msg) => {
         for (var pk = 0; pk < propKeys.length; pk++) {
           nodeData[propKeys[pk]] = props[propKeys[pk]];
         }
+        if (n.type === 'INSTANCE') pendingInstances.push({ node: n, data: nodeData });
 
         // Recurse into children
         if (n.children && currentDepth < maxDepth) {
@@ -2037,7 +2029,42 @@ figma.ui.onmessage = async (msg) => {
         return nodeData;
       }
 
+      // Main component of every visible instance in the tree: name, key and,
+      // for a variant, its component set. Instances of the same component
+      // share one info object. An instance whose main component is missing or
+      // can't be read keeps mainComponent: null.
+      async function resolveMainComponents() {
+        var infoByComponentId = {};
+        for (var ri = 0; ri < pendingInstances.length; ri++) {
+          var pending = pendingInstances[ri];
+          var mc = null;
+          try {
+            mc = typeof pending.node.getMainComponentAsync === 'function'
+              ? await pending.node.getMainComponentAsync()
+              : pending.node.mainComponent;
+          } catch (e) { mc = null; }
+          if (!mc) continue;
+          try {
+            var info = infoByComponentId[mc.id];
+            if (!info) {
+              var set = mc.parent && mc.parent.type === 'COMPONENT_SET' ? mc.parent : null;
+              info = { id: mc.id, name: mc.name, key: mc.key || null, isVariant: !!set };
+              if (set) {
+                info.componentSetName = set.name;
+                info.componentSetId = set.id;
+                info.componentSetKey = set.key || null;
+              }
+              if (mc.remote) info.remote = true;
+              infoByComponentId[mc.id] = info;
+            }
+            pending.data.mainComponent = info;
+          } catch (e) { /* unreadable main component — stays null */ }
+        }
+      }
+
+      var pendingInstances = [];
       var result = walkNode(rootNode, 0);
+      await resolveMainComponents();
       result._variableMapSize = Object.keys(varNameMap).length;
       result._maxDepthUsed = (maxDepth === Infinity) ? 'unlimited' : maxDepth;
 

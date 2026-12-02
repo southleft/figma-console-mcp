@@ -1196,6 +1196,8 @@ figma_get_component_for_development_deep({
 
 Unlimited depth can return a large payload. Target a child node if it gets unwieldy.
 
+Every visible `INSTANCE` node carries `mainComponent`: `{ id, name, key, isVariant }`, plus `componentSetName`, `componentSetId` and `componentSetKey` when the main component is a variant, and `remote: true` when it comes from a library. For a variant, `name` is the variant's own name (`"Tone=success, Presentation=text"`) and `componentSetName` is the component (`"Badge"`). `mainComponent: null` means the main component is missing or unavailable. Hidden layers are returned as stubs without it.
+
 ---
 
 ### `figma_analyze_component_set`

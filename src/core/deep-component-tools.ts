@@ -16,6 +16,52 @@ import { createChildLogger } from "./logger.js";
 
 const logger = createChildLogger({ component: "deep-component-tools" });
 
+/**
+ * What the extracted tree really holds for instances, so the tool's note
+ * describes the data instead of promising it:
+ *   resolved — instances carrying a mainComponent object
+ *   missing  — mainComponent: null (main component deleted or unreadable)
+ *   absent   — no mainComponent field at all: a Desktop Bridge plugin from
+ *              before the field was read with getMainComponentAsync
+ * Hidden instances are stubs (id/name/type only) and aren't counted.
+ */
+export function countInstanceReferences(tree: unknown): {
+	instances: number;
+	resolved: number;
+	missing: number;
+	absent: number;
+} {
+	const out = { instances: 0, resolved: 0, missing: 0, absent: 0 };
+	const stack: unknown[] = [tree];
+	while (stack.length) {
+		const n = stack.pop() as Record<string, any> | null | undefined;
+		if (!n || typeof n !== "object") continue;
+		if (n.type === "INSTANCE" && n._hidden !== true) {
+			out.instances++;
+			if (!("mainComponent" in n)) out.absent++;
+			else if (n.mainComponent && typeof n.mainComponent === "object") out.resolved++;
+			else out.missing++;
+		}
+		if (Array.isArray(n.children)) for (const c of n.children) stack.push(c);
+	}
+	return out;
+}
+
+/** The sentence about mainComponent in the tool's note, from the actual counts. */
+export function instanceReferenceNote(tree: unknown): string | null {
+	const c = countInstanceReferences(tree);
+	if (c.instances === 0) return null;
+	if (c.absent === c.instances) {
+		return `mainComponent is missing on all ${c.instances} INSTANCE nodes: the Desktop Bridge plugin running in Figma predates it. Re-import the plugin's manifest.json (Plugins > Development > Import plugin from manifest) to update, then re-run.`;
+	}
+	const base =
+		"Visible INSTANCE nodes include mainComponent (name, key, and componentSetName/componentSetKey for a variant).";
+	const unresolved = c.missing + c.absent;
+	return unresolved > 0
+		? `${base} ${unresolved} of ${c.instances} have none (mainComponent: null — the main component is missing or unavailable).`
+		: base;
+}
+
 export function registerDeepComponentTools(
 	server: McpServer,
 	getDesktopConnector: () => Promise<any>,
@@ -96,7 +142,7 @@ return out;`,
 						note: [
 							`Deep component tree extracted via Plugin API (depth ${depthLabel}).`,
 							"boundVariables are resolved to token names, collections, and codeSyntax.",
-							"INSTANCE nodes include mainComponent references (key, name, component set).",
+							instanceReferenceNote(data),
 							"Use this data to generate production-quality, token-aware, accessible code.",
 							sizeKB > 200
 								? "Response is large — consider targeting a specific child node for deeper analysis."
