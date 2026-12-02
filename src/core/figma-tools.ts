@@ -29,6 +29,7 @@ import {
 	augmentWithExtendedCollections,
 	countOverrides,
 	extendedCollectionView,
+	resolveValueInCollection,
 } from "./extended-collections.js";
 
 const logger = createChildLogger({ component: "figma-tools" });
@@ -843,10 +844,54 @@ export function resolveVariableAliases(
 		return modeKeys.length > 0 ? modeKeys[0] : null;
 	};
 
+	// The same data in the shape the extended-collection helpers read: an
+	// extended collection keeps its overrides on the collection, not on the variables.
+	const dataView = {
+		variables: Array.from(allVariablesMap.values()),
+		variableCollections: Array.from(collectionsMap.values()),
+	};
+
+	/** Does `collectionId` extend `ancestorId`, at any depth? */
+	const extendsCollection = (collectionId: string, ancestorId: string): boolean => {
+		let c = collectionsMap.get(collectionId);
+		for (let depth = 0; c?.isExtension && depth < 16; depth++) {
+			if (c.parentVariableCollectionId === ancestorId) return true;
+			c = collectionsMap.get(c.parentVariableCollectionId);
+		}
+		return false;
+	};
+
+	/**
+	 * The raw value an alias target holds for the mode being resolved. `ctx` is
+	 * the collection and mode whose value was asked for:
+	 *  - a target in that same collection is read in that same mode, also when
+	 *    the chain left the collection and came back to it;
+	 *  - a target that collection inherits (it is an extended collection) is
+	 *    read through it, its overrides included;
+	 *  - a target in any other collection is read in that collection's default
+	 *    mode, because nothing says which of its modes applies.
+	 * It used to be the default mode in every case, so "Dark" of a variable
+	 * aliasing another variable of its own collection reported the target's
+	 * "Light" value.
+	 */
+	const targetValueFor = (
+		targetVar: any,
+		ctx: { collectionId: string; modeId: string },
+	): unknown => {
+		const home = targetVar.variableCollectionId;
+		if (home === ctx.collectionId) return targetVar.valuesByMode?.[ctx.modeId];
+		if (extendsCollection(ctx.collectionId, home)) {
+			return resolveValueInCollection(dataView, ctx.collectionId, targetVar.id, ctx.modeId)?.value;
+		}
+		const defaultModeId = getDefaultModeId(collectionsMap.get(home), targetVar);
+		return defaultModeId ? targetVar.valuesByMode?.[defaultModeId] : undefined;
+	};
+
 	// Helper to resolve a single value, following alias chains
 	const resolveValue = (
 		value: any,
 		resolvedType: string,
+		ctx: { collectionId: string; modeId: string },
 		visited: Set<string> = new Set(),
 		depth = 0,
 	): { resolved: any; aliasChain?: string[] } => {
@@ -876,26 +921,14 @@ export function resolveVariableAliases(
 				return { resolved: null, aliasChain: Array.from(visited) };
 			}
 
-			// Get the target's collection to find its default mode
-			const targetCollection = collectionsMap.get(
-				targetVar.variableCollectionId,
-			);
-			const targetModeId = getDefaultModeId(targetCollection, targetVar);
-
-			if (!targetModeId) {
-				logger.debug(
-					{ targetId, collectionId: targetVar.variableCollectionId },
-					"Could not determine target mode ID",
-				);
-				return { resolved: null, aliasChain: Array.from(visited) };
-			}
-
-			const targetValue = targetVar.valuesByMode?.[targetModeId];
+			// The target's value for the mode being resolved (see targetValueFor)
+			const targetValue = targetValueFor(targetVar, ctx);
 			if (targetValue === undefined) {
 				logger.debug(
 					{
 						targetId,
-						targetModeId,
+						collectionId: targetVar.variableCollectionId,
+						forMode: ctx,
 						availableModes: Object.keys(targetVar.valuesByMode || {}),
 					},
 					"Target value not found for mode",
@@ -907,6 +940,7 @@ export function resolveVariableAliases(
 			const result = resolveValue(
 				targetValue,
 				targetVar.resolvedType,
+				ctx,
 				visited,
 				depth + 1,
 			);
@@ -930,12 +964,14 @@ export function resolveVariableAliases(
 			const color = resolveValue(
 				value.color,
 				"COLOR",
+				ctx,
 				new Set(visited),
 				depth + 1,
 			);
 			const opacity = resolveValue(
 				value.opacity,
 				"FLOAT",
+				ctx,
 				new Set(visited),
 				depth + 1,
 			);
@@ -995,6 +1031,7 @@ export function resolveVariableAliases(
 			const { resolved, aliasChain } = resolveValue(
 				rawValue,
 				variable.resolvedType,
+				{ collectionId: variable.variableCollectionId, modeId },
 				new Set(),
 			);
 
