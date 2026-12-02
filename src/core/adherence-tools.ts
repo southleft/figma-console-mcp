@@ -355,6 +355,16 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						status: it.status,
 						...(it.component ? { component: it.component } : {}),
 						...(it.status !== "matched" && it.candidates.length ? { candidates: it.candidates } : {}),
+						...(it.alsoConsider ? { alsoConsider: it.alsoConsider } : {}),
+						...(it.via
+							? {
+									via: it.via,
+									note:
+										it.via === "text-content"
+											? "No component is named for this. It's text content, so the system's text components are offered: build it with one if it fits."
+											: "No component is named for this. These are the nearest general components.",
+								}
+							: {}),
 					};
 					if (it.status === "matched") base.action = "build-with-component";
 					else if (d?.decision === "use") {
@@ -428,6 +438,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					decisionsBy: decisionSource,
 					items: out,
 					rules: [
+						"A match rests on the words in component.matchedOn; the need's other words were read as describing its content. If they name a different kind of control, treat the item as unclear. alsoConsider lists close alternatives.",
 						"Build ONLY items whose action is build-with-component, using that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
 						`For action placeholder, put one plain frame named exactly placeholderName IN THE SPOT where the missing element belongs (same parent, same position and roughly its size), holding one text layer: placeholderNote plus what it would contain for this request. No styling that imitates a real component.`,
 						`For missingParts on a built component, place each part's gap note directly next to that instance (wrap both in a layout frame named by role, e.g. "Article 1"), where the part would sit. Don't hand-build the part on top of the instance.`,

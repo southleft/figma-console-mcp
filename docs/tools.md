@@ -679,7 +679,11 @@ Run before building. Pass the UI a request needs in plain words; each item comes
 - **possible**: something might fit; a person decides
 - **gap**: the system has nothing for it
 
-Matching is deterministic: component names, variant values, descriptions, and a table of UI synonyms (button/CTA, select/dropdown, modal/dialog…). Archived, deprecated and private (`_`, `.`) components are never offered. When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise the result tells the agent to stop and report the gaps.
+Matching is deterministic: component names, variant values, descriptions, and a table of UI synonyms (button/CTA, select/dropdown, modal/dialog, standfirst/dek, caption/text, keyboard shortcut/kbd…). Archived, deprecated and private (`_`, `.`) components are never offered.
+
+A need is read as *what it's for* + *what it is*. In `"invite button"`, `"product name heading"` or `"storage progress bar"`, only the words that name a kind of UI (a synonym-table word or a word from the library's own component names) decide the match; the others describe content and don't count against it. `component.matchedOn` shows the words a match rests on, and `alsoConsider` names close alternatives (`"three-way toggle"` matches `Toggle` and lists `Toggle Group`). A second UI word that qualifies the kind (`"date input"`, `"icon button"`) keeps the item `possible`. Words after `with` (`"card with footer"`) are parts: check those with `parts`.
+
+Two wider readings are only ever offered as `possible`, marked with `via`: `text-content` for text that has no component of its own in most systems (a statistic, a quote, a product name) lists the library's text components, and `broader-concept` lists a general component for a missing specific one (a text input for a search field). When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise the result tells the agent to stop and report the gaps.
 
 ```javascript
 figma_resolve_components({
