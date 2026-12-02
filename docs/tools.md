@@ -1085,7 +1085,7 @@ figma_get_variables({ refreshCache: true })
 - `format` (optional): `summary` (default: counts and names), `filtered` (with `collection`, `namePattern` and `mode`; paged, 50 a page) or `full`. A filter implies `filtered`
 - `collection`, `namePattern`, `mode` (optional): narrow a filtered read. `mode` is a mode name or id, matched in each variable's own collection
 - `verbosity` (optional): `inventory` (id, name, collection), `summary` (adds the type), `standard` (adds the values by mode id, description and scopes) or `full`
-- `resolveAliases` (optional): add `resolvedValuesByMode`, the final value under each mode name with aliases followed. At `inventory` and `summary` verbosity an entry is the bare value (`{ "Light": "#FFFFFF", "Dark": "#444444" }`); at `standard` and `full` it is `{ value, aliasTo }`. With `mode`, only that mode is listed
+- `resolveAliases` (optional): add `resolvedValuesByMode`, the final value under each mode name with aliases followed. At `inventory` and `summary` verbosity an entry is the bare value (`{ "Light": "#FFFFFF", "Dark": "#444444" }`); at `standard` and `full` it is `{ value, aliasTo }`, where `aliasTo` names the variable the value comes from (`Collection/name` when that name is used in more than one collection). With `mode`, only that mode is listed
 - `page`, `pageSize` (optional): paging for filtered reads
 
 **Returns:**

@@ -136,6 +136,55 @@ describe("resolveVariableAliases: extended collections", () => {
 });
 
 // ---------------------------------------------------------------------------
+// aliasTo: which variable, when several share the name
+//
+// A library can hold "semantic/color/background/weak" in two collections, the
+// one aliasing the other. aliasTo was the bare name, so the row read as an
+// alias to itself.
+// ---------------------------------------------------------------------------
+
+describe("resolveVariableAliases: aliasTo names the collection when the name is not unique", () => {
+	const scheme = collection("S", "Color Scheme", [["l", "Light"], ["d", "Dark"]]);
+	const contrast = collection("K", "Contrast", [["k", "Default"]]);
+	const aliasTo = (variables: any[], collections: any[], id: string) => {
+		const [row] = resolveVariableAliases(
+			variables.filter((v) => v.id === id),
+			new Map(variables.map((v) => [v.id, v])),
+			new Map(collections.map((c) => [c.id, c])),
+		);
+		return Object.fromEntries(Object.entries(row.resolvedValuesByMode).map(([mode, r]: [string, any]) => [mode, r.aliasTo]));
+	};
+
+	it("writes Collection/name for a target whose name exists in two collections", () => {
+		const vars = [
+			color("weakK", "semantic/color/background/weak", "K", { k: hex("#F5F5F5") }),
+			color("weakS", "semantic/color/background/weak", "S", { l: alias("weakK"), d: hex("#222222") }),
+		];
+		// was "semantic/color/background/weak": the row's own name
+		expect(aliasTo(vars, [scheme, contrast], "weakS")).toEqual({ Light: "Contrast/semantic/color/background/weak", Dark: undefined });
+	});
+
+	it("keeps the bare name when it is the only variable called that", () => {
+		const vars = [
+			color("grey", "primitive/grey/100", "K", { k: hex("#F5F5F5") }),
+			color("weakK", "semantic/color/background/weak", "K", { k: alias("grey") }),
+			color("weakS", "semantic/color/background/weak", "S", { l: alias("grey"), d: alias("grey") }),
+		];
+		expect(aliasTo(vars, [scheme, contrast], "weakS")).toEqual({ Light: "primitive/grey/100", Dark: "primitive/grey/100" });
+	});
+
+	it("adds the id when two collections share their name as well", () => {
+		const twin = collection("K2", "Contrast", [["k2", "Default"]]);
+		const vars = [
+			color("weakK", "background/weak", "K", { k: hex("#F5F5F5") }),
+			color("weakK2", "background/weak", "K2", { k2: hex("#EEEEEE") }),
+			color("weakS", "background/weak", "S", { l: alias("weakK"), d: alias("weakK2") }),
+		];
+		expect(aliasTo(vars, [scheme, contrast, twin], "weakS")).toEqual({ Light: "Contrast/background/weak (weakK)", Dark: "Contrast/background/weak (weakK2)" });
+	});
+});
+
+// ---------------------------------------------------------------------------
 // Through the tool: every row shape gets its values
 //
 // verbosity "inventory" with resolveAliases returned resolvedValuesByMode {}

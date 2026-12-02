@@ -884,6 +884,32 @@ export function resolveVariableAliases(
 		return defaultModeId ? targetVar.valuesByMode?.[defaultModeId] : undefined;
 	};
 
+	/**
+	 * The name an alias target is reported under. Figma allows one name in
+	 * several collections, and a variable often aliases its namesake in another
+	 * collection: under the bare name that read as an alias to itself. Such a
+	 * target is written "Collection/name", the form figma_bind_tokens takes; the
+	 * id is added only if two collections share that name as well.
+	 */
+	let nameUses: Map<string, number> | null = null;
+	const collectionNameOf = (v: any): string | undefined =>
+		collectionsMap.get(v.variableCollectionId)?.name;
+	const aliasLabel = (target: any): string => {
+		if (!nameUses) {
+			nameUses = new Map();
+			for (const v of allVariablesMap.values()) {
+				for (const key of [v.name, `${collectionNameOf(v)}/${v.name}`]) {
+					nameUses.set(key, (nameUses.get(key) ?? 0) + 1);
+				}
+			}
+		}
+		if ((nameUses.get(target.name) ?? 0) < 2) return target.name;
+		const collectionName = collectionNameOf(target);
+		if (!collectionName) return `${target.name} (${target.id})`;
+		const qualified = `${collectionName}/${target.name}`;
+		return (nameUses.get(qualified) ?? 0) < 2 ? qualified : `${qualified} (${target.id})`;
+	};
+
 	// Helper to resolve a single value, following alias chains
 	const resolveValue = (
 		value: any,
@@ -943,7 +969,7 @@ export function resolveVariableAliases(
 			);
 			return {
 				resolved: result.resolved,
-				aliasChain: [targetVar.name, ...(result.aliasChain || [])],
+				aliasChain: [aliasLabel(targetVar), ...(result.aliasChain || [])],
 			};
 		}
 
