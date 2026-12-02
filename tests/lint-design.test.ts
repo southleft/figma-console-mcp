@@ -6,6 +6,8 @@
  * and new WCAG 2.2 accessibility rules (Phase 1).
  */
 
+import { runLintHandler } from './helpers/lint-handler';
+
 describe('figma_lint_design', () => {
 	// ========================================================================
 	// WCAG contrast calculations (matching code.js implementation)
@@ -908,6 +910,148 @@ describe('figma_lint_design', () => {
 			expect(headingRegex.exec('typography/heading/2xl')).toBeNull();
 			expect(headingRegex.exec('dek')).toBeNull();
 			expect(headingRegex.exec('Heading/H2')![1]).toBe('2');
+		});
+	});
+
+	// ========================================================================
+	// Reflow and reading order
+	// ========================================================================
+	// These two groups run the plugin's real LINT_DESIGN handler (see
+	// tests/helpers/lint-handler.ts) on layers laid out the way each case
+	// describes, instead of repeating the rule's arithmetic in the test.
+
+	type Layer = any;
+	let layerSeq = 0;
+	/** A layer at (x, y). A frame is free-form (no auto-layout) unless `layoutMode` says otherwise. */
+	const layer = (type: string, name: string, x: number, y: number, extra: Record<string, any> = {}, children: Layer[] = []): Layer => {
+		const n: Layer = {
+			id: `layout${++layerSeq}:1`,
+			type,
+			name,
+			visible: true,
+			x,
+			y,
+			width: 100,
+			height: 40,
+			absoluteBoundingBox: { x, y, width: 100, height: 40 },
+			fills: [],
+			strokes: [],
+			...(type === 'FRAME' ? { layoutMode: 'NONE' } : {}),
+			...extra,
+		};
+		if (type === 'FRAME') {
+			n.children = children;
+			for (const c of children) c.parent = n;
+		}
+		return n;
+	};
+	const rect = (name: string, x: number, y: number) => layer('RECTANGLE', name, x, y);
+	const text = (name: string, x: number, y: number) => layer('TEXT', name, x, y, { characters: name, fontSize: 14 });
+	/** Findings of one rule for a frame that sits in an auto-layout screen. */
+	const lintFrame = async (rule: string, frame: Layer): Promise<any[]> => {
+		const screen = layer('FRAME', 'Screen', 0, 0, { layoutMode: 'VERTICAL' }, [frame]);
+		return (await runLintHandler(screen, { rules: [rule] })).by[rule] ?? [];
+	};
+
+	describe('wcag-reflow (WCAG 1.4.10)', () => {
+		// Spread across both axes: the mark of absolute positioning.
+		const spread = () => [rect('A', 0, 0), rect('B', 200, 50), rect('C', 50, 300)];
+
+		it('should flag frames with absolute-positioned children', async () => {
+			const canvas = layer('FRAME', 'Canvas', 0, 0, {}, spread());
+			expect(await lintFrame('wcag-reflow', canvas)).toEqual([
+				{
+					id: canvas.id,
+					name: 'Canvas',
+					childCount: 3,
+					suggestion: 'Convert to auto-layout so content can reflow at different viewport sizes',
+					type: 'FRAME',
+					path: 'Canvas',
+				},
+			]);
+		});
+
+		it('should NOT flag frames with auto-layout', async () => {
+			for (const layoutMode of ['VERTICAL', 'HORIZONTAL']) {
+				expect(await lintFrame('wcag-reflow', layer('FRAME', 'Stack', 0, 0, { layoutMode }, spread()))).toEqual([]);
+			}
+		});
+
+		it('should NOT flag frames with fewer than 3 children', async () => {
+			const pair = layer('FRAME', 'Pair', 0, 0, {}, [rect('A', 0, 0), rect('B', 200, 50)]);
+			expect(await lintFrame('wcag-reflow', pair)).toEqual([]);
+		});
+
+		it('should NOT flag aligned children (same column/row)', async () => {
+			const column = [rect('A', 0, 0), rect('B', 0, 50), rect('C', 0, 100)];
+			const row = [rect('A', 0, 0), rect('B', 120, 0), rect('C', 240, 0)];
+			// Three different y positions but only two x positions: two columns, still aligned.
+			const twoColumns = [rect('A', 0, 0), rect('B', 120, 50), rect('C', 0, 100)];
+			for (const children of [column, row, twoColumns]) {
+				expect(await lintFrame('wcag-reflow', layer('FRAME', 'Aligned', 0, 0, {}, children))).toEqual([]);
+			}
+		});
+	});
+
+	describe('wcag-reading-order (WCAG 1.3.2)', () => {
+		const lintOrder = (children: Layer[], extra: Record<string, any> = {}) =>
+			lintFrame('wcag-reading-order', layer('FRAME', 'Card', 0, 0, extra, children));
+		// Layer order Footer, Title, Body: the layer drawn at the bottom comes first.
+		const bottomFirst = () => [text('Footer', 0, 300), text('Title', 0, 0), text('Body', 0, 150)];
+
+		it('should detect visual vs layer order mismatch', async () => {
+			const card = layer('FRAME', 'Card', 0, 0, {}, bottomFirst());
+			expect(await lintFrame('wcag-reading-order', card)).toEqual([
+				{
+					id: card.id,
+					name: 'Card',
+					childCount: 3,
+					mismatches: 3,
+					suggestion: 'Reorder layers to match visual top-to-bottom, left-to-right reading order',
+					type: 'FRAME',
+					path: 'Card',
+				},
+			]);
+		});
+
+		it('should NOT flag matching visual and layer order', async () => {
+			expect(await lintOrder([text('Title', 0, 0), text('Body', 0, 50), text('Footer', 0, 100)])).toEqual([]);
+		});
+
+		it('should use 10px threshold for same-row detection', async () => {
+			// 5px apart is one row, read left to right. The layer on the right comes first: wrong order.
+			expect(await lintOrder([text('Right', 100, 5), text('Left', 0, 0)])).toHaveLength(1);
+			// Exactly 10px apart is still one row…
+			expect(await lintOrder([text('Right', 100, 0), text('Left', 0, 10)])).toHaveLength(1);
+			// …and 11px apart is two rows, read top to bottom, so the same layer order is right.
+			expect(await lintOrder([text('Upper', 100, 0), text('Lower', 0, 11)])).toEqual([]);
+		});
+
+		it('should skip auto-layout frames (order is enforced)', async () => {
+			expect(await lintOrder(bottomFirst())).toHaveLength(1);
+			for (const layoutMode of ['VERTICAL', 'HORIZONTAL']) {
+				expect(await lintOrder(bottomFirst(), { layoutMode })).toEqual([]);
+			}
+		});
+
+		it('should require >30% mismatches AND at least 2 to trigger', async () => {
+			// A stack whose last two layers are swapped has exactly 2 layers out of place.
+			const lastTwoSwapped = (count: number) => {
+				const layers = Array.from({ length: count }, (_, i) => text(`Line ${i + 1}`, 0, i * 50));
+				const last = layers[count - 1];
+				layers[count - 1] = layers[count - 2];
+				layers[count - 2] = last;
+				return layers;
+			};
+			// 2 of 7 is 29%: under the threshold.
+			expect(await lintOrder(lastTwoSwapped(7))).toEqual([]);
+			// 2 of 6 is 33%: over it.
+			expect(await lintOrder(lastTwoSwapped(6))).toEqual([expect.objectContaining({ childCount: 6, mismatches: 2 })]);
+			// 2 of 3 is 67%.
+			expect(await lintOrder(lastTwoSwapped(3))).toEqual([expect.objectContaining({ childCount: 3, mismatches: 2 })]);
+			// "At least 2" can't be tested from below: reordering layers never leaves
+			// exactly one of them out of place. The 2-layer cases above pin it from
+			// above (requiring 3 would stop flagging them).
 		});
 	});
 
