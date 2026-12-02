@@ -2164,7 +2164,7 @@ await figma_set_fills({
 
 ### `figma_get_component_details`
 
-Get detailed information about a specific component.
+Get the details of one component in the open file.
 
 **Mode:** Local (not available in Cloud Mode)
 
@@ -2173,13 +2173,20 @@ Get detailed information about a specific component.
 figma_get_component_details({
   componentKey: "abc123def456"  // Component key from search results
 })
+figma_get_component_details({ componentName: "Card" })
 ```
 
-**Parameters:**
-- `componentKey` (required): The component's key identifier
+**Parameters:** one of the two is required.
+- `componentKey` (optional): The component's key. A component set's key, a standalone component's key, or the key of a variant (returns its set, with `matchedVariant`). Wins over `componentName` when both are passed.
+- `componentName` (optional): The component's exact name. When several components share it, the first is returned (sets before standalone components) and `sameName` lists the others.
 
 **Returns:**
-- Full component details including properties, variants, and metadata
+- `component`: key, node id, name and description. For a component set: `variants` (name, key, node id) and `variantAxes`. For a standalone component: `defaultSize`.
+- `component.properties`: the BOOLEAN, TEXT, INSTANCE_SWAP and SLOT properties, each with its full name (`"Image#1602:126"`), type and default. Variant properties are in `variantAxes`.
+- `component.slots`: native slots, each with its layer name, property name and preferred components.
+- `instantiation`: the key and node id to place it with.
+
+It reads the open file's own components only, and does not return a component's layers or nested instances. Controls that sit on a nested instance (a Button whose options belong to the private component inside it) are not listed here; read the layers with `figma_get_component_for_development_deep`.
 
 ---
 

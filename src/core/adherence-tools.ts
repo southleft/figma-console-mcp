@@ -103,6 +103,35 @@ function libraryKeysFrom(args: { libraryFileKeys?: string[]; libraryFileUrls?: s
 }
 
 /**
+ * The catalog of the open file, from the cached design-system manifest (Local
+ * Mode). Properties are passed on, named as pluginCatalog names them (no "#id"
+ * suffix): without them a requested part could never be found in a property.
+ */
+export function manifestCatalog(manifest: { componentSets?: Record<string, any>; components?: Record<string, any> }): CatalogEntry[] {
+	const propertiesOf = (c: any): Pick<CatalogEntry, "properties"> =>
+		c.properties?.length ? { properties: c.properties.map((p: any) => ({ name: String(p.name).split("#")[0], type: p.type })) } : {};
+	const entries: CatalogEntry[] = [];
+	for (const set of Object.values<any>(manifest.componentSets ?? {})) {
+		const dv = pickDefaultVariant<any>(set.variants ?? []);
+		entries.push({
+			name: set.name,
+			key: set.key,
+			nodeId: set.nodeId,
+			type: "COMPONENT_SET",
+			description: set.description,
+			variantAxes: (set.variantAxes ?? []).map((a: any) => ({ name: a.name, values: a.values ?? [] })),
+			...propertiesOf(set),
+			...(dv ? { defaultVariant: { name: dv.name, key: dv.key, nodeId: dv.nodeId } } : {}),
+			source: "local",
+		});
+	}
+	for (const c of Object.values<any>(manifest.components ?? {})) {
+		entries.push({ name: c.name, key: c.key, nodeId: c.nodeId, type: "COMPONENT", description: c.description, ...propertiesOf(c), source: "local" });
+	}
+	return entries;
+}
+
+/**
  * Components defined in the connected file, read through the plugin. Used when
  * no cached design-system manifest is available (Cloud Mode).
  */

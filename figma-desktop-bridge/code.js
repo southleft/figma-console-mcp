@@ -2143,8 +2143,11 @@ figma.ui.onmessage = async (msg) => {
 
       // Helper to extract component set data with all variants
       function extractComponentSetData(node) {
-        // The getter recomputes on every access; read it once per set
-        var setPropDefs = node.componentPropertyDefinitions;
+        // The getter recomputes on every access; read it once per set. It throws
+        // on a set with conflicting variants: keep the set (names still give its
+        // axes) instead of dropping it from the list.
+        var setPropDefs = null;
+        try { setPropDefs = node.componentPropertyDefinitions; } catch (e) { setPropDefs = null; }
         var variantAxes = {};
         var variants = [];
 
@@ -2198,13 +2201,25 @@ figma.ui.onmessage = async (msg) => {
           }
         }
 
+        // The set's own definitions list every option of every axis. Splitting
+        // the variant names on "," and "=" (above) drops a value that contains
+        // either character, so that reading is only the fallback.
+        var definedAxes = [];
+        if (setPropDefs) {
+          for (var defName in setPropDefs) {
+            if (setPropDefs.hasOwnProperty(defName) && setPropDefs[defName] && setPropDefs[defName].type === 'VARIANT') {
+              definedAxes.push({ name: defName, values: (setPropDefs[defName].variantOptions || []).slice() });
+            }
+          }
+        }
+
         return {
           key: node.key,
           nodeId: node.id,
           name: node.name,
           type: 'COMPONENT_SET',
           description: node.description || null,
-          variantAxes: axes,
+          variantAxes: definedAxes.length ? definedAxes : axes,
           variants: variants,
           defaultVariant: variants.length > 0 ? variants[0] : null,
           properties: setPropDefs ? Object.keys(setPropDefs).map(function(propName) {

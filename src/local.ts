@@ -123,8 +123,7 @@ import { appsMode, listAppToolsOnlyForAppClients } from "./core/mcp-apps.js";
 import { libraryReader } from "./core/tokens/library-variables.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./apps/shared/data.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
-import { registerAdherenceTools } from "./core/adherence-tools.js";
-import { pickDefaultVariant } from "./core/adherence/matching.js";
+import { manifestCatalog, registerAdherenceTools } from "./core/adherence-tools.js";
 import { registerTokenBindingTools } from "./core/token-binding-tools.js";
 
 const logger = createChildLogger({ component: "local-server" });
@@ -2102,6 +2101,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				isTypographyVariable,
 				loadStyleTokens,
 				finalizeManifestSummary,
+				addComponentsToManifest,
 			} = await import("./core/design-system-manifest.js");
 
 			const cache = DesignSystemManifestCache.getInstance();
@@ -2199,34 +2199,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						components: componentsResult.data.components || [],
 						componentSets: componentsResult.data.componentSets || [],
 					};
-					for (const comp of rawComponents.components) {
-						manifest.components[comp.key || comp.nodeId] = {
-							key: comp.key,
-							nodeId: comp.nodeId,
-							name: comp.name,
-							description: comp.description || undefined,
-							defaultSize: { width: comp.width, height: comp.height },
-						};
-					}
-					for (const compSet of rawComponents.componentSets) {
-						manifest.componentSets[compSet.key || compSet.nodeId] = {
-							key: compSet.key,
-							nodeId: compSet.nodeId,
-							name: compSet.name,
-							description: compSet.description || undefined,
-							variants:
-								compSet.variants?.map((v: any) => ({
-									key: v.key,
-									nodeId: v.nodeId,
-									name: v.name,
-								})) || [],
-							variantAxes:
-								compSet.variantAxes?.map((a: any) => ({
-									name: a.name,
-									values: a.values,
-								})) || [],
-						};
-					}
+					addComponentsToManifest(manifest, rawComponents);
 				} else {
 					componentsFetchError =
 						componentsResult?.error || "getLocalComponents returned no data";
@@ -2302,6 +2275,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						loadStyleTokens,
 						finalizeManifestSummary,
 						buildDesignSystemSummary,
+						addComponentsToManifest,
 					} = await import("./core/design-system-manifest.js");
 
 					const cache = DesignSystemManifestCache.getInstance();
@@ -2439,34 +2413,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								components: componentsResult.data.components || [],
 								componentSets: componentsResult.data.componentSets || [],
 							};
-							for (const comp of rawComponents.components) {
-								manifest.components[comp.key || comp.nodeId] = {
-									key: comp.key,
-									nodeId: comp.nodeId,
-									name: comp.name,
-									description: comp.description || undefined,
-									defaultSize: { width: comp.width, height: comp.height },
-								};
-							}
-							for (const compSet of rawComponents.componentSets) {
-								manifest.componentSets[compSet.key || compSet.nodeId] = {
-									key: compSet.key,
-									nodeId: compSet.nodeId,
-									name: compSet.name,
-									description: compSet.description || undefined,
-									variants:
-										compSet.variants?.map((v: any) => ({
-											key: v.key,
-											nodeId: v.nodeId,
-											name: v.name,
-										})) || [],
-									variantAxes:
-										compSet.variantAxes?.map((a: any) => ({
-											name: a.name,
-											values: a.values,
-										})) || [],
-								};
-							}
+							addComponentsToManifest(manifest, rawComponents);
 						} else {
 							componentsFetchError =
 								componentsResult?.error ||
@@ -2849,7 +2796,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_component_details",
 			{
 				description:
-					"Get full details for a specific component including all variants, properties, and keys needed for instantiation. Use the component key or name from figma_search_components.",
+					"Details of a component in the open file, by key or name: variants with keys, variant axes, properties (BOOLEAN, TEXT, INSTANCE_SWAP, SLOT) and slots. For its layers use figma_get_component_for_development_deep.",
 				inputSchema: z.object({
 					componentKey: z
 						.string()
@@ -2894,40 +2841,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						};
 					}
 
-					// Search for the component
-					let component: any = null;
-					let isComponentSet = false;
-
-					// Check component sets first (they have variants).
-					// Maps are keyed by component key; match names via the entry's
-					// own name field, not the map key.
-					for (const compSet of Object.values(
-						cacheEntry.manifest.componentSets,
-					) as any[]) {
-						if (
-							(componentKey && compSet.key === componentKey) ||
-							(componentName && compSet.name === componentName)
-						) {
-							component = compSet;
-							isComponentSet = true;
-							break;
-						}
-					}
-
-					// Check standalone components
-					if (!component) {
-						for (const comp of Object.values(
-							cacheEntry.manifest.components,
-						) as any[]) {
-							if (
-								(componentKey && comp.key === componentKey) ||
-								(componentName && comp.name === componentName)
-							) {
-								component = comp;
-								break;
-							}
-						}
-					}
+					// Search for the component: by key first, then by name
+					const { findManifestComponent } = await import("./core/design-system-manifest.js");
+					const found = findManifestComponent(cacheEntry.manifest, { componentKey, componentName });
+					const component: any = found?.component ?? null;
+					const isComponentSet = found?.isComponentSet ?? false;
 
 					if (!component) {
 						return {
@@ -2952,9 +2870,18 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									success: true,
 									type: isComponentSet ? "componentSet" : "component",
 									component,
+									...(found?.matchedVariant ? { matchedVariant: found.matchedVariant } : {}),
+									...(found?.sameName.length
+										? {
+												sameName: found.sameName,
+												note: `${found.sameName.length + 1} components are named "${component.name}"; this is the first. Pass componentKey to pick another.`,
+											}
+										: {}),
 									instantiation: {
 										key: component.key,
-										example: `Use figma_instantiate_component with componentKey: "${component.key}"`,
+										nodeId: component.nodeId,
+										// A component that isn't published can only be placed by node id
+										example: `Use figma_instantiate_component with componentKey: "${component.key}" and nodeId: "${component.nodeId}"`,
 									},
 								}),
 							},
@@ -3682,26 +3609,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				const { cacheEntry, warning } = await ensureDesignSystemCache();
 				const manifest = cacheEntry?.manifest;
 				if (!manifest) throw new Error(warning ?? "Design system data could not be loaded from the active file.");
-				const entries: any[] = [];
-				for (const set of Object.values<any>(manifest.componentSets ?? {})) {
-					entries.push({
-						name: set.name,
-						key: set.key,
-						nodeId: set.nodeId,
-						type: "COMPONENT_SET",
-						description: set.description,
-						variantAxes: (set.variantAxes ?? []).map((a: any) => ({ name: a.name, values: a.values ?? [] })),
-						...((): any => {
-							const dv = pickDefaultVariant<any>(set.variants ?? []);
-							return dv ? { defaultVariant: { name: dv.name, key: dv.key, nodeId: dv.nodeId } } : {};
-						})(),
-						source: "local",
-					});
-				}
-				for (const c of Object.values<any>(manifest.components ?? {})) {
-					entries.push({ name: c.name, key: c.key, nodeId: c.nodeId, type: "COMPONENT", description: c.description, source: "local" });
-				}
-				return entries;
+				return manifestCatalog(manifest);
 			},
 		});
 

@@ -81,13 +81,26 @@ export interface ComponentProperty {
 	options?: string[];  // For INSTANCE_SWAP, available component keys
 }
 
+/** A native slot: the SLOT property and the layer that holds its content. */
+export interface ComponentSlot {
+	/** The slot layer's name (the property name when no layer was found) */
+	name: string;
+	/** Full property key, as setProperties() takes it */
+	propertyName: string | null;
+	description?: string;
+	/** Components the slot prefers: [{ type, key }] */
+	preferredValues?: unknown[];
+}
+
 export interface ComponentSpec {
 	key: string;  // For figma.importComponentByKeyAsync()
 	nodeId: string;
 	name: string;
 	description?: string;
 	variants?: ComponentVariant[];
+	/** BOOLEAN / TEXT / INSTANCE_SWAP / SLOT properties, with the full key ("Label#12:3") */
 	properties?: ComponentProperty[];
+	slots?: ComponentSlot[];
 	defaultSize?: { width: number; height: number };
 	boundVariables?: Record<string, string>;  // Property -> Variable ID
 	usage?: string;  // AI guidance on when to use this component
@@ -101,6 +114,9 @@ export interface ComponentSet {
 	description?: string;
 	variants: ComponentSpec[];
 	variantAxes: ComponentVariant[];
+	/** The set's BOOLEAN / TEXT / INSTANCE_SWAP / SLOT properties (variant properties are in variantAxes) */
+	properties?: ComponentProperty[];
+	slots?: ComponentSlot[];
 }
 
 // ============================================================================
@@ -312,6 +328,134 @@ export function unwrapBridgeVariables(raw: any): { variables: any[]; variableCol
 	const data = raw?.result?.variables ? raw.result : raw?.data?.variables ? raw.data : raw;
 	if (!data || data.success === false || !Array.isArray(data.variables)) return null;
 	return { variables: data.variables, variableCollections: data.variableCollections || [] };
+}
+
+/**
+ * What a component offers besides its variants, as the plugin read it: the
+ * BOOLEAN / TEXT / INSTANCE_SWAP / SLOT properties and the native slots.
+ * VARIANT properties are left out, they are the entry's variantAxes.
+ */
+function componentContract(raw: any): { properties?: ComponentProperty[]; slots?: ComponentSlot[] } {
+	const properties: ComponentProperty[] = (Array.isArray(raw?.properties) ? raw.properties : [])
+		.filter((p: any) => p && typeof p.name === "string" && p.type !== "VARIANT")
+		.map((p: any) => ({
+			name: p.name,
+			type: p.type,
+			...(p.defaultValue !== undefined && p.defaultValue !== null ? { defaultValue: p.defaultValue } : {}),
+		}));
+	const slots: ComponentSlot[] = (Array.isArray(raw?.slots) ? raw.slots : [])
+		.filter((sl: any) => sl && (sl.name || sl.propertyName))
+		.map((sl: any) => ({
+			name: sl.name ?? sl.propertyName,
+			propertyName: sl.propertyName ?? null,
+			...(sl.description ? { description: sl.description } : {}),
+			...(Array.isArray(sl.preferredValues) && sl.preferredValues.length ? { preferredValues: sl.preferredValues } : {}),
+		}));
+	return {
+		...(properties.length ? { properties } : {}),
+		...(slots.length ? { slots } : {}),
+	};
+}
+
+/**
+ * Put the plugin's component list (GET_LOCAL_COMPONENTS) into the manifest.
+ *
+ * The one place this mapping lives. It used to be written out twice and both
+ * copies kept key, name, variants and axes only, so figma_get_component_details
+ * never returned the properties its description promises (Card came back
+ * without its Image and Footer switches) and the resolve catalog built from the
+ * manifest had no properties to check a requested part against.
+ *
+ * Keyed by component key (unique): same-named components on different pages
+ * would overwrite each other under a name key.
+ */
+export function addComponentsToManifest(
+	manifest: DesignSystemManifest,
+	raw: { components?: any[]; componentSets?: any[] },
+): void {
+	for (const comp of raw.components ?? []) {
+		manifest.components[comp.key || comp.nodeId] = {
+			key: comp.key,
+			nodeId: comp.nodeId,
+			name: comp.name,
+			description: comp.description || undefined,
+			defaultSize: { width: comp.width, height: comp.height },
+			...componentContract(comp),
+		};
+	}
+	for (const compSet of raw.componentSets ?? []) {
+		manifest.componentSets[compSet.key || compSet.nodeId] = {
+			key: compSet.key,
+			nodeId: compSet.nodeId,
+			name: compSet.name,
+			description: compSet.description || undefined,
+			variants:
+				compSet.variants?.map((v: any) => ({
+					key: v.key,
+					nodeId: v.nodeId,
+					name: v.name,
+				})) || [],
+			variantAxes:
+				compSet.variantAxes?.map((a: any) => ({
+					name: a.name,
+					values: a.values,
+				})) || [],
+			...componentContract(compSet),
+		};
+	}
+}
+
+export interface ManifestComponentMatch {
+	component: ComponentSet | ComponentSpec;
+	isComponentSet: boolean;
+	/** The variant a variant key pointed at, when the key was a variant's */
+	matchedVariant?: { key: string; nodeId: string; name: string };
+	/** Other components with the same name, when the lookup was by name */
+	sameName: Array<{ key: string; nodeId: string; type: "componentSet" | "component" }>;
+}
+
+/**
+ * Find a component in the manifest by key or by name.
+ *
+ * A key wins over a name when both are given (the old loop took whichever
+ * matched first in file order). A variant's key finds its set. A name that
+ * several components share returns the first, sets before components as
+ * before, and lists the others so the caller can tell there was a choice.
+ */
+export function findManifestComponent(
+	manifest: DesignSystemManifest,
+	query: { componentKey?: string; componentName?: string },
+): ManifestComponentMatch | null {
+	const sets = Object.values(manifest.componentSets);
+	const singles = Object.values(manifest.components);
+	const { componentKey, componentName } = query;
+	if (componentKey) {
+		const set = sets.find((x) => x.key === componentKey);
+		if (set) return { component: set, isComponentSet: true, sameName: [] };
+		const single = singles.find((x) => x.key === componentKey);
+		if (single) return { component: single, isComponentSet: false, sameName: [] };
+		for (const candidate of sets) {
+			const v = candidate.variants?.find((x) => x.key === componentKey);
+			if (v) return { component: candidate, isComponentSet: true, matchedVariant: { key: v.key, nodeId: v.nodeId, name: v.name }, sameName: [] };
+		}
+	}
+	if (componentName) {
+		const named = [
+			...sets.filter((x) => x.name === componentName).map((x) => ({ component: x as ComponentSet | ComponentSpec, isComponentSet: true })),
+			...singles.filter((x) => x.name === componentName).map((x) => ({ component: x as ComponentSet | ComponentSpec, isComponentSet: false })),
+		];
+		if (named.length > 0) {
+			return {
+				...named[0],
+				sameName: named.slice(1).map((m) => ({
+					key: m.component.key,
+					nodeId: m.component.nodeId,
+					type: m.isComponentSet ? ("componentSet" as const) : ("component" as const),
+				})),
+			};
+		}
+	}
+	return null;
 }
 
 export function componentSearchLoadFailure(
