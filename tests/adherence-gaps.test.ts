@@ -12,11 +12,12 @@ import { fakeFigma, instantiate, mk, runPluginScript } from "./helpers/figma-doc
 const CATALOG_SCRIPT = 'findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })';
 
 type Handler = (args: any, ctx?: any) => Promise<any>;
-function setup(opts: { catalog: any[]; anatomy?: any; audit?: any }) {
+function setup(opts: { catalog: any[]; anatomy?: any; audit?: any; scripts?: string[] }) {
 	const tools: Record<string, Handler> = {};
 	const server = { getClientCapabilities: () => undefined, registerTool: (n: string, _c: any, h: Handler) => (tools[n] = h) };
 	const conn = {
 		executeCodeViaUI: async (code: string) => {
+			opts.scripts?.push(code);
 			if (code.includes(CATALOG_SCRIPT)) return { success: true, result: opts.catalog };
 			if (code.includes("textLayers")) return { success: true, result: opts.anatomy ?? {} };
 			return { success: true, result: opts.audit };
@@ -60,6 +61,112 @@ describe("in-place gap notes", () => {
 		expect(card.missingParts).toEqual([expect.objectContaining({ part: "image", placeholderName: "GAP: card — image" })]);
 		// The note says what was looked at.
 		expect(card.missingParts[0].placeholderNote).toBe('image: "Card" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the image would go.');
+	});
+});
+
+describe("parts that are components of their own", () => {
+	const nav = () => ({
+		catalog: [comp("NavigationMenu"), comp("NavigationMenu Trigger"), comp("Link", { defaultVariant: { name: "Size=md", key: "kv-Link", nodeId: "nv-Link" } }), comp("Button"), comp("Skeleton")],
+		anatomy: { "n-NavigationMenu": { layers: [{ name: "list" }, { name: "NavigationMenu Trigger" }], textLayers: 0 } },
+	});
+	const audit = (gapDetails: any[]) => ({
+		root: { id: "1:1", name: "Screen", type: "FRAME" },
+		file: { name: "F", key: "F" },
+		stats: { nodesVisited: 3, truncated: false, instances: 1, localInstances: 1, libraryInstances: 0, styledProps: 0, boundProps: 0, hardcoded: { color: 0, spacing: 0, radius: 0, typography: 0, effect: 0 }, gaps: gapDetails.length, imitations: 0, suspects: 0, newComponents: 0, handDrawnVectors: 0, instancesWithStyleOverrides: 0 },
+		componentsUsed: [],
+		gaps: gapDetails.map((g) => g.need),
+		gapDetails,
+		findings: [],
+	});
+
+	it("REPORTED: links and a button on a navigation bar get no gap note; the parts name Link and Button", async () => {
+		// Resolve proposed "GAP: top navigation bar — links", a note its own audit flags
+		// as gap-but-component-exists. The same call had matched Link and Button.
+		const r = json(await setup(nav()).figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts: ["links", "button"] }] }));
+		const item = r.items[0];
+		expect(item.component.name).toBe("NavigationMenu");
+		expect(item.parts).toEqual([
+			// For a set: the default variant's key and node id, the ones to instantiate.
+			{ part: "links", status: "missing", separateComponent: { name: "Link", key: "kv-Link", nodeId: "nv-Link" } },
+			{ part: "button", status: "missing", separateComponent: { name: "Button", key: "k-Button", nodeId: "n-Button" } },
+		]);
+		expect(item.missingParts).toBeUndefined();
+		expect(r.gapNotes).toBeUndefined();
+		expect(r.rules.join(" ")).toMatch(/separateComponent is a component of its own/);
+	});
+
+	it("names the component for a part that may fit a slot, too", async () => {
+		const t = setup({
+			catalog: [comp("List Item", { properties: [{ name: "Slot before", type: "BOOLEAN" }] }), comp("Avatar")],
+			anatomy: { "n-List Item": { layers: [{ name: "item-slot-before" }, { name: "label", text: true }], textLayers: 1 } },
+		});
+		const r = json(await t.figma_resolve_components({ needs: ["member list item"], askUser: false, parts: [{ need: "member list item", parts: ["avatar", "email"] }] }));
+		expect(r.items[0].parts).toEqual([
+			{ part: "avatar", status: "unverified", foundIn: 'may fit slot "Slot before"', separateComponent: { name: "Avatar", key: "k-Avatar", nodeId: "n-Avatar" } },
+			{ part: "email", status: "present", foundIn: "text layer (set its content)" },
+		]);
+	});
+
+	it("keeps the note for a synonym-level hit, and says which component may cover it", async () => {
+		// "placeholder" finds Skeleton through the synonym table (0.8): a pointer, not a verdict.
+		const r = json(await setup(nav()).figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts: ["placeholder", "chart"] }] }));
+		const notes = r.items[0].missingParts.map((m: any) => m.placeholderNote);
+		expect(notes[0]).toMatch(/no slot or swap to hold it\. This is where the placeholder would go\. The system's "Skeleton" may cover it: use that instead of this note if it fits\.$/);
+		expect(notes[1]).toMatch(/This is where the chart would go\.$/);
+		expect(r.items[0].parts.some((p: any) => p.separateComponent)).toBe(false);
+	});
+
+	it("never proposes a part note the audit rejects without naming the component the audit names", async () => {
+		const setupOpts = nav();
+		const parts = ["links", "button", "placeholder", "chart", "navigation link"];
+		const r = json(await setup(setupOpts).figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts }] }));
+		const proposed: Array<{ placeholderName: string; placeholderNote: string }> = r.items[0].missingParts ?? [];
+		// Place every proposed note, then audit it against the same catalog.
+		const placed = proposed.map((n, i) => ({ nodeId: `9:${i}`, need: n.placeholderName.replace(/^GAP:\s*/, ""), note: n.placeholderNote }));
+		const a = json(await setup({ ...setupOpts, audit: audit(placed) }).figma_audit_adherence({ nodeId: "1:1" }));
+		const rejected = a.findings.filter((f: any) => f.rule === "gap-but-component-exists");
+		expect(rejected.map((f: any) => f.component)).toEqual(["Skeleton"]);
+		for (const f of rejected) {
+			const note = proposed.find((n) => n.placeholderName === f.name)!;
+			expect(note.placeholderNote).toContain(`"${f.component}"`);
+		}
+	});
+
+	it("checks the close alternatives when the matched component has none of the parts", async () => {
+		// "three-way toggle" matches Toggle; Toggle Group is the one with three options.
+		const scripts: string[] = [];
+		const t = setup({
+			catalog: [comp("Toggle"), comp("Toggle Group"), comp("Switch")],
+			anatomy: {
+				"n-Toggle": { layers: [{ name: "label", text: true }], textLayers: 1 },
+				"n-Toggle Group": { layers: [{ name: "option 1" }, { name: "option 2" }, { name: "option 3" }], textLayers: 3 },
+			},
+			scripts,
+		});
+		const r = json(await t.figma_resolve_components({ needs: ["three-way toggle"], askUser: false, parts: [{ need: "three-way toggle", parts: ["three options", "selected state"] }] }));
+		const item = r.items[0];
+		expect(item).toMatchObject({ component: { name: "Toggle" }, alsoConsider: ["Toggle Group", "Switch"], alsoConsiderHas: { "Toggle Group": ["three options"] } });
+		// No note for the part the alternative has; the other one still gets its note.
+		expect(item.missingParts.map((m: any) => m.part)).toEqual(["selected state"]);
+		expect(r.rules.join(" ")).toMatch(/alsoConsiderHas names an alternative/);
+		// One read covers the matched component and its alternatives.
+		const reads = scripts.filter((c) => c.includes("textLayers"));
+		expect(reads).toHaveLength(1);
+		expect(reads[0]).toContain('"n-Toggle","n-Toggle Group","n-Switch"');
+	});
+
+	it("leaves the alternatives alone when the matched component has one of the parts", async () => {
+		const t = setup({
+			catalog: [comp("Toggle"), comp("Toggle Group")],
+			anatomy: {
+				"n-Toggle": { layers: [{ name: "label", text: true }], textLayers: 1 },
+				"n-Toggle Group": { layers: [{ name: "option 1" }], textLayers: 1 },
+			},
+		});
+		const r = json(await t.figma_resolve_components({ needs: ["three-way toggle"], askUser: false, parts: [{ need: "three-way toggle", parts: ["label", "three options"] }] }));
+		expect(r.items[0].alsoConsiderHas).toBeUndefined();
+		expect(r.items[0].missingParts.map((m: any) => m.part)).toEqual(["three options"]);
+		expect(r.rules.join(" ")).not.toMatch(/alsoConsiderHas|separateComponent/);
 	});
 });
 

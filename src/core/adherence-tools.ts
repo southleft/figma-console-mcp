@@ -15,6 +15,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint } from "./confirm.js";
 import {
+	type Candidate,
 	type CatalogEntry,
 	MATCH_THRESHOLD,
 	POSSIBLE_THRESHOLD,
@@ -245,6 +246,12 @@ async function loadCatalog(
 	return { catalog, sources, variantKeys };
 }
 
+/** What to instantiate for a component: a set's default variant, else the component itself. */
+function instantiable(c: Candidate): { name: string; key: string; nodeId?: string } {
+	const target = c.defaultVariant ?? c;
+	return { name: c.name, key: target.key, ...(target.nodeId ? { nodeId: target.nodeId } : {}) };
+}
+
 const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (a person confirms), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
 
 const AUDIT_DESCRIPTION = `Check a built frame against the design system: hand-built look-alikes of components and new components (errors), hand-drawn vectors, values not bound to variables or styles, instance style overrides, and GAP notes (must explain themselves; a note for a component the system has is an error). Returns componentCoverage, tokenCoverage, a 0–100 score and pass/fail (minScore default 90; any error fails). libraryFileKeys also fails instances from other libraries.`;
@@ -427,7 +434,18 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 				const partsByNeed = new Map((args.parts ?? []).map((p) => [p.need.trim().toLowerCase(), p.parts]));
 				if (partsByNeed.size) {
 					const toCheck = out.filter((o: any) => o.action === "build-with-component" && partsByNeed.has(String(o.need).trim().toLowerCase()));
-					const localIds = [...new Set(toCheck.map((o: any) => o.component?.source === "local" && o.component?.nodeId).filter(Boolean))] as string[];
+					// The close alternatives are read too: when the matched component has none
+					// of the parts, one of them may be the component that does.
+					const alternatives = (o: any): CatalogEntry[] =>
+						((o.alsoConsider ?? []) as string[]).map((name) => catalog.find((c) => c.name === name)).filter((c): c is CatalogEntry => !!c);
+					const localIds = [
+						...new Set(
+							toCheck
+								.flatMap((o: any) => [o.component, ...alternatives(o)])
+								.map((c: any) => c?.source === "local" && c?.nodeId)
+								.filter(Boolean),
+						),
+					] as string[];
 					let anatomy: Record<string, ComponentAnatomy> = {};
 					if (localIds.length) {
 						try {
@@ -438,14 +456,39 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					}
 					for (const o of toCheck as any[]) {
 						const entry = catalog.find((c) => c.key === o.component.key) ?? o.component;
-						const checks: PartCheck[] = checkParts(partsByNeed.get(String(o.need).trim().toLowerCase())!, entry, anatomy[o.component.nodeId]);
+						const wanted = partsByNeed.get(String(o.need).trim().toLowerCase())!;
+						const checks: PartCheck[] = checkParts(wanted, entry, anatomy[o.component.nodeId]);
+						// A part the component doesn't show may be a component of its own ("links" on a
+						// navigation bar → Link). The audit rejects a gap note for one of those, so no
+						// note is proposed: the part names the component to build it with.
+						const mayCover = new Map<string, string>();
+						for (const c of checks) {
+							if (c.status === "present") continue;
+							const hit = resolveNeeds([c.part], catalog)[0];
+							if (hit?.status !== "matched" || !hit.component || hit.component.name === o.component.name) continue;
+							if (hit.component.score === 1) c.separateComponent = instantiable(hit.component);
+							else mayCover.set(c.part, hit.component.name); // a synonym: a pointer, not a verdict
+						}
 						o.parts = checks;
-						const missing = checks.filter((c) => c.status === "missing");
+						const elsewhere = new Set<string>();
+						if (checks.length && checks.every((c) => c.status === "missing")) {
+							for (const alt of alternatives(o)) {
+								const has = checkParts(wanted, alt, alt.nodeId ? anatomy[alt.nodeId] : undefined)
+									.filter((c) => c.status === "present")
+									.map((c) => c.part);
+								if (!has.length) continue;
+								(o.alsoConsiderHas ??= {})[alt.name] = has;
+								for (const part of has) elsewhere.add(part);
+							}
+						}
+						const missing = checks.filter((c) => c.status === "missing" && !c.separateComponent && !elsewhere.has(c.part));
 						if (missing.length) {
 							o.missingParts = missing.map((m) => ({
 								part: m.part,
 								placeholderName: `${GAP_PREFIX} ${o.need} — ${m.part}`,
-								placeholderNote: `${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the ${m.part} would go.`,
+								placeholderNote:
+									`${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the ${m.part} would go.` +
+									(mayCover.has(m.part) ? ` The system's "${mayCover.get(m.part)}" may cover it: use that instead of this note if it fits.` : ""),
 							}));
 						}
 					}
@@ -471,6 +514,12 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						"Build ONLY items whose action is build-with-component, using that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
 						`For action placeholder, put one plain frame named exactly placeholderName IN THE SPOT where the missing element belongs (same parent, same position and roughly its size), holding one text layer: placeholderNote plus what it would contain for this request. No styling that imitates a real component.`,
 						`For missingParts on a built component, place each part's gap note directly next to that instance (wrap both in a layout frame named by role, e.g. "Article 1"), where the part would sit. Don't hand-build the part on top of the instance.`,
+						...(out.some((o: any) => (o.parts ?? []).some((c: PartCheck) => c.separateComponent))
+							? ["A part with separateComponent is a component of its own: instantiate that in the instance's slot (foundIn names one) or beside the instance. It needs no gap note."]
+							: []),
+						...(out.some((o: any) => o.alsoConsiderHas)
+							? ["alsoConsiderHas names an alternative that has parts the matched component lacks: build with it instead if it fits the need."]
+							: []),
 						"For action skip, build nothing for it.",
 						"Never hand-build a look-alike, and never create a new component, for anything not matched.",
 						"Bind every color, spacing, radius and text style to the system's variables/styles; run figma_audit_adherence on the result.",

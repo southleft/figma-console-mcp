@@ -694,6 +694,8 @@ figma_resolve_components({
 
 Each item carries an `action`: `build-with-component`, `placeholder`, `skip`, or `ask-user`. If anything is still `ask-user`, the result includes an instruction to stop before building.
 
+With `parts`, each part of a matched component comes back `present`, `unverified` (it may fit a slot or swap, named in `foundIn`, or the component could not be read in full) or `missing`. A missing part gets a `GAP: … — part` note in `missingParts`, unless the part is a component of its own: `"links"` on a navigation bar comes back with `separateComponent` (Link, with the key and node id to instantiate) and no note. When the matched component has none of the parts, the `alsoConsider` components are checked as well and `alsoConsiderHas` says which of them has which parts.
+
 ### `figma_audit_adherence`
 
 Run after building. A deterministic audit of a frame (or the selected node):

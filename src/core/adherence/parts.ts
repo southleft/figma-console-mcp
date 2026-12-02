@@ -36,6 +36,12 @@ export interface PartCheck {
 	status: "present" | "missing" | "unverified";
 	/** Where it was found: a property, variant value, or layer (and variant). */
 	foundIn?: string;
+	/**
+	 * The part is a component of its own in the system ("links" → Link): build it
+	 * with that, in a slot or beside the instance. Key and nodeId are the ones to
+	 * instantiate (a set's default variant).
+	 */
+	separateComponent?: { name: string; key: string; nodeId?: string };
 }
 
 export function checkParts(parts: string[], entry: Pick<CatalogEntry, "properties" | "variantAxes" | "description">, anatomy?: ComponentAnatomy): PartCheck[] {
