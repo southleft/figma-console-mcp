@@ -4,8 +4,10 @@
  *
  * It inventories a composition (a frame/section the agent generated) and
  * reports, per node, whether it's built from the design system:
- *   - instances of components (local or library) — counted, not descended into
- *     (their internals belong to the system), but styling overrides are noted
+ *   - instances of components (local or library) — counted. Their internals
+ *     belong to the system and aren't scored, but styling overrides are noted,
+ *     and so is a component swapped into one of their slots (componentsUsed
+ *     lists it with a swappedIn count)
  *   - styling on everything else: fills/strokes/effects/radius/spacing/text,
  *     each either bound (variable or style) or hardcoded
  *   - likely inventions: hand-built frames named like a component, new
@@ -72,8 +74,10 @@ const stats = {
   hardcoded: { color: 0, spacing: 0, radius: 0, typography: 0, effect: 0 },
   gaps: 0, imitations: 0, suspects: 0, newComponents: 0, handDrawnVectors: 0,
   instancesWithStyleOverrides: 0, styleOverridesUnverified: 0, nameOnlyMatches: 0,
+  swappedIn: 0,
 };
-const used = {};      // component name -> { key, source, count }
+const used = {};      // component (set key, else component key) -> { name, key, setKey, source, count, nodeIds }
+let nestedChecked = 0; // instances inside placed instances looked at for swaps; counts against MAX_NODES
 const suspectFrames = []; // frames named with a UI word, judged after the walk
 const holds = {};         // frame id -> lowercased component names of the instances anywhere inside it
 const gapNames = [];
@@ -379,6 +383,94 @@ function pathInside(target, inst) {
   return parts.join(" > ");
 }
 
+// ---- What was built with ---------------------------------------------------
+// One entry per component: a set, or a component outside any set. Keyed by the
+// component's own key, not its name: two different components can share a
+// name, and under a name key the second was counted as the first (and checked
+// against the allowed libraries with the first one's key).
+function usedEntry(mc, fallbackName) {
+  const set = mc && mc.parent && mc.parent.type === "COMPONENT_SET" ? mc.parent : null;
+  const label = set ? set.name : (mc ? mc.name : fallbackName);
+  const remote = !!(mc && mc.remote);
+  const owner = set || mc;
+  const k = (owner ? (owner.key || owner.id) : "missing:" + label) + "|" + (remote ? "library" : "local");
+  if (!used[k]) used[k] = { name: label, key: mc ? mc.key : null, setKey: set ? set.key : null, source: remote ? "library" : "local", count: 0, nodeIds: [] };
+  return { entry: used[k], label, remote };
+}
+// Every frame above an instance "holds" that component (for the looks-hand-built check).
+function noteHeld(node, label) {
+  for (let a = node.parent; a; a = a.parent) {
+    (holds[a.id] || (holds[a.id] = {}))[String(label).toLowerCase()] = true;
+    if (a === root) break;
+  }
+}
+
+// ---- Components swapped into a placed instance ------------------------------
+// The instances nested in a placed instance are normally the component's own
+// (a Button's private ".Button", a row's default icon), so the walk doesn't
+// look inside. But a slot is filled by SWAPPING one of them: the Avatar and
+// Badge put into a list row were in no list, and never checked against the
+// allowed libraries. A nested instance counts as swapped in when it points at
+// another component than its definition does: the same id path in the placed
+// instance's main component or, where a variant change on the way moved that
+// path, in the nearest enclosing instance's component. Another variant of the
+// same set is the system's own choice, not a swap. An instance with no
+// definition at all that sits in a native slot (a SLOT layer) was added there.
+const defInstances = {}; // main component id -> { layer id -> instance layer in it }
+function instancesIn(n) {
+  try { return n.findAllWithCriteria({ types: ["INSTANCE"] }); }
+  catch (e) { try { return n.findAll(x => x.type === "INSTANCE"); } catch (e2) { return []; } }
+}
+function instanceLayers(M) {
+  if (defInstances[M.id]) return defInstances[M.id];
+  const map = {};
+  for (const x of instancesIn(M)) map[x.id] = x;
+  defInstances[M.id] = map;
+  return map;
+}
+const componentOf = m => (m.parent && m.parent.type === "COMPONENT_SET" ? m.parent.id : m.id);
+async function definedAs(n, base, baseMain) {
+  const seg = idSegs(n.id);
+  const at = (A, M) => { const rel = seg.slice(idSegs(A.id).length); return rel.length ? (instanceLayers(M)[idOf(rel)] || null) : null; };
+  const direct = at(base, baseMain);
+  if (direct) return direct;
+  for (let a = n.parent; a && a.id !== base.id; a = a.parent) {
+    if (a.type !== "INSTANCE") continue;
+    const M = await mainOf(a);
+    const r = M ? at(a, M) : null;
+    if (r) return r;
+  }
+  return null;
+}
+async function swappedInside(inst, main) {
+  const out = [];
+  const swappedMain = {}; // id of an instance found swapped in -> the component it points at
+  for (const n of instancesIn(inst)) {
+    if (stats.nodesVisited + nestedChecked >= MAX_NODES) { stats.truncated = true; stats.nestedChecked = nestedChecked; break; }
+    nestedChecked++;
+    let hidden = false;
+    for (let a = n; a && a.id !== inst.id; a = a.parent) if (a.visible === false) { hidden = true; break; }
+    if (hidden) continue;
+    // Inside a swapped-in instance the layers are that component's: compare against it.
+    let base = inst, baseMain = main;
+    for (let a = n.parent; a && a.id !== inst.id; a = a.parent) if (swappedMain[a.id]) { base = a; baseMain = swappedMain[a.id]; break; }
+    const def = await definedAs(n, base, baseMain);
+    const now = await mainOf(n);
+    if (!now) continue;
+    if (def) {
+      const was = await mainOf(def);
+      if (!was || componentOf(now) === componentOf(was)) continue;
+    } else {
+      let inSlot = false;
+      for (let a = n.parent; a && a.id !== inst.id; a = a.parent) if (a.type === "SLOT") { inSlot = true; break; }
+      if (!inSlot) continue;
+    }
+    swappedMain[n.id] = now;
+    out.push({ node: n, main: now });
+  }
+  return out;
+}
+
 function imitation(node) {
   const words = nameWords(node.name);
   const trimmed = words.trim();
@@ -414,18 +506,12 @@ while (queue.length) {
     stats.instances++;
     let mc = null;
     try { mc = await node.getMainComponentAsync(); } catch (e) {}
-    const set = mc && mc.parent && mc.parent.type === "COMPONENT_SET" ? mc.parent : null;
-    const label = set ? set.name : (mc ? mc.name : node.name);
-    const remote = !!(mc && mc.remote);
-    if (remote) stats.libraryInstances++; else stats.localInstances++;
-    const k = label + "|" + (remote ? "library" : "local");
-    if (!used[k]) used[k] = { name: label, key: mc ? mc.key : null, setKey: set ? set.key : null, source: remote ? "library" : "local", count: 0, nodeIds: [] };
-    used[k].count++;
-    if (used[k].nodeIds.length < 5) used[k].nodeIds.push(node.id);
-    for (let a = node.parent; a; a = a.parent) {
-      (holds[a.id] || (holds[a.id] = {}))[String(label).toLowerCase()] = true;
-      if (a === root) break;
-    }
+    const placed = usedEntry(mc, node.name);
+    const label = placed.label;
+    if (placed.remote) stats.libraryInstances++; else stats.localInstances++;
+    placed.entry.count++;
+    if (placed.entry.nodeIds.length < 5) placed.entry.nodeIds.push(node.id);
+    noteHeld(node, label);
     if (!mc) add(node, "missing-main-component", "error", "Instance's main component is missing (deleted or unavailable).");
     if (mc) {
       try {
@@ -451,7 +537,16 @@ while (queue.length) {
               layers.slice(0, 5).map(l => "\\"" + l.name + "\\" (" + l.changes.map(c => c.split(":")[0]).join(", ") + ")").join(", ") +
               (res.found.length > 5 ? ", …" : "") + "." + tail;
           }
-          add(node, "style-override", "info", message, { overriddenLayers: res.found.length, layers });
+          add(node, "style-override", "info", message, Object.assign({ overriddenLayers: res.found.length, layers }, res.found.length > layers.length ? { moreLayers: res.found.length - layers.length } : {}));
+        }
+      } catch (e) {}
+      try {
+        for (const sw of await swappedInside(node, mc)) {
+          const inner = usedEntry(sw.main, sw.node.name);
+          inner.entry.swappedIn = (inner.entry.swappedIn || 0) + 1;
+          if (inner.entry.nodeIds.length < 5) inner.entry.nodeIds.push(sw.node.id);
+          stats.swappedIn++;
+          noteHeld(sw.node, inner.label);
         }
       } catch (e) {}
     }
@@ -519,10 +614,17 @@ for (const s of suspectFrames) {
   add(s.node, "looks-hand-built", "warning", "Looks like a hand-built " + s.label + " by its name (not an instance), and the system has \\"" + comps[0] + "\\". Use an instance of it, or rename the frame if it's only layout.", Object.assign({ component: comps[0] }, extra));
 }
 
+// nodeIds holds at most five ids per component: say how many more there are.
+const componentsUsed = Object.values(used).sort((a, b) => (b.count - a.count) || ((b.swappedIn || 0) - (a.swappedIn || 0)));
+for (const u of componentsUsed) {
+  const more = u.count + (u.swappedIn || 0) - u.nodeIds.length;
+  if (more > 0) u.moreNodeIds = more;
+}
+
 return {
   root: { id: root.id, name: root.name, type: root.type },
   file: { name: figma.root.name, key: figma.fileKey || null },
-  stats, componentsUsed: Object.values(used).sort((a, b) => b.count - a.count), gaps: gapNames, gapDetails, findings,
+  stats, componentsUsed, gaps: gapNames, gapDetails, findings,
 };
 `;
 }

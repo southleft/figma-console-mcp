@@ -17,6 +17,9 @@ import { SANDBOX_REJECTED_SOURCE } from "../src/core/html-import/sandbox-source"
 import { type CatalogEntry, componentsNamedLike } from "../src/core/adherence/matching";
 import { type N, fakeFigma, instantiate, mk, runPluginScript } from "./helpers/figma-doc";
 
+/** The scripts that read the component catalog (the audit script searches for nested instances too). */
+const CATALOG_SCRIPT = 'findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })';
+
 const entry = (name: string, extra: Partial<CatalogEntry> = {}): CatalogEntry => ({ name, key: `k-${name}`, nodeId: `n-${name}`, type: "COMPONENT_SET", source: "local", ...extra });
 
 /** A library shaped like the one in the test: no sidebar, no search field, no date picker. */
@@ -85,7 +88,7 @@ function tool(opts: { catalog: CatalogEntry[]; screen: N; library: N }) {
 	const figma = fakeFigma({ roots: [opts.screen, opts.library] });
 	const conn = {
 		executeCodeViaUI: async (code: string) => {
-			if (code.includes("findAllWithCriteria")) return { success: true, result: [] };
+			if (code.includes(CATALOG_SCRIPT)) return { success: true, result: [] };
 			return { success: true, result: await runPluginScript(code, figma) };
 		},
 	};

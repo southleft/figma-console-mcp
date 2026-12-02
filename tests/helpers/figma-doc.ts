@@ -11,7 +11,7 @@
 export type N = any;
 
 const CONTAINERS = new Set(["PAGE", "SECTION", "FRAME", "GROUP", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
-const NOT_COPIED = new Set(["id", "parent", "children", "findAll", "findOne", "overrides"]);
+const NOT_COPIED = new Set(["id", "parent", "children", "findAll", "findOne", "findAllWithCriteria", "overrides"]);
 
 export const idSegs = (id: string): string[] => String(id).replace(/^I/, "").split(";");
 
@@ -23,6 +23,7 @@ export function mk(type: string, name: string, props: Record<string, any> = {}, 
 		for (const c of n.children) c.parent = n;
 		n.findAll = (fn: (x: N) => boolean = () => true) => descendants(n).filter(fn);
 		n.findOne = (fn: (x: N) => boolean) => descendants(n).find(fn) ?? null;
+		n.findAllWithCriteria = (criteria: { types: string[] }) => descendants(n).filter((x) => criteria.types.includes(x.type));
 	}
 	return n;
 }

@@ -119,7 +119,7 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 - Make it re-runnable. Find or create the section by name, and on failure remove what it created before retrying (scripts can time out and keep running, so check the page before a retry).
 - Keep the single-purpose tools for one-off fixes after the audit. `figma_bind_tokens` is still the safest way to bind one node, because it refuses names that don't exist.
 
-The audit in step 6 checks a script-built section exactly like a tool-built one, so nothing gets past it either way.
+The audit in step 6 checks a script-built section exactly like a tool-built one, so no component or token shortcut gets past it.
 
 ## 6. Audit, look, fix (max 3 rounds)
 

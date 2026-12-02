@@ -7,13 +7,16 @@
 import { registerAdherenceTools } from "../src/core/adherence-tools";
 import { checkParts } from "../src/core/adherence/parts";
 
+/** The scripts that read the component catalog (the audit script searches for nested instances too). */
+const CATALOG_SCRIPT = 'findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })';
+
 type Handler = (args: any, ctx?: any) => Promise<any>;
 function setup(opts: { catalog: any[]; anatomy?: any; audit?: any }) {
 	const tools: Record<string, Handler> = {};
 	const server = { getClientCapabilities: () => undefined, registerTool: (n: string, _c: any, h: Handler) => (tools[n] = h) };
 	const conn = {
 		executeCodeViaUI: async (code: string) => {
-			if (code.includes("findAllWithCriteria")) return { success: true, result: opts.catalog };
+			if (code.includes(CATALOG_SCRIPT)) return { success: true, result: opts.catalog };
 			if (code.includes("textLayers")) return { success: true, result: opts.anatomy ?? {} };
 			return { success: true, result: opts.audit };
 		},

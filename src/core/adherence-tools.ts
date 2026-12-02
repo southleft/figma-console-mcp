@@ -560,14 +560,18 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						const ok = inLib || (u.source === "local" && allowLocal);
 						u.inAllowedLibraries = ok;
 						if (!ok) {
+							// A component swapped into another instance, or added to its slot, is checked too.
+							const how = [u.count ? `${u.count}×` : "", u.swappedIn ? `${u.swappedIn}× inside another instance` : ""].filter(Boolean).join(", ");
 							findings.push({
 								nodeId: u.nodeIds?.[0],
 								name: u.name,
 								type: "INSTANCE",
 								rule: "off-system-component",
 								severity: "error",
-								message: `"${u.name}" (${u.count}×) isn't from the allowed libraries.`,
+								// nodeIds holds at most five: say so, or five of six get replaced.
+								message: `"${u.name}" (${how}) isn't from the allowed libraries.${u.moreNodeIds ? ` The first ${u.nodeIds?.length ?? 0} ids are listed.` : ""}`,
 								nodeIds: u.nodeIds,
+								...(u.moreNodeIds ? { moreNodeIds: u.moreNodeIds } : {}),
 							});
 						}
 					}
@@ -631,8 +635,8 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					findings: findings.slice(0, maxFindings),
 					findingsTruncated: findings.length > maxFindings,
 					scoring:
-						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors); info-level name-only matches don't count. tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated.",
-					...(s.truncated ? { warning: `Stopped after ${s.nodesVisited} nodes; raise maxNodes or audit a smaller frame. A truncated audit never passes.` } : {}),
+						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors); info-level name-only matches don't count. tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated. In componentsUsed, count is instances placed in the frame and swappedIn those put inside another instance by a swap or a slot (not scored). Layout (wrapping, overlap, clipping) is not checked: look at a screenshot.",
+					...(s.truncated ? { warning: `Stopped after ${s.nodesVisited} nodes${s.nestedChecked ? ` and ${s.nestedChecked} instances nested in them` : ""}; raise maxNodes or audit a smaller frame. A truncated audit never passes.` } : {}),
 					...(raw.gaps?.length ? { gapNote: `${raw.gaps.length} declared gap placeholder(s): ${raw.gaps.join(", ")}. These are reported, not scored.` } : {}),
 				});
 			} catch (err) {
