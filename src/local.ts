@@ -2096,6 +2096,9 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				createEmptyManifest,
 				makeFigmaColorResolver,
 				unwrapBridgeVariables,
+				isTypographyVariable,
+				loadStyleTokens,
+				finalizeManifestSummary,
 			} = await import("./core/design-system-manifest.js");
 
 			const cache = DesignSystemManifestCache.getInstance();
@@ -2153,6 +2156,18 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								value: colorHex(defaultValue),
 								variableId: variable.id,
 								scopes: variable.scopes,
+							};
+						} else if (
+							(variable.resolvedType === "FLOAT" ||
+								variable.resolvedType === "STRING") &&
+							isTypographyVariable(variable)
+						) {
+							// A font size or weight is a typography token, not spacing.
+							manifest.tokens.other[tokenName] = {
+								name: tokenName,
+								type: "typography",
+								value: defaultValue,
+								variableId: variable.id,
 							};
 						} else if (variable.resolvedType === "FLOAT") {
 							manifest.tokens.spacing[tokenName] = {
@@ -2219,21 +2234,14 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				logger.warn({ error }, "Could not fetch components during auto-load");
 			}
 
+			// Text and effect styles (typography and effect tokens)
+			const stylesError = await loadStyleTokens(connector, manifest);
+			if (stylesError) {
+				logger.warn({ error: stylesError }, "Could not fetch styles during auto-load");
+			}
+
 			// Update summary
-			manifest.summary = {
-				totalTokens:
-					Object.keys(manifest.tokens.colors).length +
-					Object.keys(manifest.tokens.spacing).length,
-				totalComponents: Object.keys(manifest.components).length,
-				totalComponentSets: Object.keys(manifest.componentSets).length,
-				colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
-				spacingScale: Object.values(manifest.tokens.spacing)
-					.map((s: any) => s.value)
-					.sort((a: number, b: number) => a - b)
-					.slice(0, 10),
-				typographyScale: [],
-				componentCategories: [],
-			};
+			finalizeManifestSummary(manifest);
 
 			// Cache the result — but never cache a manifest built from a FAILED
 			// components fetch: serving an empty manifest as "cached" for the full
@@ -2269,7 +2277,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_design_system_summary",
 			{
 				description:
-					"Get a compact overview of the design system. Returns categories, component counts, and token collection names WITHOUT full details. Use this first to understand what's available, then use figma_search_components to find specific components. This tool is optimized for minimal token usage.",
+					"Get a compact overview of the design system: every component by name (large folders collapsed to a count), categories, and token counts (colors, spacing, typography from text styles and type variables, effects) with collection names, WITHOUT full details. Use this first to understand what's available, then use figma_search_components to find specific components. This tool is optimized for minimal token usage.",
 				inputSchema: z.object({
 					forceRefresh: z
 						.boolean()
@@ -2287,8 +2295,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						createEmptyManifest,
 						makeFigmaColorResolver,
 						unwrapBridgeVariables,
-						getCategories,
-						getTokenSummary,
+						isTypographyVariable,
+						loadStyleTokens,
+						finalizeManifestSummary,
+						buildDesignSystemSummary,
 					} = await import("./core/design-system-manifest.js");
 
 					const cache = DesignSystemManifestCache.getInstance();
@@ -2319,8 +2329,6 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 					let cacheEntry = cache.get(fileKey);
 					if (cacheEntry && !forceRefresh) {
-						const categories = getCategories(cacheEntry.manifest);
-						const tokenSummary = getTokenSummary(cacheEntry.manifest);
 						return {
 							content: [
 								{
@@ -2332,8 +2340,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											(Date.now() - cacheEntry.timestamp) / 1000,
 										),
 										fileKey,
-										categories: categories.slice(0, 15),
-										tokens: tokenSummary,
+										...buildDesignSystemSummary(cacheEntry.manifest),
 										totals: {
 											components: cacheEntry.manifest.summary.totalComponents,
 											componentSets:
@@ -2389,6 +2396,18 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										value: colorHex(defaultValue),
 										variableId: variable.id,
 										scopes: variable.scopes,
+									};
+								} else if (
+									(variable.resolvedType === "FLOAT" ||
+										variable.resolvedType === "STRING") &&
+									isTypographyVariable(variable)
+								) {
+									// A font size or weight is a typography token, not spacing.
+									manifest.tokens.other[tokenName] = {
+										name: tokenName,
+										type: "typography",
+										value: defaultValue,
+										variableId: variable.id,
 									};
 								} else if (variable.resolvedType === "FLOAT") {
 									manifest.tokens.spacing[tokenName] = {
@@ -2456,21 +2475,14 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						logger.warn({ error }, "Could not fetch components");
 					}
 
+					// Text and effect styles (typography and effect tokens)
+					const stylesError = await loadStyleTokens(connector, manifest);
+					if (stylesError) {
+						logger.warn({ error: stylesError }, "Could not fetch styles");
+					}
+
 					// Update summary
-					manifest.summary = {
-						totalTokens:
-							Object.keys(manifest.tokens.colors).length +
-							Object.keys(manifest.tokens.spacing).length,
-						totalComponents: Object.keys(manifest.components).length,
-						totalComponentSets: Object.keys(manifest.componentSets).length,
-						colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
-						spacingScale: Object.values(manifest.tokens.spacing)
-							.map((s) => s.value)
-							.sort((a, b) => a - b)
-							.slice(0, 10),
-						typographyScale: [],
-						componentCategories: [],
-					};
+					finalizeManifestSummary(manifest);
 
 					// Cache the result — never cache a manifest built from a failed
 					// components fetch (would serve empty results for the full TTL).
@@ -2478,8 +2490,18 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						cache.set(fileKey, manifest, rawComponents);
 					}
 
-					const categories = getCategories(manifest);
-					const tokenSummary = getTokenSummary(manifest);
+					const warnings = [
+						...(componentsFetchError
+							? [
+									`Components fetch failed (${componentsFetchError}) — component data is incomplete and was NOT cached. Check the Desktop Bridge plugin and retry.`,
+								]
+							: []),
+						...(stylesError
+							? [
+									`Text and effect styles could not be read (${stylesError}), so typography and effects counts leave them out.`,
+								]
+							: []),
+					];
 
 					return {
 						content: [
@@ -2492,8 +2514,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									success: !componentsFetchError,
 									cached: false,
 									fileKey,
-									categories: categories.slice(0, 15),
-									tokens: tokenSummary,
+									...buildDesignSystemSummary(manifest),
 									totals: {
 										components: componentsFetchError
 											? null
@@ -2503,11 +2524,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											: manifest.summary.totalComponentSets,
 										tokens: manifest.summary.totalTokens,
 									},
-									warnings: componentsFetchError
-										? [
-												`Components fetch failed (${componentsFetchError}) — component data is incomplete and was NOT cached. Check the Desktop Bridge plugin and retry.`,
-											]
-										: undefined,
+									warnings: warnings.length ? warnings : undefined,
 									...specsFor(this.specsByFile.get(fileKey)),
 									hint: "Use figma_search_components to find specific components by name or category.",
 								}),
@@ -2962,10 +2979,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_token_values",
 			{
 				description:
-					"Get actual values for design tokens (colors, spacing, etc). Use after figma_get_design_system_summary to get specific token values for implementation.",
+					"Get actual values for design tokens (colors, spacing, typography). Use after figma_get_design_system_summary to get specific token values for implementation.",
 				inputSchema: z.object({
 					type: z
-						.enum(["colors", "spacing", "all"])
+						.enum(["colors", "spacing", "typography", "all"])
 						.optional()
 						.default("all")
 						.describe("Type of tokens to retrieve"),
@@ -3037,6 +3054,40 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 							}
 						}
 						result.spacing = spacing;
+					}
+
+					if (type === "typography" || type === "all") {
+						// Text styles, then the variables that drive type (font size, weight…).
+						const typography: Record<string, any> = {};
+						let count = 0;
+						for (const [name, token] of Object.entries(tokens.typography) as [
+							string,
+							any,
+						][]) {
+							if (count >= effectiveLimit) break;
+							if (!filterLower || name.toLowerCase().includes(filterLower)) {
+								typography[name] = {
+									textStyle: true,
+									fontFamily: token.fontFamily,
+									fontStyle: token.fontStyle,
+									fontSize: token.fontSize,
+									styleId: token.styleId,
+								};
+								count++;
+							}
+						}
+						for (const [name, token] of Object.entries(tokens.other) as [
+							string,
+							any,
+						][]) {
+							if (count >= effectiveLimit) break;
+							if (token.type !== "typography") continue;
+							if (!filterLower || name.toLowerCase().includes(filterLower)) {
+								typography[name] = { value: token.value };
+								count++;
+							}
+						}
+						result.typography = typography;
 					}
 
 					return {

@@ -2989,10 +2989,11 @@ figma_get_design_system_summary()
 ```
 
 **Returns:**
-- Component count and categories
-- Variable collections and counts
-- Style summary (colors, text, effects)
-- Page structure overview
+- `components`: every component a designer can use, by name (`names`). A folder with more than 12 members (an icon set) is one `Icon/… (312)` line. `hidden` counts private (`.`, `_`), archived and deprecated components; `more` counts any beyond the 150-line cap. Nothing is left out without being counted.
+- `categories`: the top-level folders of component names with their counts (the 40 largest; `categoriesTotal` is the full number). Left out, with a note, when names have no folders and each component would be its own category.
+- `tokens`: counts per kind and the collection names. `typography` counts the file's text styles plus the variables that drive type (font size, weight, line height, family), which are no longer counted as spacing. `effects` counts effect styles.
+- `totals`: components, component sets and tokens.
+- `specs`: Figma Specs documents in the file (title and page).
 
 ---
 
@@ -3005,7 +3006,7 @@ Get all variable values organized by collection and mode.
 **Usage:**
 ```javascript
 figma_get_token_values({
-  type: "colors",      // "colors", "spacing" or "all" (default: "all")
+  type: "colors",      // "colors", "spacing", "typography" or "all" (default: "all")
   filter: "primary",   // optional: match token names
   limit: 50            // default: 50
 })

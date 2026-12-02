@@ -28,8 +28,10 @@ export interface TypographyToken {
 	name: string;
 	fontFamily: string;
 	fontSize: number;
-	fontWeight: number;
-	lineHeight: number | { value: number; unit: 'PIXELS' | 'PERCENT' | 'AUTO' };
+	/** Font style name as Figma has it ("Semi Bold"), when read from a text style. */
+	fontStyle?: string;
+	fontWeight?: number;
+	lineHeight?: number | { value: number; unit: 'PIXELS' | 'PERCENT' | 'AUTO' };
 	letterSpacing?: number;
 	textCase?: 'ORIGINAL' | 'UPPER' | 'LOWER' | 'TITLE';
 	textDecoration?: 'NONE' | 'UNDERLINE' | 'STRIKETHROUGH';
@@ -474,7 +476,7 @@ export function getCategories(manifest: DesignSystemManifest): { name: string; c
 export function getTokenSummary(manifest: DesignSystemManifest): {
 	colors: { count: number; groups: string[] };
 	spacing: { count: number; scale: number[] };
-	typography: { count: number; groups: string[] };
+	typography: { count: number; groups: string[]; textStyles: number; variables: number };
 	effects: { count: number };
 	collections: string[];
 } {
@@ -485,12 +487,17 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 		colorGroups.add(group);
 	}
 
-	// Group typography by prefix
+	// Typography = the file's text styles plus the variables that drive type
+	// (font size, weight, line height…). Grouped by the path above the leaf
+	// ("typography/heading/md/bold" -> "typography/heading"), since a top-level
+	// prefix alone ("typography") says nothing.
 	const typographyGroups = new Set<string>();
-	for (const name of Object.keys(manifest.tokens.typography)) {
-		const group = name.split('/')[0];
-		typographyGroups.add(group);
+	const textStyleNames = Object.keys(manifest.tokens.typography);
+	for (const name of textStyleNames) {
+		const parts = name.split('/').map((p) => p.trim()).filter(Boolean);
+		typographyGroups.add(parts.length > 2 ? parts.slice(0, 2).join('/') : parts[0] ?? name);
 	}
+	const typographyVariables = Object.values(manifest.tokens.other).filter((t) => t.type === 'typography').length;
 
 	// Get spacing scale values
 	const spacingValues = Object.values(manifest.tokens.spacing)
@@ -508,13 +515,180 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 			scale: spacingValues.slice(0, 15),
 		},
 		typography: {
-			count: Object.keys(manifest.tokens.typography).length,
+			count: textStyleNames.length + typographyVariables,
 			groups: Array.from(typographyGroups).slice(0, 10),
+			textStyles: textStyleNames.length,
+			variables: typographyVariables,
 		},
 		effects: {
 			count: Object.keys(manifest.tokens.effects).length,
 		},
 		collections: manifest.collections.map(c => c.name),
+	};
+}
+
+// ============================================================================
+// SUMMARY BUILDING (figma_get_design_system_summary)
+// ============================================================================
+
+/** Scopes that make a number or string variable a typography token, not a spacing one. */
+const TYPOGRAPHY_SCOPES = new Set([
+	'FONT_FAMILY', 'FONT_STYLE', 'FONT_WEIGHT', 'FONT_SIZE', 'LINE_HEIGHT', 'LETTER_SPACING',
+	'PARAGRAPH_SPACING', 'PARAGRAPH_INDENT', 'FONT_VARIATIONS',
+]);
+const TYPOGRAPHY_NAME = /(^|[\/\-_. ])(typography|font|line[-_ ]?height|letter[-_ ]?spacing|text[-_ ]?size|type[-_ ]?scale)([\/\-_. ]|$)/i;
+
+/**
+ * Is this FLOAT / STRING variable a typography token (a font size, weight, line
+ * height, family)? By its scopes when it has specific ones, else by its name.
+ */
+export function isTypographyVariable(variable: { name: string; scopes?: string[] }): boolean {
+	const scopes = (variable.scopes ?? []).filter((s) => s !== 'ALL_SCOPES');
+	if (scopes.length > 0) return scopes.every((s) => TYPOGRAPHY_SCOPES.has(s));
+	return TYPOGRAPHY_NAME.test(variable.name);
+}
+
+/**
+ * Plugin script: the file's local text and effect styles (names and the few
+ * metrics a summary needs). Runs through code execution, so it works with any
+ * plugin version.
+ */
+export const LOCAL_STYLES_SCRIPT = `const text = (await figma.getLocalTextStylesAsync()).slice(0, 2000).map(s => ({ id: s.id, name: s.name, fontFamily: s.fontName ? s.fontName.family : null, fontStyle: s.fontName ? s.fontName.style : null, fontSize: typeof s.fontSize === "number" ? s.fontSize : null }));
+const effect = (await figma.getLocalEffectStylesAsync()).slice(0, 2000).map(s => ({ id: s.id, name: s.name, effects: (s.effects || []).map(e => ({ type: e.type })) }));
+return { text, effect };`;
+
+/** Add the file's text and effect styles to the manifest as typography / effect tokens. */
+export function addStyleTokens(
+	manifest: DesignSystemManifest,
+	styles: { text?: Array<{ id?: string; name: string; fontFamily?: string | null; fontStyle?: string | null; fontSize?: number | null }>; effect?: Array<{ id?: string; name: string; effects?: Array<{ type: string }> }> } | null | undefined,
+): void {
+	for (const s of styles?.text ?? []) {
+		if (!s || typeof s.name !== 'string') continue;
+		manifest.tokens.typography[s.name] = {
+			name: s.name,
+			fontFamily: s.fontFamily ?? '',
+			fontSize: typeof s.fontSize === 'number' ? s.fontSize : 0,
+			...(s.fontStyle ? { fontStyle: s.fontStyle } : {}),
+			...(s.id ? { styleId: s.id } : {}),
+		};
+	}
+	for (const s of styles?.effect ?? []) {
+		if (!s || typeof s.name !== 'string') continue;
+		const first = s.effects?.[0]?.type;
+		manifest.tokens.effects[s.name] = {
+			name: s.name,
+			type: (first === 'INNER_SHADOW' || first === 'LAYER_BLUR' || first === 'BACKGROUND_BLUR' ? first : 'DROP_SHADOW') as EffectToken['type'],
+			effects: (s.effects ?? []).map((e) => ({ type: e.type })),
+			...(s.id ? { styleId: s.id } : {}),
+		};
+	}
+}
+
+/** Read the styles through the bridge and add them. Best-effort: a failure leaves the buckets empty and is returned. */
+export async function loadStyleTokens(connector: any, manifest: DesignSystemManifest, fileKey?: string): Promise<string | null> {
+	try {
+		const res = await connector.executeCodeViaUI(LOCAL_STYLES_SCRIPT, 15000, fileKey);
+		if (res && typeof res === 'object' && res.success === false) return res.error || 'styles script failed';
+		const value = res && typeof res === 'object' && 'result' in res ? res.result : res;
+		if (!value || typeof value !== 'object') return 'styles script returned nothing';
+		addStyleTokens(manifest, value);
+		return null;
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
+}
+
+/** Fill manifest.summary from what the manifest holds (totals, scales, category names). */
+export function finalizeManifestSummary(manifest: DesignSystemManifest): void {
+	manifest.summary = {
+		totalTokens:
+			Object.keys(manifest.tokens.colors).length +
+			Object.keys(manifest.tokens.spacing).length +
+			Object.keys(manifest.tokens.typography).length +
+			Object.keys(manifest.tokens.effects).length +
+			Object.keys(manifest.tokens.other).length,
+		totalComponents: Object.keys(manifest.components).length,
+		totalComponentSets: Object.keys(manifest.componentSets).length,
+		colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
+		spacingScale: Object.values(manifest.tokens.spacing)
+			.map((t) => t.value)
+			.sort((a, b) => a - b)
+			.slice(0, 10),
+		typographyScale: Object.keys(manifest.tokens.typography).slice(0, 10),
+		componentCategories: getCategories(manifest).map((c) => c.name),
+	};
+}
+
+export interface ComponentInventory {
+	/** Every component a designer can use, by name; a folder with many members is one "Folder/… (n)" line. */
+	names: string[];
+	/** Public components the names stand for (a collapsed folder counts all its members). */
+	listed: number;
+	/** Private ("." / "_") and archived or deprecated components, left out of names. */
+	hidden: number;
+	/** Public components beyond the cap, not in names. */
+	more?: number;
+}
+
+/**
+ * The whole component inventory in a form small enough for a summary: one name
+ * per component set / standalone component, alphabetical. A folder with more
+ * than `collapseOver` members (an icon set) becomes a single "Icon/… (312)"
+ * line. Nothing is dropped without being counted.
+ */
+export function getComponentInventory(manifest: DesignSystemManifest, opts: { maxNames?: number; collapseOver?: number } = {}): ComponentInventory {
+	const maxNames = opts.maxNames ?? 150;
+	const collapseOver = opts.collapseOver ?? 12;
+	const all = [...Object.values(manifest.componentSets), ...Object.values(manifest.components)].map((c) => c.name);
+	const visible = all.filter((n) => !isPrivateOrRetiredName(n));
+	const byFolder = new Map<string, string[]>();
+	for (const name of visible) {
+		const folder = name.includes('/') ? name.split('/')[0].trim() : '';
+		byFolder.set(folder, [...(byFolder.get(folder) ?? []), name]);
+	}
+	const lines: Array<{ text: string; count: number }> = [];
+	for (const [folder, names] of byFolder) {
+		if (folder && names.length > collapseOver) lines.push({ text: `${folder}/… (${names.length})`, count: names.length });
+		else for (const n of names) lines.push({ text: n, count: 1 });
+	}
+	lines.sort((a, b) => a.text.localeCompare(b.text));
+	const shown = lines.slice(0, maxNames);
+	const listed = shown.reduce((n, l) => n + l.count, 0);
+	return {
+		names: shown.map((l) => l.text),
+		listed,
+		hidden: all.length - visible.length,
+		...(visible.length > listed ? { more: visible.length - listed } : {}),
+	};
+}
+
+/**
+ * The parts of the figma_get_design_system_summary response that describe the
+ * system: every component by name, the categories (when names are organised in
+ * folders), and the token counts.
+ *
+ * Categories used to be cut to the first 15 without saying so, and in a library
+ * with flat names every component is its own "category": a 62-set library read
+ * as "15 categories". They're now listed with their total, and left out when
+ * they'd only repeat the component names.
+ */
+export function buildDesignSystemSummary(manifest: DesignSystemManifest, opts: { maxCategories?: number; maxNames?: number } = {}) {
+	const maxCategories = opts.maxCategories ?? 40;
+	const categories = getCategories(manifest);
+	const inventory = getComponentInventory(manifest, { maxNames: opts.maxNames });
+	// Folders carry information only when some folder holds more than one component.
+	const foldered = categories.some((c) => c.componentCount + c.componentSetCount > 1);
+	return {
+		...(foldered ? { categories: categories.slice(0, maxCategories) } : {}),
+		categoriesTotal: categories.length,
+		...(foldered && categories.length > maxCategories
+			? { categoriesNote: `Showing the ${maxCategories} largest of ${categories.length} categories; components.names lists every component.` }
+			: {}),
+		...(!foldered && categories.length > 0
+			? { categoriesNote: 'Component names have no folders, so each component is its own category: see components.names.' }
+			: {}),
+		components: inventory,
+		tokens: getTokenSummary(manifest),
 	};
 }
 
