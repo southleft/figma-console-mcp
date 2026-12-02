@@ -276,7 +276,7 @@ export function registerWriteTools(
 		"figma_execute",
 		{
 			description: `Run JavaScript in the Figma plugin context (full figma API) for anything other tools don't cover. Can modify the document.
-- Instances: change content with figma_set_instance_properties; editing text inside an instance fails silently.
+- Instances: set content through component properties where the component has them (figma_set_instance_properties). Many components have no property for a text: then edit the text layer inside the instance, e.g. const t = instance.findOne(n => n.type === 'TEXT'); await figma.loadFontAsync(t.fontName); t.characters = '…'. It works once the font is loaded, and throws if it isn't.
 - New nodes (figma.createFrame(), createInstance(), clone()) land on the page open in Figma (figma.currentPage), which may not be the page you're working on. Pass parentId to have them moved into that page, section or frame when the script ends, without switching the open page.
 - Check resultAnalysis.warning for silent failures (empty or null results).
 - Before creating, screenshot the page and pick clear space; build inside a named Section or Frame, never overlapping existing work. Screenshot after.
@@ -2461,7 +2461,7 @@ return {
 	server.registerTool(
 		"figma_set_text",
 		{
-			description: "Set a text node's content and optionally its font size, family/style ('Semi Bold'; no-space forms are auto-corrected), wrap style (BALANCE, PRETTY) and variable-font axes. Leave out text to change only styling. For text inside an instance use figma_set_instance_properties.",
+			description: "Set a text node's content and optionally its font size, family/style ('Semi Bold'; no-space forms are auto-corrected), wrap style (BALANCE, PRETTY) and variable-font axes. Leave out text to change only styling. Works on a text layer inside an instance too (its fonts are loaded first): use it when the component has no text property for that text, and figma_set_instance_properties when it has.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The text node ID"),
 				text: z

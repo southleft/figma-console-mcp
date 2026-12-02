@@ -2220,7 +2220,7 @@ Node ids change between sessions, so search again before instantiating. Fonts us
 
 ### `figma_set_instance_properties`
 
-Set component properties on an instance. Use this instead of editing an instance's text layers directly: components expose TEXT, BOOLEAN, INSTANCE_SWAP, and VARIANT properties that control their content.
+Set component properties on an instance: the TEXT, BOOLEAN, INSTANCE_SWAP and VARIANT properties a component exposes to control its content. Use it for everything the component has a property for. Many components have no property for some of their text; set that with `figma_set_text` on the text layer inside the instance, which works once its fonts are loaded (the tool loads them).
 
 **Mode:** Local / Cloud
 
@@ -2671,7 +2671,7 @@ figma_rename_node({
 
 ### `figma_set_text`
 
-Set the text content of a text node, and optionally its font size, family and style, text wrap style, and variable-font axes.
+Set the text content of a text node, and optionally its font size, family and style, text wrap style, and variable-font axes. It works on a text layer inside a component instance too (the layer's fonts are loaded first): use it for text the component has no property for, and `figma_set_instance_properties` where it has one.
 
 **Usage:**
 ```javascript

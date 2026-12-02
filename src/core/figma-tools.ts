@@ -4462,7 +4462,7 @@ export function registerFigmaAPITools(
 	server.registerTool(
 		"figma_set_instance_properties",
 		{
-			description: "Set an instance's component properties (TEXT, BOOLEAN, INSTANCE_SWAP, VARIANT) by name \u2014 the way to change content inside an instance, since editing its text layers directly fails silently. #id suffixes are handled. Slots: use figma_append_to_slot (components toolset).",
+			description: "Set an instance's component properties (TEXT, BOOLEAN, INSTANCE_SWAP, VARIANT) by name \u2014 the way to change whatever the component exposes as properties. For a text it has no property for (many components), set the text layer inside the instance with figma_set_text. #id suffixes are handled. Slots: use figma_append_to_slot (components toolset).",
 			inputSchema: z.object({
 				nodeId: z
 					.string()
@@ -4520,7 +4520,7 @@ export function registerFigmaAPITools(
 								warnings: result.warnings?.length ? result.warnings : undefined,
 								metadata: {
 									note: result.warnings?.length
-										? "Some properties were applied, but see warnings — not every requested property matched. Use figma_capture_screenshot to verify visual changes."
+										? "Some properties were applied, but see warnings — not every requested property matched. A text the component has no property for is set on the text layer inside the instance with figma_set_text. Use figma_capture_screenshot to verify visual changes."
 										: "Instance properties updated successfully. Use figma_capture_screenshot to verify visual changes.",
 								},
 							}),
@@ -4544,6 +4544,7 @@ export function registerFigmaAPITools(
 									"Ensure property names match exactly (case-sensitive)",
 									"For TEXT properties, provide string values",
 									"For BOOLEAN properties, provide true/false",
+									"If the component has no property for the text you want to change, set the text layer inside the instance with figma_set_text (its node id comes from figma_get_component_for_development_deep on the instance)",
 								],
 							}),
 						},

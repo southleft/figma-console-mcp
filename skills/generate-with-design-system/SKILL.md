@@ -88,7 +88,8 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 
 **Components.**
 - `figma_instantiate_component({ componentKey, nodeId, variant: { ... }, overrides: { ... }, parentId })`. For a component set, use the resolve result's `component.defaultVariant` key and nodeId (variant keys, never the set key) and pass `variant` for other values; no separate library lookup needed. Always pass both `componentKey` and `nodeId`.
-- Set content through component properties with `figma_set_instance_properties({ nodeId, properties: { Label: "Save", "Show Icon": false } })`. Never edit text inside an instance directly. Those edits fail silently.
+- Set content through component properties where the component has them: `figma_set_instance_properties({ nodeId, properties: { Label: "Save", "Show Icon": false } })`. `figma_get_component_details` lists a component's properties.
+- Many components expose **no text property** for some or all of their text (in some libraries Heading, Text, Card, Tabs, Breadcrumbs and Toast have none). Then edit the text layer inside the instance: `figma_set_text({ nodeId: "<the text layer's id>", text })` loads the fonts and sets it. That is a normal Figma text override, it works, and the audit doesn't count it as a style override. Change the words only: not the font, size, colour or the layer structure.
 - Pick the variant you need rather than restyling an instance. Style overrides on instances get reported.
 
 **Tokens, never raw values.** Everything outside an instance must be bound:
@@ -110,6 +111,7 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 - Use only what earlier steps returned: component variant keys/node ids from resolve, variable ids from `figma_get_variables`, text style ids from `figma_get_text_styles`. A value you didn't look up is a value you invented.
 - Inside the script:
   - **Instances:** `(await figma.getNodeByIdAsync(variantNodeId)).createInstance()`, or `figma.importComponentByKeyAsync(key)` for library components. Set content with `instance.setProperties({...})`, using the names from `componentProperties`.
+  - **Text with no property:** find the text layer in the instance and load its font before writing: `const t = instance.findOne(n => n.type === "TEXT" && n.name === "label"); await figma.loadFontAsync(t.fontName); t.characters = "Save";`. Without the font loaded the assignment throws an error. If `t.fontName` is `figma.mixed`, load every font from `t.getRangeAllFontNames(0, t.characters.length)`.
   - **Layout frames:** auto layout, with spacing bound via `frame.setBoundVariable("itemSpacing", variable)`. The same goes for padding fields and corner radii.
   - **Colors:** `figma.variables.setBoundVariableForPaint(paint, "color", variable)`.
   - **Text:** `await text.setTextStyleIdAsync(styleId)` after loading its font.
