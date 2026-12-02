@@ -692,6 +692,8 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 	typography: { count: number; groups: string[]; textStyles: number; variables: number };
 	effects: { count: number };
 	collections: string[];
+	/** Mode names of the collections that have more than one, the default first. */
+	collectionModes?: Record<string, string[]>;
 } {
 	// Group colors by prefix (e.g., "primary/500" -> "primary"). A name stored as
 	// "Collection/name" is grouped by the variable's own path.
@@ -720,6 +722,15 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 		.filter((v, i, arr) => arr.indexOf(v) === i)
 		.sort((a, b) => a - b);
 
+	// A component can depend on a mode ("Appearance": Default, Outlined…), so the
+	// names are part of the picture. One-mode collections have nothing to choose.
+	const collectionModes: Record<string, string[]> = {};
+	for (const c of manifest.collections) {
+		if (c.modes.length < 2) continue;
+		const names = [...c.modes].sort((a, b) => Number(b.modeId === c.defaultModeId) - Number(a.modeId === c.defaultModeId)).map((m) => m.name);
+		collectionModes[c.name in collectionModes ? `${c.name} (${c.id})` : c.name] = names;
+	}
+
 	const otherNumbers: Record<string, number> = {};
 	for (const t of Object.values(manifest.tokens.other)) {
 		if (t.type !== 'typography') otherNumbers[t.type] = (otherNumbers[t.type] ?? 0) + 1;
@@ -745,6 +756,7 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 			count: Object.keys(manifest.tokens.effects).length,
 		},
 		collections: manifest.collections.map(c => c.name),
+		...(Object.keys(collectionModes).length ? { collectionModes } : {}),
 	};
 }
 

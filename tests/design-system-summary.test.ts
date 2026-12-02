@@ -394,3 +394,38 @@ describe("number variables: what they are for, and their values", () => {
 		expect(src).toMatch(/const result = getTokenValues\(cacheEntry\.manifest, \{ type, filter, limit \}\);/);
 	});
 });
+
+/**
+ * The summary listed collection names without their modes. A component can
+ * depend on one: a card built in the default "Appearance" mode had no border
+ * or padding, and each builder had to list the modes with a script of its own.
+ */
+describe("collection modes in the token summary", () => {
+	it("names the modes of every collection that has more than one, the default first", () => {
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, {
+			variableCollections: [
+				{ id: "C:1", name: "Tier 1 | Primitives", defaultModeId: "a", modes: [{ modeId: "a", name: "Default" }] },
+				{ id: "C:2", name: "Tier 2 | Color Scheme", defaultModeId: "l", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }, { modeId: "x", name: "Accent" }] },
+				{ id: "C:3", name: "Tier 3 | Appearance", defaultModeId: "s", modes: [{ modeId: "o", name: "Outlined" }, { modeId: "s", name: "Default" }, { modeId: "e", name: "Elevated" }] },
+				{ id: "C:4", name: "Tier 3 | Appearance", defaultModeId: "p", modes: [{ modeId: "p", name: "On" }, { modeId: "q", name: "Off" }] },
+			],
+			variables: [],
+		});
+		const t = getTokenSummary(m);
+		expect(t.collections).toEqual(["Tier 1 | Primitives", "Tier 2 | Color Scheme", "Tier 3 | Appearance", "Tier 3 | Appearance"]);
+		expect(t.collectionModes).toEqual({
+			"Tier 2 | Color Scheme": ["Light", "Dark", "Accent"],
+			"Tier 3 | Appearance": ["Default", "Outlined", "Elevated"],
+			"Tier 3 | Appearance (C:4)": ["On", "Off"],
+		});
+		expect(buildDesignSystemSummary(m).tokens.collectionModes).toEqual(t.collectionModes);
+	});
+
+	it("says nothing when no collection has a second mode", () => {
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, { variableCollections: [{ id: "C:1", name: "Tokens", defaultModeId: "a", modes: [{ modeId: "a", name: "Mode 1" }] }], variables: [] });
+		expect(getTokenSummary(m).collectionModes).toBeUndefined();
+		expect(getTokenSummary(m).collections).toEqual(["Tokens"]);
+	});
+});
