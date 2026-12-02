@@ -445,7 +445,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 							o.missingParts = missing.map((m) => ({
 								part: m.part,
 								placeholderName: `${GAP_PREFIX} ${o.need} — ${m.part}`,
-								placeholderNote: `${m.part}: "${o.component.name}" has no ${m.part} (no property, variant, slot or layer for it). This is where the ${m.part} would go.`,
+								placeholderNote: `${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the ${m.part} would go.`,
 							}));
 						}
 					}

@@ -54,7 +54,7 @@ Each item comes back with `status` (`matched` | `possible` | `gap`) and an `acti
 | `skip` | The person said to leave it out. Build nothing. |
 | `ask-user` | An unclear match. **Stop** (step 4). |
 
-A part with status `unverified` means the tool couldn't see inside the component (library-only). Check it with `figma_get_component_details` before relying on it.
+A part with status `unverified` could not be confirmed: it may fit a slot or swap the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it with `figma_get_component_details` before relying on it.
 
 Follow the result's `rules` array. If the tool returns an `error` saying no components were found, that's a setup problem (wrong file, missing library key or token), **not** "everything is a gap". Fix the source and re-run.
 
