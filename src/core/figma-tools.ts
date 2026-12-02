@@ -789,6 +789,29 @@ function evictOldestCacheEntry(
 }
 
 /**
+ * The lookup maps alias resolution needs, from REST data as formatVariables
+ * returns it. Call it BEFORE the lists are filtered, stripped by verbosity or
+ * cut to a page: built afterwards, an alias whose target fell outside the
+ * filter or the page could not be followed, and a row whose values the
+ * verbosity removed had nothing to resolve.
+ *
+ * Local entries win over published ones with the same id: the published
+ * endpoint lists a variable without its values.
+ */
+export function buildAliasMaps(
+	local: { variables?: any[]; collections?: any[] } | null | undefined,
+	published?: { variables?: any[]; collections?: any[] } | null,
+): { allVariablesMap: Map<string, any>; collectionsMap: Map<string, any> } {
+	const allVariablesMap = new Map<string, any>();
+	const collectionsMap = new Map<string, any>();
+	for (const source of [published, local]) {
+		for (const v of source?.variables || []) allVariablesMap.set(v.id, v);
+		for (const c of source?.collections || []) collectionsMap.set(c.id, c);
+	}
+	return { allVariablesMap, collectionsMap };
+}
+
+/**
  * Resolve variable aliases to their final values for all modes
  * @param variables Array of variables to resolve
  * @param allVariablesMap Map of all variables by ID for lookup
@@ -1009,7 +1032,12 @@ export function resolveVariableAliases(
 
 	// Process each variable
 	return variables.map((variable) => {
-		const collection = collectionsMap.get(variable.variableCollectionId);
+		// Inventory rows name their collection `collectionId`; every other shape
+		// says `variableCollectionId`. Reading only the second left every
+		// inventory row with an empty resolvedValuesByMode.
+		const collectionId: string =
+			variable.variableCollectionId ?? variable.collectionId;
+		const collection = collectionsMap.get(collectionId);
 		const modes = collection?.modes || [];
 
 		const resolvedValuesByMode: Record<
@@ -1017,21 +1045,33 @@ export function resolveVariableAliases(
 			{ value: any; aliasTo?: string }
 		> = {};
 
-		// Use the full cached variable's valuesByMode if the response variable was stripped by verbosity filtering
-		const fullVariable = allVariablesMap.get(variable.id);
-		const valuesByMode = variable.valuesByMode || fullVariable?.valuesByMode;
+		// A row stripped by verbosity has no values (inventory: no type either):
+		// take them from the full variable.
+		const fullVariable =
+			allVariablesMap.get(variable.id) ??
+			collection?.libraryVariables?.find((v: any) => v.id === variable.id);
+		const resolvedType = variable.resolvedType ?? fullVariable?.resolvedType;
+		const rawValueIn = (modeId: string): unknown => {
+			if (variable.valuesByMode) return variable.valuesByMode[modeId];
+			// A row of an extended collection: the variable lives in the parent
+			// collection, keyed by the parent's modes, so read it through the chain.
+			if (collection?.isExtension) {
+				return resolveValueInCollection(dataView, collectionId, variable.id, modeId)?.value;
+			}
+			return fullVariable?.valuesByMode?.[modeId];
+		};
 
 		for (const mode of modes) {
 			const modeId = getModeId(mode);
 			if (!modeId) continue;
 
-			const rawValue = valuesByMode?.[modeId];
+			const rawValue = rawValueIn(modeId);
 			if (rawValue === undefined) continue;
 
 			const { resolved, aliasChain } = resolveValue(
 				rawValue,
-				variable.resolvedType,
-				{ collectionId: variable.variableCollectionId, modeId },
+				resolvedType,
+				{ collectionId, modeId },
 				new Set(),
 			);
 
@@ -1937,6 +1977,9 @@ export function registerFigmaAPITools(
 						let publishedFormatted = includePublished
 							? formatVariables(published)
 							: null;
+						// Everything, before any filter, verbosity or page is applied:
+						// what alias resolution looks targets up in.
+						const aliasMaps = buildAliasMaps(localFormatted, publishedFormatted);
 
 						// Cache the FULL dataset in the Desktop-connection shape BEFORE
 						// any format/verbosity/pagination mutation. The cache reader
@@ -2120,28 +2163,9 @@ export function registerFigmaAPITools(
 
 						// Apply alias resolution if requested (REST API format has local.variables)
 						if (resolveAliases && localFormatted.variables?.length > 0) {
-							// Build maps from local variables and collections
-							const allVariablesMap = new Map<string, any>();
-							const collectionsMap = new Map<string, any>();
-
-							for (const v of localFormatted.variables || []) {
-								allVariablesMap.set(v.id, v);
-							}
-							for (const c of localFormatted.collections || []) {
-								collectionsMap.set(c.id, c);
-							}
-
-							// Also include published variables if available
-							if (publishedFormatted?.variables) {
-								for (const v of publishedFormatted.variables) {
-									allVariablesMap.set(v.id, v);
-								}
-							}
-							if (publishedFormatted?.collections) {
-								for (const c of publishedFormatted.collections) {
-									collectionsMap.set(c.id, c);
-								}
-							}
+							// Targets are looked up in the full data (see buildAliasMaps), not
+							// in what the filter, verbosity and page left in the response.
+							const { allVariablesMap, collectionsMap } = aliasMaps;
 
 							localFormatted.variables = resolveVariableAliases(
 								localFormatted.variables,
@@ -2646,6 +2670,7 @@ export function registerFigmaAPITools(
 							let publishedFormatted = includePublished
 								? formatVariables(published)
 								: null;
+							const aliasMaps = buildAliasMaps(localFormatted, publishedFormatted);
 
 							// Cache the FULL dataset pre-mutation in the Desktop shape
 							// (same poisoning fix as the primary REST path above).
@@ -2730,18 +2755,12 @@ export function registerFigmaAPITools(
 								};
 							}
 
-							// Apply alias resolution
+							// Apply alias resolution, against the full data (see buildAliasMaps)
 							if (resolveAliases && localFormatted.variables?.length > 0) {
-								const allVariablesMap = new Map<string, any>();
-								const collectionsMap = new Map<string, any>();
-								for (const v of localFormatted.variables || [])
-									allVariablesMap.set(v.id, v);
-								for (const c of localFormatted.collections || [])
-									collectionsMap.set(c.id, c);
 								localFormatted.variables = resolveVariableAliases(
 									localFormatted.variables,
-									allVariablesMap,
-									collectionsMap,
+									aliasMaps.allVariablesMap,
+									aliasMaps.collectionsMap,
 								);
 							}
 

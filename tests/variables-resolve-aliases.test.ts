@@ -9,7 +9,7 @@
  * in the same collection is Light #E6E6E6, Dark #444444, Accent #001F42 — the
  * Dark and Accent entries were the target's Light value.
  */
-import { resolveVariableAliases } from "../src/core/figma-tools";
+import { registerFigmaAPITools, resolveVariableAliases } from "../src/core/figma-tools";
 
 const hex = (h: string) => {
 	const n = parseInt(h.slice(1), 16);
@@ -132,5 +132,187 @@ describe("resolveVariableAliases: extended collections", () => {
 
 	it("leaves the base collection's own values alone", () => {
 		expect(resolve(vars, [base, brand]).card).toEqual({ Light: "#FFFFFF", Dark: "#000000" });
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Through the tool: every row shape gets its values
+//
+// verbosity "inventory" with resolveAliases returned resolvedValuesByMode {}
+// for every variable: inventory rows name their collection `collectionId`, and
+// the resolver looked for `variableCollectionId`. The rows of an extended
+// collection came back empty at inventory and summary for a second reason:
+// their values live on the parent collection, under the parent's mode ids.
+// ---------------------------------------------------------------------------
+
+/** The value per mode name, whichever way the row writes it ({ value } or bare). */
+const valuesOf = (row: any): Record<string, unknown> =>
+	Object.fromEntries(
+		Object.entries(row?.resolvedValuesByMode ?? {}).map(([mode, r]: [string, any]) => [mode, r !== null && typeof r === "object" && "value" in r ? r.value : r]),
+	);
+
+const FILE_URL = "https://www.figma.com/design/abc123/Test-File";
+
+function desktopFixture() {
+	const variables = [
+		color("strong", "background/strong", "S", { l: hex("#E6E6E6"), d: hex("#444444") }),
+		color("control", "layer/control", "S", { l: hex("#FFFFFF"), d: alias("strong") }),
+		{ id: "pad", name: "space/pad", resolvedType: "FLOAT", variableCollectionId: "S", valuesByMode: { l: 8, d: 12 } },
+	];
+	const ids = variables.map((v) => v.id);
+	const variableCollections = [
+		{ ...collection("S", "Color Scheme", [["l", "Light"], ["d", "Dark"]]), variableIds: ids },
+		{ ...collection("E", "Brand theme", [["el", "Light"], ["ed", "Dark"]]), variableIds: ids },
+	];
+	// What the Plugin API adds for the extended collection: it overrides one value.
+	const extensions = [{
+		id: "E", name: "Brand theme", isExtension: true, parentVariableCollectionId: "S", rootVariableCollectionId: "S", defaultModeId: "el",
+		modes: [{ modeId: "el", name: "Light", parentModeId: "l" }, { modeId: "ed", name: "Dark", parentModeId: "d" }],
+		variableIds: ids,
+		variableOverrides: { strong: { ed: hex("#101820") } },
+	}];
+	return { variables, variableCollections, extensions };
+}
+
+function desktopTool() {
+	const f = desktopFixture();
+	const payload = () => JSON.parse(JSON.stringify({ success: true, variables: f.variables, variableCollections: f.variableCollections }));
+	const tools: Record<string, any> = {};
+	const server = { registerTool: (name: string, ...rest: any[]) => { tools[name] = rest[rest.length - 1]; } };
+	const connector = {
+		getTransportType: () => "websocket",
+		getVariablesFromPluginUI: jest.fn(async () => payload()),
+		getVariables: jest.fn(async () => payload()),
+		executeCodeViaUI: jest.fn(async () => ({ success: true, result: JSON.parse(JSON.stringify(f.extensions)) })),
+	};
+	registerFigmaAPITools(server as any, async () => ({}) as any, () => FILE_URL, new Map(), undefined, async () => connector as any);
+	return async (args: any) => {
+		const res = await tools.figma_get_variables({ includePublished: false, enrich: false, ...args });
+		const body = JSON.parse(res.content[0].text);
+		return body.data ?? body;
+	};
+}
+
+describe.each([
+	["freshly fetched", false],
+	["served from cache", true],
+])("figma_get_variables resolveAliases, every verbosity (%s)", (_label, warmCache) => {
+	async function call(args: any) {
+		const get = desktopTool();
+		if (warmCache) await get({ format: "summary" });
+		const data = await get({ format: "filtered", resolveAliases: true, ...args });
+		return Object.fromEntries(data.variables.map((v: any) => [v.name, v]));
+	}
+
+	it("inventory rows carry their values (were: resolvedValuesByMode {})", async () => {
+		const rows = await call({ verbosity: "inventory" });
+		expect(rows["layer/control"].collectionId).toBe("S");
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
+		// no resolvedType on an inventory row: the color still reads as a hex string
+		expect(valuesOf(rows["background/strong"])).toEqual({ Light: "#E6E6E6", Dark: "#444444" });
+		expect(valuesOf(rows["space/pad"])).toEqual({ Light: 8, Dark: 12 });
+	});
+
+	it("summary rows carry their values", async () => {
+		const rows = await call({ verbosity: "summary" });
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
+	});
+
+	it("follows an alias whose target the name filter or the page left out", async () => {
+		const filtered = await call({ verbosity: "summary", namePattern: "layer" });
+		expect(Object.keys(filtered)).toEqual(["layer/control"]);
+		expect(valuesOf(filtered["layer/control"]).Dark).toBe("#444444");
+		const paged = await call({ verbosity: "standard", page: 2, pageSize: 1 });
+		expect(Object.keys(paged)).toEqual(["layer/control"]);
+		expect(valuesOf(paged["layer/control"]).Dark).toBe("#444444");
+	});
+
+	it.each(["inventory", "summary", "standard"])("an extended collection's rows carry its own values at %s verbosity", async (verbosity) => {
+		const rows = await call({ verbosity, collection: "Brand theme" });
+		// The extension overrides background/strong in Dark; layer/control aliases it there.
+		expect(valuesOf(rows["background/strong"])).toEqual({ Light: "#E6E6E6", Dark: "#101820" });
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#101820" });
+		expect(valuesOf(rows["space/pad"])).toEqual({ Light: 8, Dark: 12 });
+	});
+});
+
+// ---------------------------------------------------------------------------
+// REST (Enterprise) paths: the lookup maps were built from what the filter,
+// the verbosity and the page had left in the response.
+// ---------------------------------------------------------------------------
+
+describe("figma_get_variables resolveAliases over REST", () => {
+	const savedToken = process.env.FIGMA_ACCESS_TOKEN;
+	beforeAll(() => { process.env.FIGMA_ACCESS_TOKEN = "test-token"; });
+	afterAll(() => {
+		if (savedToken === undefined) delete process.env.FIGMA_ACCESS_TOKEN;
+		else process.env.FIGMA_ACCESS_TOKEN = savedToken;
+	});
+
+	const restData = () => ({
+		local: {
+			variableCollections: {
+				S: { name: "Color Scheme", key: "kS", modes: [{ modeId: "l", name: "Light" }, { modeId: "d", name: "Dark" }], defaultModeId: "l", variableIds: ["strong", "control"] },
+			},
+			variables: {
+				strong: { name: "background/strong", key: "k1", resolvedType: "COLOR", variableCollectionId: "S", valuesByMode: { l: hex("#E6E6E6"), d: hex("#444444") } },
+				control: { name: "layer/control", key: "k2", resolvedType: "COLOR", variableCollectionId: "S", valuesByMode: { l: hex("#FFFFFF"), d: alias("strong") } },
+			},
+		},
+		// The published endpoint lists the same ids with no values and no modes.
+		published: {
+			variableCollections: { S: { name: "Color Scheme", key: "kS" } },
+			variables: {
+				strong: { name: "background/strong", key: "k1", variableCollectionId: "S", resolvedDataType: "COLOR" },
+				control: { name: "layer/control", key: "k2", variableCollectionId: "S", resolvedDataType: "COLOR" },
+			},
+		},
+	});
+
+	function restTool(opts: { bridgeFails?: boolean } = {}) {
+		const tools: Record<string, any> = {};
+		const server = { registerTool: (name: string, ...rest: any[]) => { tools[name] = rest[rest.length - 1]; } };
+		const api = { getAllVariables: jest.fn(async () => restData()) };
+		// No Desktop Bridge: REST is the first choice. A bridge that fails: REST is the fallback.
+		const connector = opts.bridgeFails
+			? async () => ({ getTransportType: () => "websocket", getVariablesFromPluginUI: async () => { throw new Error("plugin not open"); }, getVariables: async () => { throw new Error("plugin not open"); } }) as any
+			: undefined;
+		registerFigmaAPITools(server as any, async () => api as any, () => FILE_URL, new Map(), undefined, connector);
+		return async (args: any) => {
+			const res = await tools.figma_get_variables({ enrich: false, format: "filtered", resolveAliases: true, ...args });
+			const body = JSON.parse(res.content[0].text);
+			return Object.fromEntries((body.local ?? body.data?.local).variables.map((v: any) => [v.name, v]));
+		};
+	}
+
+	it("follows an alias whose target the name filter left out", async () => {
+		const rows = await restTool()({ includePublished: false, verbosity: "standard", namePattern: "layer" });
+		expect(Object.keys(rows)).toEqual(["layer/control"]);
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
+	});
+
+	it("resolves rows whose values the verbosity removed", async () => {
+		const rows = await restTool()({ includePublished: false, verbosity: "summary" });
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
+		const inventory = await restTool()({ includePublished: false, verbosity: "inventory" });
+		expect(valuesOf(inventory["background/strong"])).toEqual({ Light: "#E6E6E6", Dark: "#444444" });
+	});
+
+	it("follows an alias to a variable on another page", async () => {
+		const rows = await restTool()({ includePublished: false, verbosity: "standard", page: 2, pageSize: 1 });
+		expect(Object.keys(rows)).toEqual(["layer/control"]);
+		expect(valuesOf(rows["layer/control"]).Dark).toBe("#444444");
+	});
+
+	it("keeps the local values when the published list has the same variables", async () => {
+		// includePublished is the default. Its entries (no values, no modes) used
+		// to replace the local ones in the lookup, leaving nothing to resolve.
+		const rows = await restTool()({ includePublished: true, verbosity: "standard" });
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
+	});
+
+	it("does the same on the fallback path, when the Desktop Bridge fails", async () => {
+		const rows = await restTool({ bridgeFails: true })({ includePublished: false, verbosity: "summary", namePattern: "layer" });
+		expect(valuesOf(rows["layer/control"])).toEqual({ Light: "#FFFFFF", Dark: "#444444" });
 	});
 });
