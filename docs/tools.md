@@ -699,11 +699,15 @@ Run after building. A deterministic audit of a frame (or the selected node):
 | Hand-built layer named like a system component (`imitates-component`) | error |
 | New component created inside the composition (`new-component`) | error |
 | Instance of a component outside the allowed libraries (`off-system-component`, with `libraryFileKeys`) | error |
-| Hand-drawn vector (`hand-drawn-vector`), frame that looks like a hand-built button/card/… (`looks-hand-built`) | warning |
+| Hand-drawn vector (`hand-drawn-vector`) | warning |
+| Frame named with a UI word the system has a component for, holding no instance of it (`looks-hand-built`) | warning |
+| Frame named with a UI word the system has no component for (`looks-hand-built`, matched by name only) | info |
 | Color, spacing, radius, typography or effect not bound to a variable or style | warning |
 | A layer inside an instance restyled away from its component (`style-override`) | info |
 
 It returns `componentCoverage`, `tokenCoverage`, a 0–100 `score`, the components used (local or library), declared `GAP: …` placeholders, and `pass` (no errors, score ≥ `minScore`, default 90). It runs through the Desktop Bridge's code execution, so no plugin update is needed.
+
+**`looks-hand-built`** is a guess from the layer name (`matchedBy: "name"`). It's a warning, and counts against `componentCoverage`, only when the library really has that component (`component` names it) and the frame holds no instance of it: a "Card grid" of real Card instances is left alone. When the library has no such component (a "Sidebar" frame in a system with no sidebar) it's an info note that says so and doesn't affect the score.
 
 **`style-override`** names each restyled layer in `layers` (`name`, `path` inside the instance, and `changes` such as `fill: color/text/default → color/text/danger`). A layer only counts when its styling differs from its definition: the same layer in the instance's main component or, after a nested instance was swapped, the layer's own component and each enclosing component's version of it. So setting a nested instance to another variant, or swapping an icon that keeps the colour its parent component gives it, is not reported. Variable and style bindings are compared, not resolved values, so a theme mode on an ancestor makes no difference. Overrides that can't be compared with a definition are counted in `stats.styleOverridesUnverified`.
 

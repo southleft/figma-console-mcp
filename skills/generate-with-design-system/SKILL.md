@@ -84,7 +84,7 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 **Structure.**
 - Create the root and layout frames with `figma_create_child({ parentId, nodeType: "FRAME", properties: { name } })`.
 - Lay them out with `figma_set_layout({ nodeId, mode: "VERTICAL"|"HORIZONTAL"|"GRID", gap, padding, primaryAlign, counterAlign, horizontalSizing, verticalSizing, children: [...] })`. Use FILL for content that should stretch. Hug-everything layouts end up lopsided.
-- Name layout frames by **role**: "Header", "Main column", "Row 1", "Actions". **Don't** give them component words like Card, Button, Tabs, Menu, Icon, Search or Badge. The audit flags those as hand-built imitations.
+- Name layout frames by **role**: "Header", "Main column", "Row 1", "Actions". **Don't** name one exactly like a component ("Card", "Button", "Tabs"): the audit fails that as a hand-built imitation. A name that only contains a component word ("Card grid", "Sidebar") is a warning when the system has that component and the frame holds no instance of it, and just a note otherwise.
 
 **Components.**
 - `figma_instantiate_component({ componentKey, nodeId, variant: { ... }, overrides: { ... }, parentId })`. For a component set, use the resolve result's `component.defaultVariant` key and nodeId (variant keys, never the set key) and pass `variant` for other values; no separate library lookup needed. Always pass both `componentKey` and `nodeId`.
@@ -134,7 +134,7 @@ figma_lint_design({ nodeId: "<root frame>", rules: ["wcag"] })
 - Warnings:
   - `hardcoded-*`: bind to a variable or style.
   - `hand-drawn-vector`: use the system's icon component.
-  - `looks-hand-built`: rename it if it's really just layout, or replace it if it's really a component.
+  - `looks-hand-built`: the system has the `component` it names. Replace the frame with an instance if that's what it is, or rename it if it's really just layout. At **info** level it's a match on the layer name only (the system has no such component): leave a layout frame as it is.
 - Info: `style-override` means a layer inside an instance was restyled away from what its component defines; `layers` names it and what changed. Switch to a variant if one exists. Picking a variant on a nested instance, or swapping an icon, is not reported, so never drop a correct icon or state to clear this note.
 - Check the screenshot for alignment, padding balance, FILL vs HUG, and overlaps — and for readability. The adherence score can be 100 while text is unreadable: components follow the theme's variable mode (often dark), so a root frame with no background shows light text on a white canvas. Give the root a surface fill bound to the system's background variable so it follows the same mode. Fix every WCAG contrast finding from `figma_lint_design`.
 - A component that doesn't stretch or behave as needed (e.g. an inner field that hugs) is a finding about the component. Report it; don't override its internals.

@@ -208,7 +208,20 @@ export function tokenizeDetailed(text: string): Array<{ raw: string; canon: stri
 const ASSET_FOLDERS = /^(icons?|iconography|glyphs?|illustrations?|logos?|assets?|emojis?|flags?|avatars? images?|images?|graphics?)$/;
 const EXAMPLE_FOLDERS = /^(blocks?|examples?|patterns?|templates?|demos?|recipes?|samples?|showcase|playground|docs?|documentation)$/;
 
-function componentTerms(entry: CatalogEntry) {
+type ComponentTerms = ReturnType<typeof computeComponentTerms>;
+// Terms are read once per catalog entry: every need (and every UI word the audit
+// checks) is scored against every entry, and tokenising dominates that.
+const TERMS = new WeakMap<CatalogEntry, ComponentTerms>();
+function componentTerms(entry: CatalogEntry): ComponentTerms {
+	let t = TERMS.get(entry);
+	if (!t) {
+		t = computeComponentTerms(entry);
+		TERMS.set(entry, t);
+	}
+	return t;
+}
+
+function computeComponentTerms(entry: CatalogEntry) {
 	// The last path segment of "Forms/Inputs/Text Field" is the component's
 	// real name; earlier segments are folders and count for less.
 	const segments = entry.name.split("/").map((s) => s.trim()).filter(Boolean);
@@ -282,6 +295,45 @@ export function isRetired(entry: CatalogEntry): boolean {
 	const segments = entry.name.split("/").map((s) => s.trim().toLowerCase());
 	if (segments.some((s) => s.startsWith("_") || s.startsWith("."))) return true;
 	return segments.some((s) => /\b(archived?|deprecated|legacy|do not use|old)\b/.test(s));
+}
+
+export interface WordCoverage {
+	/** Components that carry this word in their name (best first); empty = the system has none. */
+	components: string[];
+	/** With no match: the nearest component, if any comes close. */
+	closest?: string;
+}
+
+const ICON_FOLDER = /^(icons?|iconography|glyphs?)$/;
+
+/**
+ * For each UI word ("sidebar", "search", "card"): which of the system's
+ * components are that thing, by the same scoring figma_resolve_components uses
+ * (names, synonyms, folders; assets and examples down-weighted; retired and
+ * private components left out). Lets the audit tell "a layout frame whose name
+ * happens to contain a UI word" from "a hand-built copy of a component the
+ * system has".
+ */
+export function componentsNamedLike(words: string[], catalog: CatalogEntry[], max = 200): Record<string, WordCoverage> {
+	const live = catalog.filter((e) => !isRetired(e));
+	const out: Record<string, WordCoverage> = {};
+	for (const word of words) {
+		const isIconWord = tokenize(word).includes("icon");
+		const scored: Array<{ name: string; score: number; depth: number }> = [];
+		for (const entry of live) {
+			let { score, depth } = scoreMatch(word, entry);
+			// Icons are named by folder or by shape ("Icon/Check", "ArrowRight"), not "Icon":
+			// any of them answers "does the system have icons".
+			if (isIconWord && (entry.iconLike || entry.name.split("/").slice(0, -1).some((seg) => ICON_FOLDER.test(seg.trim().toLowerCase())))) {
+				score = Math.max(score, MATCH_THRESHOLD);
+			}
+			if (score >= POSSIBLE_THRESHOLD) scored.push({ name: entry.name, score, depth });
+		}
+		scored.sort((a, b) => b.score - a.score || a.depth - b.depth || a.name.localeCompare(b.name));
+		const components = [...new Set(scored.filter((x) => x.score >= MATCH_THRESHOLD).map((x) => x.name))].slice(0, max);
+		out[word] = components.length ? { components } : scored.length ? { components: [], closest: scored[0].name } : { components: [] };
+	}
+	return out;
 }
 
 export function resolveNeeds(

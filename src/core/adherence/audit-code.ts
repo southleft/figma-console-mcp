@@ -21,6 +21,12 @@ export interface AuditCodeOptions {
 	maxNodes: number;
 	/** Lowercased base names of the system's components (for imitation checks). */
 	componentNames: string[];
+	/**
+	 * For each UI_VOCABULARY word, the system's components that are that thing
+	 * (componentsNamedLike). Omit when the catalog couldn't be read: the audit then
+	 * can't tell whether the system has such a component, and says so.
+	 */
+	vocabulary?: Record<string, { components: string[]; closest?: string }>;
 }
 
 /** Common UI words — a hand-built frame named like this is probably an imitation. */
@@ -40,6 +46,8 @@ const ROOT_ID = ${JSON.stringify(opts.nodeId ?? null)};
 const MAX_NODES = ${Math.max(50, Math.min(opts.maxNodes, 20000))};
 const DS_NAMES = new Set(${JSON.stringify(opts.componentNames.slice(0, 5000))});
 const VOCAB = ${JSON.stringify(UI_VOCABULARY)};
+const VOCAB_KNOWN = ${JSON.stringify(!!opts.vocabulary)};
+const VOCAB_HITS = ${JSON.stringify(opts.vocabulary ?? {})};
 const GAP_PREFIX = ${JSON.stringify(GAP_PREFIX)};
 
 let root = null;
@@ -54,9 +62,11 @@ const stats = {
   styledProps: 0, boundProps: 0,
   hardcoded: { color: 0, spacing: 0, radius: 0, typography: 0, effect: 0 },
   gaps: 0, imitations: 0, suspects: 0, newComponents: 0, handDrawnVectors: 0,
-  instancesWithStyleOverrides: 0, styleOverridesUnverified: 0,
+  instancesWithStyleOverrides: 0, styleOverridesUnverified: 0, nameOnlyMatches: 0,
 };
 const used = {};      // component name -> { key, source, count }
+const suspectFrames = []; // frames named with a UI word, judged after the walk
+const holds = {};         // frame id -> lowercased component names of the instances anywhere inside it
 const gapNames = [];
 const gapDetails = [];
 
@@ -403,6 +413,10 @@ while (queue.length) {
     if (!used[k]) used[k] = { name: label, key: mc ? mc.key : null, setKey: set ? set.key : null, source: remote ? "library" : "local", count: 0, nodeIds: [] };
     used[k].count++;
     if (used[k].nodeIds.length < 5) used[k].nodeIds.push(node.id);
+    for (let a = node.parent; a; a = a.parent) {
+      (holds[a.id] || (holds[a.id] = {}))[String(label).toLowerCase()] = true;
+      if (a === root) break;
+    }
     if (!mc) add(node, "missing-main-component", "error", "Instance's main component is missing (deleted or unavailable).");
     if (mc) {
       try {
@@ -447,8 +461,7 @@ while (queue.length) {
       stats.imitations++;
       add(node, "imitates-component", "error", "Hand-built layer named like the system's \\"" + im.label + "\\" component. Replace it with an instance.", { component: im.label });
     } else if (im && im.kind === "suspect" && "children" in node && node.children.length > 0) {
-      stats.suspects++;
-      add(node, "looks-hand-built", "warning", "Looks like a hand-built " + im.label + " (not an instance). If the system has one, use it; if not, it's a gap to report.", { looksLike: im.label });
+      suspectFrames.push({ node, label: im.label });
     }
   }
 
@@ -467,6 +480,34 @@ while (queue.length) {
   }
 
   if ("children" in node && !VECTORS.has(node.type)) for (const c of node.children) queue.push(c);
+}
+
+// A frame named with a UI word ("Sidebar", "Search and account", "Card grid") is a
+// suspect by its NAME only. It's a warning when the system really has that
+// component and the frame holds no instance of it. A frame that wraps real
+// instances of it is a group of them; and when the system has no such
+// component there is nothing it could be imitating, so that's a note, not a
+// warning, and doesn't count against componentCoverage.
+const withArticle = w => (/^[aeiou]/.test(w) ? "an " : "a ") + w;
+for (const s of suspectFrames) {
+  const extra = { looksLike: s.label, matchedBy: "name" };
+  if (!VOCAB_KNOWN) {
+    stats.suspects++;
+    add(s.node, "looks-hand-built", "warning", "Looks like a hand-built " + s.label + " by its name (not an instance). The system's components couldn't be read to check: if it has one, use it; if not, it's a gap to report.", extra);
+    continue;
+  }
+  const hit = VOCAB_HITS[s.label] || { components: [] };
+  const comps = hit.components || [];
+  if (comps.length === 0) {
+    stats.nameOnlyMatches++;
+    add(s.node, "looks-hand-built", "info", "Named like " + withArticle(s.label) + ", but the design system has no " + s.label + " component" + (hit.closest ? " (closest: \\"" + hit.closest + "\\")" : "") + ". This is a match on the layer name only: nothing to fix if it's layout; if it's meant to be " + withArticle(s.label) + ", report the gap.", extra);
+    continue;
+  }
+  const inside = Object.keys(holds[s.node.id] || {});
+  const lower = comps.map(c => c.toLowerCase());
+  if (inside.some(l => lower.indexOf(l) >= 0 || nameWords(l).indexOf(" " + s.label + " ") >= 0)) continue;
+  stats.suspects++;
+  add(s.node, "looks-hand-built", "warning", "Looks like a hand-built " + s.label + " by its name (not an instance), and the system has \\"" + comps[0] + "\\". Use an instance of it, or rename the frame if it's only layout.", Object.assign({ component: comps[0] }, extra));
 }
 
 return {

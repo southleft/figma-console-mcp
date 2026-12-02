@@ -19,12 +19,13 @@ import {
 	MATCH_THRESHOLD,
 	POSSIBLE_THRESHOLD,
 	type NeedResolution,
+	componentsNamedLike,
 	pairLibraries,
 	pickDefaultVariant,
 	resolveNeeds,
 	tokenize,
 } from "./adherence/matching.js";
-import { GAP_PREFIX, buildAuditCode } from "./adherence/audit-code.js";
+import { GAP_PREFIX, UI_VOCABULARY, buildAuditCode } from "./adherence/audit-code.js";
 import { type ComponentAnatomy, type PartCheck, anatomyCode, checkParts } from "./adherence/parts.js";
 import { extractFileKey } from "./figma-api.js";
 import { auditCode, type CodeSource, componentNamesFromFiles, scoreCodeAudit, tokenNamesFrom } from "./adherence/code-audit.js";
@@ -487,7 +488,13 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 							.filter((n) => n.length >= 3),
 					),
 				];
-				const code = buildAuditCode({ nodeId: args.nodeId, maxNodes: args.maxNodes ?? 5000, componentNames });
+				const code = buildAuditCode({
+					nodeId: args.nodeId,
+					maxNodes: args.maxNodes ?? 5000,
+					componentNames,
+					// With no catalog there's no telling whether the system has a "sidebar".
+					...(catalog.length > 0 ? { vocabulary: componentsNamedLike(UI_VOCABULARY, catalog) } : {}),
+				});
 				const res = await connector.executeCodeViaUI(code, 120000, args.fileKey);
 				const raw = res && typeof res === "object" && "result" in res ? res.result : res;
 				if (!raw || raw.error) {
@@ -584,7 +591,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					findings: findings.slice(0, maxFindings),
 					findingsTruncated: findings.length > maxFindings,
 					scoring:
-						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors). tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated.",
+						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors); info-level name-only matches don't count. tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated.",
 					...(s.truncated ? { warning: `Stopped after ${s.nodesVisited} nodes; raise maxNodes or audit a smaller frame. A truncated audit never passes.` } : {}),
 					...(raw.gaps?.length ? { gapNote: `${raw.gaps.length} declared gap placeholder(s): ${raw.gaps.join(", ")}. These are reported, not scored.` } : {}),
 				});
