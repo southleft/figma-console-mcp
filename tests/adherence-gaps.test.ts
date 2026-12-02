@@ -37,7 +37,6 @@ describe("in-place gap notes", () => {
 		expect(gap).toMatchObject({ status: "gap", action: "placeholder", placeholderName: "GAP: pagination", decidedBy: "default" });
 		expect(gap.placeholderNote).toMatch(/no component/);
 		expect(r.ai_instruction).toBeUndefined();
-		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: pagination"]);
 	});
 
 	it("still stops for unclear matches unless the person said to note them", async () => {
@@ -61,6 +60,102 @@ describe("in-place gap notes", () => {
 		expect(card.missingParts).toEqual([expect.objectContaining({ part: "image", placeholderName: "GAP: card — image" })]);
 		// The note says what was looked at.
 		expect(card.missingParts[0].placeholderNote).toBe('image: "Card" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the image would go.');
+	});
+});
+
+describe("counts and notices that match the lists", () => {
+	it("summary counts the notes for missing parts beside the whole-need gaps", async () => {
+		// The result listed 5 gap notes while its summary said gaps: 1.
+		const t = setup({
+			catalog: [comp("Card")],
+			anatomy: { "n-Card": { layers: [{ name: "Header" }], textLayers: 0 } },
+		});
+		const r = json(await t.figma_resolve_components({ needs: ["card", "pagination"], askUser: false, parts: [{ need: "card", parts: ["image", "chart"] }] }));
+		expect(r.summary).toEqual({ needs: 2, matched: 1, possible: 0, gaps: 1, partGaps: 2 });
+		const notes = r.items.flatMap((i: any) => [...(i.action === "placeholder" ? [i.placeholderName] : []), ...(i.missingParts ?? []).map((m: any) => m.placeholderName)]);
+		expect(notes).toEqual(["GAP: card — image", "GAP: card — chart", "GAP: pagination"]);
+		expect(notes).toHaveLength(r.summary.gaps + r.summary.partGaps);
+		// No part gaps: no key.
+		const plain = json(await t.figma_resolve_components({ needs: ["card"], askUser: false }));
+		expect(plain.summary).toEqual({ needs: 1, matched: 1, possible: 0, gaps: 0 });
+	});
+
+	it("sends each fact once", async () => {
+		// A set went out with its own key (the one never to instantiate) beside its default
+		// variant's, every component repeated type and source, and each gap note was sent twice.
+		const set = comp("Card", { variantAxes: [{ name: "Size", values: ["sm", "md"] }], defaultVariant: { name: "Size=md", key: "kv-Card", nodeId: "nv-Card" } });
+		const single = { name: "Divider", key: "k-Divider", nodeId: "n-Divider", type: "COMPONENT", source: "local" };
+		const t = setup({ catalog: [set, single, comp("Marketing/Gizmo"), comp("Product/Gizmo")], anatomy: {} });
+		const r = json(await t.figma_resolve_components({ needs: ["card", "divider", "gizmo", "pagination"], askUser: false }));
+		const [card, divider, gizmo, pagination] = r.items;
+		// A set: its default variant is what gets instantiated.
+		expect(card.component).toEqual({
+			name: "Card",
+			nodeId: "n-Card",
+			score: 1,
+			matchedOn: ["card"],
+			variantAxes: [{ name: "Size", values: ["sm", "md"] }],
+			defaultVariant: { name: "Size=md", key: "kv-Card", nodeId: "nv-Card" },
+		});
+		// A single component: its own key.
+		expect(divider.component).toEqual({ name: "Divider", key: "k-Divider", nodeId: "n-Divider", score: 1, matchedOn: ["divider"] });
+		// A set whose variants aren't known keeps its key, and says it is a set.
+		expect(gizmo.candidates.map((c: any) => [c.name, c.key, c.type, c.source])).toEqual([
+			["Marketing/Gizmo", "k-Marketing/Gizmo", "COMPONENT_SET", undefined],
+			["Product/Gizmo", "k-Product/Gizmo", "COMPONENT_SET", undefined],
+		]);
+		expect(r.sources).toEqual([{ source: "local", components: 4 }]);
+		// The note is on its item only.
+		expect(pagination).toMatchObject({ action: "placeholder", placeholderName: "GAP: pagination" });
+		expect(r.gapNotes).toBeUndefined();
+		expect(r.thresholds).toBeUndefined();
+		expect(r.rules[1]).toMatch(/A component set comes with defaultVariant: instantiate that key \+ nodeId/);
+	});
+
+	it("names the source of each component when more than one was searched", async () => {
+		const tools: Record<string, any> = {};
+		const server = { getClientCapabilities: () => undefined, registerTool: (n: string, _c: any, h: any) => (tools[n] = h) };
+		const api = {
+			getComponentSets: async () => ({ meta: { component_sets: [{ key: "ks-Tag", node_id: "9:1", name: "Tag" }] } }),
+			getComponents: async () => ({ meta: { components: [{ key: "kv-Tag", node_id: "9:2", name: "Size=md", component_set_id: "9:1" }] } }),
+		};
+		registerAdherenceTools(server as any, {
+			getDesktopConnector: async () => ({ executeCodeViaUI: async () => ({ success: true, result: [] }) }),
+			getLocalCatalog: async () => [comp("Card")],
+			getFigmaAPI: async () => api,
+		} as any);
+		const r = json(await tools.figma_resolve_components({ needs: ["card", "tag"], askUser: false, libraryFileKeys: ["LIBKEY"] }));
+		expect(r.items.map((i: any) => [i.component.name, i.component.source])).toEqual([
+			["Card", "local"],
+			["Tag", "LIBKEY"],
+		]);
+		expect(r.items[1].component.defaultVariant).toEqual({ name: "Size=md", key: "kv-Tag", nodeId: "9:2" });
+		expect(r.items[1].component.key).toBeUndefined();
+	});
+
+	it("says which parts entries were not checked, and why", async () => {
+		// Parts for a need without a matched component came back with no parts key and no notice.
+		const t = setup({ catalog: [comp("Card"), comp("Marketing/Gizmo"), comp("Product/Gizmo")], anatomy: {} });
+		const r = json(
+			await t.figma_resolve_components({
+				needs: ["card", "gizmo", "pagination"],
+				askUser: false,
+				parts: [
+					{ need: "card", parts: ["image"] },
+					{ need: "gizmo", parts: ["label"] },
+					{ need: "pagination", parts: ["page size"] },
+					{ need: "data table", parts: ["header"] },
+				],
+			}),
+		);
+		expect(r.partsNotChecked).toEqual([
+			{ need: "gizmo", reason: "action is ask-user: parts are checked once a component is matched" },
+			{ need: "pagination", reason: "action is placeholder: parts are checked once a component is matched" },
+			{ need: "data table", reason: "not one of the needs" },
+		]);
+		expect(r.items[0].parts).toBeDefined();
+		const all = json(await t.figma_resolve_components({ needs: ["card"], askUser: false, parts: [{ need: "card", parts: ["image"] }] }));
+		expect(all.partsNotChecked).toBeUndefined();
 	});
 });
 
@@ -91,7 +186,7 @@ describe("parts that are components of their own", () => {
 			{ part: "button", status: "missing", separateComponent: { name: "Button", key: "k-Button", nodeId: "n-Button" } },
 		]);
 		expect(item.missingParts).toBeUndefined();
-		expect(r.gapNotes).toBeUndefined();
+		expect(r.summary.partGaps).toBeUndefined();
 		expect(r.rules.join(" ")).toMatch(/separateComponent is a component of its own/);
 	});
 

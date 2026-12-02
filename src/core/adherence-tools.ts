@@ -17,7 +17,6 @@ import { confirmStep, fingerprint } from "./confirm.js";
 import {
 	type Candidate,
 	type CatalogEntry,
-	MATCH_THRESHOLD,
 	POSSIBLE_THRESHOLD,
 	type NeedResolution,
 	componentsNamedLike,
@@ -256,6 +255,25 @@ function unclearNote(it: NeedResolution): string {
 function instantiable(c: Candidate): { name: string; key: string; nodeId?: string } {
 	const target = c.defaultVariant ?? c;
 	return { name: c.name, key: target.key, ...(target.nodeId ? { nodeId: target.nodeId } : {}) };
+}
+
+/**
+ * A component as a caller reads it. A set is instantiated through its default
+ * variant, so the set's own key isn't sent (passing it was only ever a mistake),
+ * and neither is `type`, which defaultVariant already tells. Both stay for a set
+ * whose variants weren't listed. `source` is sent only when several were searched:
+ * with one, the top-level `sources` names it.
+ */
+function slim(c: Candidate, severalSources: boolean): Record<string, unknown> {
+	const { name, key, type, source, ...rest } = c;
+	const listedSet = !!c.defaultVariant;
+	return {
+		name,
+		...(listedSet ? {} : { key }),
+		...(type === "COMPONENT_SET" && !listedSet ? { type } : {}),
+		...(severalSources ? { source } : {}),
+		...rest,
+	};
 }
 
 const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (candidates to check; a person settles a real tie), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
@@ -506,24 +524,39 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					}
 				}
 
+				// Parts are checked on a matched component only. Say which entries weren't,
+				// instead of returning them without a parts key.
+				const partsNotChecked = (args.parts ?? []).flatMap((p) => {
+					const o = out.find((x) => String(x.need).trim().toLowerCase() === p.need.trim().toLowerCase());
+					if (!o) return [{ need: p.need, reason: "not one of the needs" }];
+					return o.action === "build-with-component" ? [] : [{ need: p.need, reason: `action is ${o.action}: parts are checked once a component is matched` }];
+				});
+				const partGaps = out.reduce((n, o: any) => n + (o.missingParts?.length ?? 0), 0);
 				const counts = {
 					needs: items.length,
 					matched: items.filter((x) => x.status === "matched").length,
 					possible: items.filter((x) => x.status === "possible").length,
 					gaps: items.filter((x) => x.status === "gap").length,
+					// gaps counts whole needs; a missing part of a matched component is a note too.
+					...(partGaps ? { partGaps } : {}),
 				};
 				const awaitingUser = out.filter((x) => x.action === "ask-user").map((x) => x.need);
+				const severalSources = new Set(catalog.map((c) => c.source)).size > 1;
 				return text({
 					success: true,
 					summary: counts,
 					sources,
 					catalogSize: catalog.length,
-					thresholds: { matched: MATCH_THRESHOLD, possible: POSSIBLE_THRESHOLD },
 					decisionsBy: decisionSource,
-					items: out,
+					items: out.map((o: any) => ({
+						...o,
+						...(o.component ? { component: slim(o.component, severalSources) } : {}),
+						...(o.candidates ? { candidates: o.candidates.map((c: Candidate) => slim(c, severalSources)) } : {}),
+					})),
+					...(partsNotChecked.length ? { partsNotChecked } : {}),
 					rules: [
 						"A match rests on the words in component.matchedOn; the need's other words were read as describing its content. If they name a different kind of control, treat the item as unclear. alsoConsider lists close alternatives.",
-						"Build items whose action is build-with-component with that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
+						"Build items whose action is build-with-component with that component (figma_instantiate_component with its key + nodeId). A component set comes with defaultVariant: instantiate that key + nodeId, plus `variant` to pick other values from variantAxes.",
 						...(out.some((o) => o.action === "build-with-candidate")
 							? ["For action build-with-candidate, no component is named for the need and candidates lists the nearest ones (note says why): build with the one that fits, the same way, and say which and why."]
 							: []),
@@ -539,14 +572,6 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						"Never hand-build a look-alike, and never create a new component, for anything not matched.",
 						"Bind every color, spacing, radius and text style to the system's variables/styles; run figma_audit_adherence on the result.",
 					],
-					...(out.some((o: any) => o.action === "placeholder" || o.missingParts)
-						? {
-								gapNotes: [
-									...out.filter((o: any) => o.action === "placeholder").map((o: any) => ({ name: o.placeholderName, note: o.placeholderNote })),
-									...out.flatMap((o: any) => (o.missingParts ?? []).map((m: any) => ({ name: m.placeholderName, note: m.placeholderNote }))),
-								],
-							}
-						: {}),
 					...(awaitingUser.length
 						? {
 								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, build with it and say which and why. Where several fit equally or none clearly does, ask the user (list the candidates); if nobody can be asked, put the item's fallbackNote there as a gap note. Never hand-build them, and don't leave a gap note for something a candidate can do.`,

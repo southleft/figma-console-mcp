@@ -417,10 +417,12 @@ const BROADER: Record<string, string> = { search: "input" };
 const TEXT_ROLES = new Set([
 	"description", "quote", "blockquote", "pullquote", "testimonial", "statistic", "stat", "metric", "kpi",
 	"figure", "name", "wordmark", "tagline", "slogan", "byline", "excerpt", "summary", "intro", "introduction",
-	"eyebrow", "overline", "kicker",
+	"eyebrow", "overline", "kicker", "price", "timestamp", "footnote", "copyright", "disclaimer",
 ]);
 /** Of those, the ones usually set large (with a heading or display style). */
-const DISPLAY_ROLES = new Set(["statistic", "stat", "metric", "kpi", "figure", "name", "wordmark", "tagline", "slogan"]);
+const DISPLAY_ROLES = new Set(["statistic", "stat", "metric", "kpi", "figure", "name", "wordmark", "tagline", "slogan", "price"]);
+/** Words that only say "a piece of text" after a role: "copyright line", "copyright notice". */
+const TEXT_CARRIERS = new Set(["line", "notice", "note"]);
 const TEXT_FAMILY = new Set(["text", "heading", "dek", "kicker", "eyebrow", "overline", "display", "typography", "prose", "blockquote", "quote"]);
 
 function parseNeed(need: string): { main: Tok[]; tail: Tok[] } {
@@ -725,7 +727,10 @@ function widerReading(main: Tok[], live: CatalogEntry[], maxCandidates: number):
 		if (out) return out;
 	}
 
-	const last = main[main.length - 1];
+	// The role is the last word, or the one before a word that only says "text".
+	const before = main[main.length - 2];
+	const carried = before && TEXT_CARRIERS.has(main[main.length - 1].raw) && TEXT_ROLES.has(before.raw);
+	const last = carried ? before : main[main.length - 1];
 	if (TEXT_ROLES.has(last.raw) || TEXT_FAMILY.has(last.canon)) {
 		const display = DISPLAY_ROLES.has(last.raw) || last.canon === "heading";
 		const list: Array<Candidate & { depth: number }> = [];

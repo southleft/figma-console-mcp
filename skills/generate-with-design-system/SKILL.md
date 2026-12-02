@@ -49,7 +49,7 @@ Each item comes back with `status` (`matched` | `possible` | `gap`) and an `acti
 
 | action | What you do |
 |---|---|
-| `build-with-component` | Instantiate exactly that `component` (its key and nodeId). If it has `missingParts`, add a gap note for each part next to the instance (step 5). |
+| `build-with-component` | Instantiate exactly that `component`: its `defaultVariant` key and nodeId for a set, else its own. If it has `missingParts`, add a gap note for each part next to the instance (step 5). |
 | `placeholder` | The system lacks it. Put a gap note named `placeholderName` in the spot where it belongs (step 5). |
 | `skip` | The person said to leave it out. Build nothing. |
 | `build-with-candidate` | No component is named for it, and `candidates` lists the nearest ones (text components for text content, a general component for a missing specific one). Build with the one that fits and say which and why. |

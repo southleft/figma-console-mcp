@@ -53,6 +53,22 @@ describe("needs the library covers", () => {
 		expect(verdict("card with footer")).toBe("matched: Card");
 	});
 
+	it("reads price, timestamp, footnote and a copyright line as text, not as gaps", () => {
+		// The list of text roles was closed and only a need's last word was tested, so each
+		// of these came back as a gap: a GAP note where a line of text belongs.
+		// A price is usually set large, so the heading leads; the rest is running text.
+		expect(verdict("price")).toBe("possible: Heading, Text, Dek");
+		expect(one("plan price").via).toBe("text-content");
+		expect(verdict("timestamp")).toBe("possible: Text, Dek, Heading");
+		expect(verdict("footnote")).toBe("possible: Text, Dek, Heading");
+		expect(verdict("copyright line")).toBe("possible: Text, Dek, Heading");
+		expect(verdict("footer copyright notice")).toBe("possible: Text, Dek, Heading");
+		// The role is what counts, not the word after it: these are still not text.
+		expect(verdict("status line")).toMatch(/^gap/);
+		expect(verdict("price slider")).toBe("matched: Slider");
+		expect(verdict("timestamp badge")).toBe("matched: Badge");
+	});
+
 	it("offers the alternatives a describing word may have meant", () => {
 		expect(one("three-way toggle").alsoConsider).toEqual(["Toggle Group", "Switch"]);
 		// The Field that can wrap the text area.
@@ -310,7 +326,6 @@ describe("figma_resolve_components output", () => {
 		expect(r.items.map((i: any) => i.action)).toEqual(["build-with-candidate", "build-with-candidate", "placeholder"]);
 		expect(r.items[2]).toMatchObject({ placeholderName: "GAP: dropdown field", decidedBy: "onUnclear" });
 		expect(r.items[2].placeholderNote).toMatch(/closest: "Combobox", "Select", "Combobox Item"/);
-		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: dropdown field"]);
 	});
 
 	it("passes alsoConsider and the wider-reading note through", async () => {
