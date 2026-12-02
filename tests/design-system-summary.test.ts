@@ -10,7 +10,9 @@
  */
 import { readFileSync } from "fs";
 import { join } from "path";
+import { SANDBOX_REJECTED_SOURCE } from "../src/core/html-import/sandbox-source";
 import {
+	LOCAL_STYLES_SCRIPT,
 	addStyleTokens,
 	buildDesignSystemSummary,
 	createEmptyManifest,
@@ -149,6 +151,10 @@ describe("typography and effects", () => {
 		expect(calls[0]).toContain("getLocalTextStylesAsync");
 		expect(calls[0]).toContain("getLocalEffectStylesAsync");
 		expect(Object.keys(m.tokens.typography)).toHaveLength(8);
+	});
+
+	it("sends a script Figma's sandbox accepts", () => {
+		expect(SANDBOX_REJECTED_SOURCE.test(LOCAL_STYLES_SCRIPT)).toBe(false);
 	});
 
 	it("reports a styles failure instead of passing off 0 as the count", async () => {

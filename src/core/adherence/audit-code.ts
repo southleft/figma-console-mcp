@@ -15,6 +15,15 @@
  *
  * Output is raw facts + per-node findings; scoring happens server-side.
  */
+import { sandboxSafeJson } from "../html-import/sandbox-source.js";
+
+/**
+ * Data embedded in the script. Component names come from the library, and
+ * Figma's sandbox refuses a whole script whose text looks like an import or
+ * eval call, even inside a string: a component called "Import (CSV)" would
+ * stop every audit of that file.
+ */
+const embed = (value: unknown): string => sandboxSafeJson(JSON.stringify(value));
 
 export interface AuditCodeOptions {
 	nodeId?: string;
@@ -42,12 +51,12 @@ export const GAP_PREFIX = "GAP:";
 
 export function buildAuditCode(opts: AuditCodeOptions): string {
 	return `
-const ROOT_ID = ${JSON.stringify(opts.nodeId ?? null)};
+const ROOT_ID = ${embed(opts.nodeId ?? null)};
 const MAX_NODES = ${Math.max(50, Math.min(opts.maxNodes, 20000))};
-const DS_NAMES = new Set(${JSON.stringify(opts.componentNames.slice(0, 5000))});
+const DS_NAMES = new Set(${embed(opts.componentNames.slice(0, 5000))});
 const VOCAB = ${JSON.stringify(UI_VOCABULARY)};
 const VOCAB_KNOWN = ${JSON.stringify(!!opts.vocabulary)};
-const VOCAB_HITS = ${JSON.stringify(opts.vocabulary ?? {})};
+const VOCAB_HITS = ${embed(opts.vocabulary ?? {})};
 const GAP_PREFIX = ${JSON.stringify(GAP_PREFIX)};
 
 let root = null;

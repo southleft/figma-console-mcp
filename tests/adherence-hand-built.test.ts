@@ -12,7 +12,8 @@
  * has none. The tool-level tests run the real plugin audit script.
  */
 import { registerAdherenceTools } from "../src/core/adherence-tools";
-import { UI_VOCABULARY } from "../src/core/adherence/audit-code";
+import { UI_VOCABULARY, buildAuditCode } from "../src/core/adherence/audit-code";
+import { SANDBOX_REJECTED_SOURCE } from "../src/core/html-import/sandbox-source";
 import { type CatalogEntry, componentsNamedLike } from "../src/core/adherence/matching";
 import { type N, fakeFigma, instantiate, mk, runPluginScript } from "./helpers/figma-doc";
 
@@ -59,6 +60,21 @@ describe("componentsNamedLike", () => {
 
 	it("names the nearest component when nothing matches outright", () => {
 		expect(cover["nav bar"]).toEqual({ components: [], closest: "NavigationMenu" });
+	});
+});
+
+describe("the audit script and library names", () => {
+	it("stays runnable in Figma's sandbox when a component name looks like an import or eval call", async () => {
+		// The sandbox refuses a whole script whose text matches these, even inside a string.
+		const hostile = [entry("Import (CSV) Button"), entry("Eval(uation) Card"), entry("Icon/Arrow --> Right", { iconLike: true }), entry("Tabs <!-- old -->")];
+		const vocabulary = componentsNamedLike(UI_VOCABULARY, hostile);
+		expect(vocabulary.button.components).toEqual(["Import (CSV) Button"]);
+		const code = buildAuditCode({ nodeId: "1:1", maxNodes: 5000, componentNames: hostile.map((c) => c.name.toLowerCase()), vocabulary });
+		expect(SANDBOX_REJECTED_SOURCE.test(code)).toBe(false);
+		// …and the names still read back intact inside the script.
+		const screen = mk("FRAME", "Screen", { id: "1:1" }, [mk("FRAME", "Button row", { id: "60:1" }, [mk("TEXT", "Label", { id: "60:2", fills: [], textStyleId: "S:1" })])]);
+		const out = await runPluginScript(code, fakeFigma({ roots: [screen] }));
+		expect(out.findings.find((f: any) => f.rule === "looks-hand-built")).toMatchObject({ component: "Import (CSV) Button", severity: "warning" });
 	});
 });
 

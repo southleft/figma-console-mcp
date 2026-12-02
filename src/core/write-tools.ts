@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint, notConfirmedResult } from "./confirm.js";
+import { sandboxSafeJson } from "./html-import/sandbox-source.js";
 
 const logger = createChildLogger({ component: "write-tools" });
 
@@ -99,9 +100,11 @@ return { node: { id: node.id, name: node.name }, fontName: fn, fontSize: node.fo
  * result with what was moved.
  */
 export function wrapWithParent(code: string, parentId: string): string {
-	return `const __fcTarget = await figma.getNodeByIdAsync(${JSON.stringify(parentId)});
-if (!__fcTarget) throw new Error('parentId ' + ${JSON.stringify(parentId)} + ' was not found in this file.');
-if (typeof __fcTarget.appendChild !== 'function') throw new Error('parentId ' + ${JSON.stringify(parentId)} + ' is a ' + __fcTarget.type + ', which cannot hold other nodes. Pass a page, section or frame.');
+	// The id is the caller's text: keep it from adding anything Figma's script scanner refuses.
+	const id = sandboxSafeJson(JSON.stringify(parentId));
+	return `const __fcTarget = await figma.getNodeByIdAsync(${id});
+if (!__fcTarget) throw new Error('parentId ' + ${id} + ' was not found in this file.');
+if (typeof __fcTarget.appendChild !== 'function') throw new Error('parentId ' + ${id} + ' is a ' + __fcTarget.type + ', which cannot hold other nodes. Pass a page, section or frame.');
 if (__fcTarget.type === 'PAGE' && typeof __fcTarget.loadAsync === 'function') await __fcTarget.loadAsync();
 const __fcPage = figma.currentPage;
 const __fcBefore = {};
@@ -2324,7 +2327,7 @@ return {
 				// Run as a script, not the plugin's CLONE_NODE command: that one calls
 				// node.clone() alone, which leaves the copy on figma.currentPage.
 				const result = await connector.executeCodeViaUI(
-					`const P = ${JSON.stringify({ nodeId, parentId: parentId ?? null })};\n${CLONE_NODE_BODY}`,
+					`const P = ${sandboxSafeJson(JSON.stringify({ nodeId, parentId: parentId ?? null }))};\n${CLONE_NODE_BODY}`,
 					15000,
 				);
 

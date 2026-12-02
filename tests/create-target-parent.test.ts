@@ -14,6 +14,7 @@
  * The scripts are run for real against a small scene graph that follows the
  * API's rule: created and cloned nodes start on the current page.
  */
+import { SANDBOX_REJECTED_SOURCE } from "../src/core/html-import/sandbox-source";
 import { CLONE_NODE_BODY, analyzeExecuteResult, registerWriteTools, wrapWithParent } from "../src/core/write-tools";
 
 type N = any;
@@ -275,9 +276,19 @@ describe("tools", () => {
 		expect(analyzeExecuteResult({ id: "1:1" })).toEqual({ type: "object", isNull: false, isUndefined: false, isEmpty: false, warning: null });
 	});
 
-	it("neither script contains the text Figma's sandbox rejects in design files", () => {
-		// A script with "import" followed by "(" is refused ("possible import expression rejected").
-		expect(/import[\s\S]*?\(/.test(wrapWithParent("return 1;", "0:2").replace(/return 1;/, ""))).toBe(false);
-		expect(/\bimport\b/.test(CLONE_NODE_BODY)).toBe(false);
+	it("neither script contains text Figma's sandbox refuses, whatever id is passed", () => {
+		// A script whose text looks like an import or eval call is refused whole, even inside a string.
+		expect(SANDBOX_REJECTED_SOURCE.test(wrapWithParent("return 1;", "0:2"))).toBe(false);
+		expect(SANDBOX_REJECTED_SOURCE.test(wrapWithParent("return 1;", "import (x) eval(y) <!-- -->"))).toBe(false);
+		expect(SANDBOX_REJECTED_SOURCE.test(CLONE_NODE_BODY)).toBe(false);
+	});
+
+	it("figma_clone_node keeps a hostile id from breaking the script", async () => {
+		const { tools, connector } = setup({ success: true, result: { id: "1:1" } });
+		await tools.figma_clone_node.handler({ nodeId: "import (1)", parentId: "eval(2)" });
+		const code = (connector.executeCodeViaUI.mock.calls[0] as any[])[0] as string;
+		expect(SANDBOX_REJECTED_SOURCE.test(code)).toBe(false);
+		// The value is unchanged once the script is parsed.
+		expect(new Function(`${code.split("\n")[0]} return P;`)()).toEqual({ nodeId: "import (1)", parentId: "eval(2)" });
 	});
 });
