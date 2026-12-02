@@ -486,6 +486,24 @@ function generateSummary(data: any): any {
 }
 
 /**
+ * The mode of ONE collection that a `mode` filter names: by id, else by name
+ * (case-insensitive), else the first mode whose name contains the text. The
+ * exact name wins, so "Dark" does not land on "Dark dimmed".
+ */
+export function matchMode(
+	collection: any,
+	filter: string,
+): { modeId: string; name: string } | null {
+	const modes: any[] = collection?.modes || [];
+	const wanted = filter.toLowerCase();
+	const hit =
+		modes.find((m: any) => (m.modeId ?? m.id) === filter) ??
+		modes.find((m: any) => m.name?.toLowerCase() === wanted) ??
+		modes.find((m: any) => m.name?.toLowerCase().includes(wanted));
+	return hit ? { modeId: hit.modeId ?? hit.id, name: hit.name } : null;
+}
+
+/**
  * Apply filters to variables data
  */
 function applyFilters(
@@ -539,57 +557,35 @@ function applyFilters(
 		}
 	}
 
-	// Find target mode ID if mode filter specified (needed for both filtering and transformation)
-	let targetModeId: string | null = null;
-	let targetModeName: string | null = null;
-	if (filters.mode) {
-		const modeFilter = filters.mode.toLowerCase();
-		// Try direct mode ID match first
-		if (data.variableCollections || filteredCollections.length > 0) {
-			for (const collection of filteredCollections) {
-				if (collection.modes) {
-					const mode = collection.modes.find(
-						(m: any) =>
-							m.modeId === filters.mode ||
-							m.name?.toLowerCase().includes(modeFilter),
-					);
-					if (mode) {
-						targetModeId = mode.modeId;
-						targetModeName = mode.name;
-						break;
-					}
-				}
-			}
+	// The mode filter is matched in each variable's OWN collection. It used to
+	// be matched once, in the first collection that had such a mode, and that
+	// one mode id was then read from every variable: with a mode called
+	// "Default" in five collections, the variables of four of them passed the
+	// filter and came back with no value.
+	const allCollections: any[] =
+		data.variableCollections || data.collections || filteredCollections;
+	const modeByCollection = new Map<string, { modeId: string; name: string } | null>();
+	const modeFor = (v: any): { modeId: string; name: string | null } | null => {
+		if (!filters.mode) return null;
+		const id = v.variableCollectionId;
+		if (!modeByCollection.has(id)) {
+			modeByCollection.set(
+				id,
+				matchMode(allCollections.find((c: any) => c.id === id), filters.mode),
+			);
 		}
-	}
+		const own = modeByCollection.get(id);
+		if (own) return own;
+		// No such mode by name in its collection: only a mode id it holds counts.
+		return hasModeValue(v.valuesByMode, filters.mode)
+			? { modeId: filters.mode, name: null }
+			: null;
+	};
 
-	// Filter by mode name or ID
 	if (filters.mode) {
 		filteredVariables = filteredVariables.filter((v: any) => {
-			// Check if variable has values for the specified mode
-			if (v.valuesByMode) {
-				// Try to match by mode ID directly
-				if (hasModeValue(v.valuesByMode, filters.mode)) {
-					return true;
-				}
-				// Try using resolved targetModeId
-				if (hasModeValue(v.valuesByMode, targetModeId)) {
-					return true;
-				}
-				// Try to match by mode name through collections
-				const collection = filteredCollections.find(
-					(c: any) => c.id === v.variableCollectionId,
-				);
-				if (collection?.modes) {
-					const mode = collection.modes.find(
-						(m: any) =>
-							m.name?.toLowerCase().includes(filters.mode!.toLowerCase()) ||
-							m.modeId === filters.mode,
-					);
-					return !!mode && hasModeValue(v.valuesByMode, mode.modeId);
-				}
-			}
-			return false;
+			const m = modeFor(v);
+			return !!m && hasModeValue(v.valuesByMode, m.modeId);
 		});
 	}
 
@@ -598,42 +594,17 @@ function applyFilters(
 	if (verbosity !== "full") {
 		filteredVariables = filteredVariables.map((v: any) => {
 			const variable = { ...v };
-			// Use original collections array for lookup, not filtered, since we need mode metadata
-			// Handle both variableCollections and collections property names
-			const collections = data.variableCollections || data.collections || [];
-			const collection = collections.find(
-				(c: any) => c.id === v.variableCollectionId,
-			);
-
-			if (verbosity === "inventory") {
-				// Inventory: Remove valuesByMode entirely, add mode count
-				delete variable.valuesByMode;
-				if (collection?.modes) {
-					variable.modeCount = collection.modes.length;
-				}
-			} else if (verbosity === "summary") {
-				// Summary: Replace valuesByMode with mode names array
-				if (variable.valuesByMode && collection?.modes) {
-					variable.modeNames = collection.modes.map((m: any) => m.name);
-					variable.modeCount = collection.modes.length;
-				}
+			// The modes of a collection are stated once, on the collection. Each
+			// variable used to repeat them (modeNames, modeCount, modeMetadata),
+			// and only on some read paths.
+			if (verbosity === "inventory" || verbosity === "summary") {
 				delete variable.valuesByMode;
 			} else if (verbosity === "standard") {
-				// Standard: If mode parameter specified, filter to that mode only
-				if (targetModeId && variable.valuesByMode) {
-					const singleModeValue = variable.valuesByMode[targetModeId];
-					variable.valuesByMode = { [targetModeId]: singleModeValue };
-					variable.selectedMode = {
-						modeId: targetModeId,
-						modeName: targetModeName,
-					};
-				}
-				// If no mode specified, keep all valuesByMode but add metadata for context
-				else if (variable.valuesByMode && collection?.modes) {
-					variable.modeMetadata = collection.modes.map((m: any) => ({
-						modeId: m.modeId,
-						modeName: m.name,
-					}));
+				// A mode filter keeps that mode's value only
+				const m = modeFor(v);
+				if (m && variable.valuesByMode) {
+					variable.valuesByMode = { [m.modeId]: variable.valuesByMode[m.modeId] };
+					variable.selectedMode = { modeId: m.modeId, modeName: m.name };
 				}
 			}
 
@@ -647,7 +618,6 @@ function applyFilters(
 				name: v.name,
 				resolvedType: v.resolvedType,
 				variableCollectionId: v.variableCollectionId,
-				...(v.modeCount && { modeCount: v.modeCount }),
 			}));
 		} else if (verbosity === "summary") {
 			filteredVariables = filteredVariables.map((v: any) => ({
@@ -655,8 +625,6 @@ function applyFilters(
 				name: v.name,
 				resolvedType: v.resolvedType,
 				variableCollectionId: v.variableCollectionId,
-				...(v.modeNames && { modeNames: v.modeNames }),
-				...(v.modeCount && { modeCount: v.modeCount }),
 				...(v.definedInCollectionId && {
 					definedInCollectionId: v.definedInCollectionId,
 				}),
@@ -675,7 +643,6 @@ function applyFilters(
 				variableCollectionId: v.variableCollectionId,
 				...(v.scopes && { scopes: v.scopes }),
 				...(v.selectedMode && { selectedMode: v.selectedMode }),
-				...(v.modeMetadata && { modeMetadata: v.modeMetadata }),
 				...(v.definedInCollectionId && {
 					definedInCollectionId: v.definedInCollectionId,
 				}),
@@ -816,12 +783,19 @@ export function buildAliasMaps(
  * @param variables Array of variables to resolve
  * @param allVariablesMap Map of all variables by ID for lookup
  * @param collectionsMap Map of collections by ID for mode info
+ * @param opts.compact Write the bare value under each mode name instead of
+ *   { value, aliasTo }. Used at inventory and summary verbosity: where every
+ *   variable is an alias in every mode, the wrapper and the alias name were
+ *   most of the answer (up to 780 characters to state one value).
+ * @param opts.mode Keep only the mode this filter names in each variable's
+ *   own collection (see matchMode).
  * @returns Variables with added resolvedValuesByMode field
  */
 export function resolveVariableAliases(
 	variables: any[],
 	allVariablesMap: Map<string, any>,
 	collectionsMap: Map<string, any>,
+	opts: { compact?: boolean; mode?: string } = {},
 ): any[] {
 	// Helper to format color value to hex
 	const formatColorToHex = (color: any): string | null => {
@@ -1040,10 +1014,9 @@ export function resolveVariableAliases(
 		const collection = collectionsMap.get(collectionId);
 		const modes = collection?.modes || [];
 
-		const resolvedValuesByMode: Record<
-			string,
-			{ value: any; aliasTo?: string }
-		> = {};
+		// Per mode name: { value, aliasTo? }, or the bare value when compact
+		const resolvedValuesByMode: Record<string, any> = {};
+		const onlyMode = opts.mode ? matchMode(collection, opts.mode) : null;
 
 		// A row stripped by verbosity has no values (inventory: no type either):
 		// take them from the full variable.
@@ -1064,6 +1037,7 @@ export function resolveVariableAliases(
 		for (const mode of modes) {
 			const modeId = getModeId(mode);
 			if (!modeId) continue;
+			if (opts.mode && modeId !== onlyMode?.modeId) continue;
 
 			const rawValue = rawValueIn(modeId);
 			if (rawValue === undefined) continue;
@@ -1076,10 +1050,12 @@ export function resolveVariableAliases(
 			);
 
 			const modeName = mode.name || modeId;
-			resolvedValuesByMode[modeName] = {
-				value: resolved,
-				...(aliasChain && aliasChain.length > 0 && { aliasTo: aliasChain[0] }),
-			};
+			resolvedValuesByMode[modeName] = opts.compact
+				? resolved
+				: {
+						value: resolved,
+						...(aliasChain && aliasChain.length > 0 && { aliasTo: aliasChain[0] }),
+					};
 		}
 
 		return {
@@ -1087,6 +1063,126 @@ export function resolveVariableAliases(
 			resolvedValuesByMode,
 		};
 	});
+}
+
+type VariableVerbosity = "inventory" | "summary" | "standard" | "full";
+
+/**
+ * How resolveAliases writes its values for a call: bare values at inventory
+ * and summary verbosity, and only the asked-for mode when the call filters by
+ * one (see resolveVariableAliases).
+ */
+function aliasOptionsFor(
+	verbosity: VariableVerbosity | undefined,
+	format: string | undefined,
+	mode: string | undefined,
+): { compact: boolean; mode?: string } {
+	return {
+		compact: verbosity === "inventory" || verbosity === "summary",
+		mode: format === "filtered" ? mode : undefined,
+	};
+}
+
+/**
+ * A collection as a filtered answer states it. Its variableIds are never
+ * sent: the list is most of a collection's size and names nothing the
+ * variables beside it do not.
+ */
+function collectionRow(c: any, verbosity: VariableVerbosity): any {
+	if (verbosity === "inventory") {
+		return { id: c.id, name: c.name, modeNames: c.modes?.map((m: any) => m.name) || [] };
+	}
+	if (verbosity === "summary") return { id: c.id, name: c.name, modes: c.modes };
+	if (verbosity === "standard") {
+		return {
+			id: c.id,
+			name: c.name,
+			modes: c.modes,
+			defaultModeId: c.defaultModeId,
+			...(c.isExtension && {
+				isExtension: true,
+				parentVariableCollectionId: c.parentVariableCollectionId,
+			}),
+		};
+	}
+	const { variableIds, ...rest } = c;
+	return rest;
+}
+
+/**
+ * The `data` and `pagination` of a format:"filtered" answer built from Desktop
+ * Bridge data: filter, page, one row and one collection shape per verbosity,
+ * then the resolved values.
+ *
+ * The cached read and the fresh read each carried a copy of these steps, and
+ * the copies had drifted: modeNames and modeCount on every variable only from
+ * the cache, scopes and the collections' variableIds only when freshly read.
+ * One call returned two shapes, depending on a five-minute cache.
+ */
+export function shapeFilteredVariables(
+	source: { variables?: any[]; variableCollections?: any[] },
+	args: {
+		collection?: string;
+		namePattern?: string;
+		mode?: string;
+		verbosity?: VariableVerbosity;
+		page?: number;
+		pageSize?: number;
+		resolveAliases?: boolean;
+	},
+): { data: any; pagination: ReturnType<typeof paginateVariables>["pagination"] } {
+	const verbosity = args.verbosity || "standard";
+	const filtered = applyFilters(
+		source,
+		{ collection: args.collection, namePattern: args.namePattern, mode: args.mode },
+		verbosity,
+	);
+	// Always paged: a whole library does not fit in one answer
+	const { data, pagination } = paginateVariables(
+		filtered,
+		args.page || 1,
+		args.pageSize || 50,
+	);
+	// Only the collections this page's variables belong to
+	const collections = collectionsForPage(data.variableCollections, data.variables, {
+		collectionFilter: args.collection,
+		totalVariables: pagination.totalVariables,
+	});
+
+	// applyFilters cut each row to its verbosity; inventory is names and ids only
+	let variables: any[] =
+		verbosity === "inventory"
+			? data.variables.map((v: any) => ({
+					id: v.id,
+					name: v.name,
+					collectionId: v.variableCollectionId,
+				}))
+			: data.variables;
+
+	if (args.resolveAliases && variables.length > 0) {
+		// Targets are looked up in ALL the variables, not in what the filter and
+		// the page left in the answer
+		const { allVariablesMap, collectionsMap } = buildAliasMaps({
+			variables: source.variables,
+			collections: source.variableCollections,
+		});
+		variables = resolveVariableAliases(
+			variables,
+			allVariablesMap,
+			collectionsMap,
+			aliasOptionsFor(verbosity, "filtered", args.mode),
+		);
+	}
+
+	return {
+		data: {
+			variables,
+			variableCollections: Array.isArray(collections)
+				? collections.map((c: any) => collectionRow(c, verbosity))
+				: collections,
+		},
+		pagination,
+	};
 }
 
 /**
@@ -1453,7 +1549,7 @@ export function registerFigmaAPITools(
 					.enum(["inventory", "summary", "standard", "full"])
 					.optional()
 					.default("standard")
-					.describe("Detail per variable: inventory (names/IDs), summary (names/values), standard, full."),
+					.describe("Detail per variable: inventory (names/IDs), summary (names; values with resolveAliases), standard, full."),
 				enrich: z.boolean().optional().describe("Add resolved values, usage and dependencies."),
 				include_usage: z.boolean().optional().describe("With enrich: where each variable is used."),
 				include_dependencies: z.boolean().optional().describe("With enrich: the alias dependency graph."),
@@ -1473,7 +1569,7 @@ export function registerFigmaAPITools(
 				refreshCache: z.boolean().optional().default(false).describe("Ignore the cache and re-read from Figma."),
 				page: z.number().int().min(1).optional().describe("Page (1-based) for filtered or paginated full results."),
 				pageSize: z.number().int().min(1).max(100).optional().describe("Variables per page (default 50)."),
-				resolveAliases: z.boolean().optional().default(false).describe("Add resolvedValuesByMode with final values instead of alias references."),
+				resolveAliases: z.boolean().optional().default(false).describe("Add resolvedValuesByMode: the final value per mode, aliases followed."),
 			}),
 		},
 		async ({
@@ -1622,124 +1718,17 @@ export function registerFigmaAPITools(
 							"Generated summary from cache",
 						);
 					} else if (format === "filtered") {
-						// Apply filters with verbosity-aware valuesByMode transformation
-						responseData = applyFilters(
-							cachedData,
-							{
-								collection,
-								namePattern,
-								mode,
-							},
-							verbosity || "standard",
-						);
-
-						// ALWAYS apply pagination for filtered results to prevent 1MB limit
-						// Default to page 1, pageSize 50 if not specified
-						const paginated = paginateVariables(
-							responseData,
-							page || 1,
-							pageSize || 50,
-						);
-						responseData = paginated.data;
-						paginationInfo = paginated.pagination;
-
-						// Apply verbosity filtering to minimize payload size
-						// For filtered results, default to "inventory" for maximum size reduction
-						const effectiveVerbosity = verbosity || "inventory";
-
-						// CRITICAL FIX: Only include collections referenced by paginated variables
-						responseData.variableCollections = collectionsForPage(
-							responseData.variableCollections,
-							responseData.variables,
-							{ collectionFilter: collection, totalVariables: paginationInfo?.totalVariables },
-						);
-
-						// Filter variables to minimal needed fields
-						responseData.variables = responseData.variables.map((v: any) => {
-							if (effectiveVerbosity === "inventory") {
-								// Ultra-minimal: just names and IDs for inventory purposes
-								// If mode filter is specified, include only that mode's value
-								const result: any = {
-									id: v.id,
-									name: v.name,
-									collectionId: v.variableCollectionId,
-								};
-
-								// If mode filter specified, include just that single mode's value
-								if (mode && v.valuesByMode) {
-									// Find the mode ID from the collection
-									const collection = responseData.variableCollections.find(
-										(c: any) => c.id === v.variableCollectionId,
-									);
-									if (collection?.modes) {
-										const modeObj = collection.modes.find(
-											(m: any) =>
-												m.name?.toLowerCase().includes(mode.toLowerCase()) ||
-												m.modeId === mode,
-										);
-										if (modeObj && v.valuesByMode[modeObj.modeId]) {
-											result.value = v.valuesByMode[modeObj.modeId];
-											result.mode = modeObj.name;
-										}
-									}
-								}
-								return result;
-							}
-							if (effectiveVerbosity === "summary") {
-								return {
-									id: v.id,
-									name: v.name,
-									resolvedType: v.resolvedType,
-									valuesByMode: v.valuesByMode,
-									variableCollectionId: v.variableCollectionId,
-									// Include modeNames and modeCount added by applyFilters
-									...(v.modeNames && { modeNames: v.modeNames }),
-									...(v.modeCount && { modeCount: v.modeCount }),
-								};
-							}
-							if (effectiveVerbosity === "standard") {
-								return {
-									id: v.id,
-									name: v.name,
-									resolvedType: v.resolvedType,
-									valuesByMode: v.valuesByMode,
-									description: v.description,
-									variableCollectionId: v.variableCollectionId,
-								};
-							}
-							return v; // full
+						const shaped = shapeFilteredVariables(cachedData, {
+							collection,
+							namePattern,
+							mode,
+							verbosity,
+							page,
+							pageSize,
+							resolveAliases,
 						});
-
-						// Filter collections to remove massive variableIds arrays
-						responseData.variableCollections =
-							responseData.variableCollections.map((c: any) => {
-								if (effectiveVerbosity === "inventory") {
-									// Ultra-minimal: just ID and name, mode names only (no full mode objects)
-									return {
-										id: c.id,
-										name: c.name,
-										modeNames: c.modes?.map((m: any) => m.name) || [],
-									};
-								}
-								if (effectiveVerbosity === "summary") {
-									return {
-										id: c.id,
-										name: c.name,
-										modes: c.modes, // Keep modes for user to understand mode structure
-									};
-								}
-								if (effectiveVerbosity === "standard") {
-									return {
-										id: c.id,
-										name: c.name,
-										modes: c.modes,
-										defaultModeId: c.defaultModeId,
-									};
-								}
-								// For full, remove variableIds array to reduce size
-								const { variableIds, ...rest } = c;
-								return rest;
-							});
+						responseData = shaped.data;
+						paginationInfo = shaped.pagination;
 
 						logger.info(
 							{
@@ -1749,35 +1738,10 @@ export function registerFigmaAPITools(
 								returnedCount: responseData.variables?.length,
 								page: paginationInfo.currentPage,
 								totalPages: paginationInfo.totalPages,
-								verbosity: effectiveVerbosity,
+								verbosity,
 							},
-							"Applied filters, pagination, and verbosity filtering to cached data",
+							"Applied filters, pagination and verbosity to cached data",
 						);
-
-						// Apply alias resolution if requested
-						if (resolveAliases && responseData.variables?.length > 0) {
-							// Build maps from ALL cached variables (not just filtered) for resolution
-							const allVariablesMap = new Map<string, any>();
-							const collectionsMap = new Map<string, any>();
-
-							for (const v of cachedData.variables || []) {
-								allVariablesMap.set(v.id, v);
-							}
-							for (const c of cachedData.variableCollections || []) {
-								collectionsMap.set(c.id, c);
-							}
-
-							responseData.variables = resolveVariableAliases(
-								responseData.variables,
-								allVariablesMap,
-								collectionsMap,
-							);
-
-							logger.info(
-								{ fileKey, resolvedCount: responseData.variables.length },
-								"Applied alias resolution to filtered variables",
-							);
-						}
 					} else {
 						// format === 'full'. Honor explicit paging (#98) — it used to be
 						// silently ignored here, returning everything with no
@@ -1840,6 +1804,7 @@ export function registerFigmaAPITools(
 							responseData.variables,
 							allVariablesMap,
 							collectionsMap,
+							aliasOptionsFor(verbosity, format, mode),
 						);
 
 						logger.info(
@@ -2167,10 +2132,12 @@ export function registerFigmaAPITools(
 							// in what the filter, verbosity and page left in the response.
 							const { allVariablesMap, collectionsMap } = aliasMaps;
 
+							const aliasOptions = aliasOptionsFor(verbosity, format, mode);
 							localFormatted.variables = resolveVariableAliases(
 								localFormatted.variables,
 								allVariablesMap,
 								collectionsMap,
+								aliasOptions,
 							);
 
 							if (publishedFormatted?.variables) {
@@ -2178,6 +2145,7 @@ export function registerFigmaAPITools(
 									publishedFormatted.variables,
 									allVariablesMap,
 									collectionsMap,
+									aliasOptions,
 								);
 							}
 
@@ -2416,96 +2384,26 @@ export function registerFigmaAPITools(
 									"Generated summary from fetched data",
 								);
 							} else if (format === "filtered") {
-								// Apply filters with verbosity-aware valuesByMode transformation
-								responseData = applyFilters(
-									dataForCache,
-									{
-										collection,
-										namePattern,
-										mode,
-									},
-									verbosity || "standard",
-								);
+								const shaped = shapeFilteredVariables(dataForCache, {
+									collection,
+									namePattern,
+									mode,
+									verbosity,
+									page,
+									pageSize,
+									resolveAliases,
+								});
+								responseData = shaped.data as any;
+								paginationInfo = shaped.pagination;
 								logger.info(
 									{
 										fileKey,
 										originalCount: dataForCache.variables?.length,
-										filteredCount: responseData.variables?.length,
+										filteredCount: paginationInfo.totalVariables,
+										returnedCount: (responseData as any).variables?.length,
 									},
-									"Applied filters to fetched data",
+									"Applied filters, pagination and verbosity to fetched data",
 								);
-
-								// Apply pagination (CRITICAL - was missing!)
-								const paginated = paginateVariables(
-									responseData,
-									page || 1,
-									pageSize || 50,
-								);
-								responseData = paginated.data;
-								paginationInfo = paginated.pagination;
-
-								// Apply verbosity filtering (CRITICAL - was missing!)
-								const effectiveVerbosity = verbosity || "inventory";
-
-								// Only include collections referenced by paginated variables
-								responseData.variableCollections = collectionsForPage(
-									responseData.variableCollections,
-									responseData.variables,
-									{ collectionFilter: collection, totalVariables: paginationInfo?.totalVariables },
-								);
-
-								// Filter variables by verbosity
-								responseData.variables = responseData.variables.map(
-									(v: any) => {
-										if (effectiveVerbosity === "inventory") {
-											return {
-												id: v.id,
-												name: v.name,
-												collectionId: v.variableCollectionId,
-											};
-										}
-										if (effectiveVerbosity === "summary") {
-											return {
-												id: v.id,
-												name: v.name,
-												resolvedType: v.resolvedType,
-												valuesByMode: v.valuesByMode,
-												variableCollectionId: v.variableCollectionId,
-												...(v.definedInCollectionId && {
-													definedInCollectionId: v.definedInCollectionId,
-												}),
-												...(v.overriddenModeIds && {
-													overriddenModeIds: v.overriddenModeIds,
-												}),
-												...(v.extendedCollectionOverrides && {
-													extendedCollectionOverrides:
-														v.extendedCollectionOverrides,
-												}),
-											};
-										}
-										return v; // standard/full
-									},
-								);
-
-								// Filter collections by verbosity
-								responseData.variableCollections =
-									responseData.variableCollections.map((c: any) => {
-										if (effectiveVerbosity === "inventory") {
-											return {
-												id: c.id,
-												name: c.name,
-												modeNames: c.modes?.map((m: any) => m.name) || [],
-											};
-										}
-										if (effectiveVerbosity === "summary") {
-											return {
-												id: c.id,
-												name: c.name,
-												modes: c.modes,
-											};
-										}
-										return c; // standard/full
-									});
 							} else {
 								// format === 'full' — honor explicit paging (#98)
 								if (page !== undefined || pageSize !== undefined) {
@@ -2545,8 +2443,12 @@ export function registerFigmaAPITools(
 								}
 							}
 
-							// Apply alias resolution if requested
-							if (resolveAliases && responseData.variables?.length > 0) {
+							// Apply alias resolution if requested (the filtered format did it above)
+							if (
+								resolveAliases &&
+								format !== "filtered" &&
+								responseData.variables?.length > 0
+							) {
 								// Build maps from ALL variables for resolution
 								const allVariablesMap = new Map<string, any>();
 								const collectionsMap = new Map<string, any>();
@@ -2562,6 +2464,7 @@ export function registerFigmaAPITools(
 									responseData.variables,
 									allVariablesMap,
 									collectionsMap,
+									aliasOptionsFor(verbosity, format, mode),
 								);
 
 								logger.info(
@@ -2761,6 +2664,7 @@ export function registerFigmaAPITools(
 									localFormatted.variables,
 									aliasMaps.allVariablesMap,
 									aliasMaps.collectionsMap,
+									aliasOptionsFor(verbosity, format, mode),
 								);
 							}
 
