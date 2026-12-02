@@ -15,6 +15,8 @@ export interface ColorToken {
 	variableId?: string;
 	description?: string;
 	scopes?: string[];  // e.g., ["FRAME_FILL", "TEXT_FILL"]
+	/** Set when the variable's name is used in several collections: `name` is then "Collection/name". */
+	collection?: string;
 }
 
 export interface SpacingToken {
@@ -22,6 +24,8 @@ export interface SpacingToken {
 	value: number;  // Pixel value
 	variableId?: string;
 	description?: string;
+	/** Set when the variable's name is used in several collections: `name` is then "Collection/name". */
+	collection?: string;
 }
 
 export interface TypographyToken {
@@ -176,6 +180,7 @@ export interface DesignSystemManifest {
 			type: string;
 			value: any;
 			variableId?: string;
+			collection?: string;
 		}>;
 	};
 
@@ -328,6 +333,56 @@ export function unwrapBridgeVariables(raw: any): { variables: any[]; variableCol
 	const data = raw?.result?.variables ? raw.result : raw?.data?.variables ? raw.data : raw;
 	if (!data || data.success === false || !Array.isArray(data.variables)) return null;
 	return { variables: data.variables, variableCollections: data.variableCollections || [] };
+}
+
+/**
+ * Add the file's variables to the manifest as tokens, with their default-mode
+ * values. Both design-system loaders use this.
+ *
+ * Tokens are keyed by variable name. A name used in more than one collection
+ * (a library can hold "semantic/color/background/weak" in two) is keyed and
+ * named "Collection/name", the form figma_bind_tokens takes: under the bare
+ * name the later variable overwrote the earlier one, so one value came back
+ * for two tokens and the counts ran low.
+ */
+export function addVariablesToManifest(
+	manifest: DesignSystemManifest,
+	variablesData: { variables?: any[]; variableCollections?: any[] } | null | undefined,
+): void {
+	if (!variablesData) return;
+	for (const collection of variablesData.variableCollections || []) {
+		manifest.collections.push({
+			id: collection.id,
+			name: collection.name,
+			modes: (collection.modes || []).map((m: any) => ({ modeId: m.modeId, name: m.name })),
+			defaultModeId: collection.defaultModeId,
+		});
+	}
+	const variables = variablesData.variables || [];
+	const collectionOf = new Map(manifest.collections.map((c) => [c.id, c]));
+	const uses = new Map<string, number>();
+	for (const v of variables) uses.set(v.name, (uses.get(v.name) ?? 0) + 1);
+	const taken = new Set<string>();
+	const colorHex = makeFigmaColorResolver(variables, manifest.collections);
+	for (const variable of variables) {
+		const collection = collectionOf.get(variable.variableCollectionId);
+		const repeated = (uses.get(variable.name) ?? 0) > 1 && !!collection;
+		let tokenName: string = repeated ? `${collection!.name}/${variable.name}` : variable.name;
+		// Two collections with one name, or no collection to name: the id tells them apart.
+		if (taken.has(tokenName)) tokenName = `${tokenName} (${variable.id})`;
+		taken.add(tokenName);
+		const where = repeated ? { collection: collection!.name } : {};
+		const defaultValue = collection?.defaultModeId ? variable.valuesByMode?.[collection.defaultModeId] : undefined;
+
+		if (variable.resolvedType === 'COLOR') {
+			manifest.tokens.colors[tokenName] = { name: tokenName, value: colorHex(defaultValue), variableId: variable.id, scopes: variable.scopes, ...where };
+		} else if ((variable.resolvedType === 'FLOAT' || variable.resolvedType === 'STRING') && isTypographyVariable(variable)) {
+			// A font size or weight is a typography token, not spacing.
+			manifest.tokens.other[tokenName] = { name: tokenName, type: 'typography', value: defaultValue, variableId: variable.id, ...where };
+		} else if (variable.resolvedType === 'FLOAT') {
+			manifest.tokens.spacing[tokenName] = { name: tokenName, value: typeof defaultValue === 'number' ? defaultValue : 0, variableId: variable.id, ...where };
+		}
+	}
 }
 
 /**
@@ -624,11 +679,12 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 	effects: { count: number };
 	collections: string[];
 } {
-	// Group colors by prefix (e.g., "primary/500" -> "primary")
+	// Group colors by prefix (e.g., "primary/500" -> "primary"). A name stored as
+	// "Collection/name" is grouped by the variable's own path.
 	const colorGroups = new Set<string>();
-	for (const name of Object.keys(manifest.tokens.colors)) {
-		const group = name.split('/')[0];
-		colorGroups.add(group);
+	for (const [name, token] of Object.entries(manifest.tokens.colors)) {
+		const own = token.collection && name.startsWith(`${token.collection}/`) ? name.slice(token.collection.length + 1) : name;
+		colorGroups.add(own.split('/')[0]);
 	}
 
 	// Typography = the file's text styles plus the variables that drive type
@@ -706,9 +762,11 @@ export function addStyleTokens(
 	manifest: DesignSystemManifest,
 	styles: { text?: Array<{ id?: string; name: string; fontFamily?: string | null; fontStyle?: string | null; fontSize?: number | null }>; effect?: Array<{ id?: string; name: string; effects?: Array<{ type: string }> }> } | null | undefined,
 ): void {
+	// Two styles can share a name; the second would overwrite the first, so it is keyed with its id.
+	const keyFor = (bucket: Record<string, unknown>, s: { id?: string; name: string }) => (s.name in bucket && s.id ? `${s.name} (${s.id})` : s.name);
 	for (const s of styles?.text ?? []) {
 		if (!s || typeof s.name !== 'string') continue;
-		manifest.tokens.typography[s.name] = {
+		manifest.tokens.typography[keyFor(manifest.tokens.typography, s)] = {
 			name: s.name,
 			fontFamily: s.fontFamily ?? '',
 			fontSize: typeof s.fontSize === 'number' ? s.fontSize : 0,
@@ -719,7 +777,7 @@ export function addStyleTokens(
 	for (const s of styles?.effect ?? []) {
 		if (!s || typeof s.name !== 'string') continue;
 		const first = s.effects?.[0]?.type;
-		manifest.tokens.effects[s.name] = {
+		manifest.tokens.effects[keyFor(manifest.tokens.effects, s)] = {
 			name: s.name,
 			type: (first === 'INNER_SHADOW' || first === 'LAYER_BLUR' || first === 'BACKGROUND_BLUR' ? first : 'DROP_SHADOW') as EffectToken['type'],
 			effects: (s.effects ?? []).map((e) => ({ type: e.type })),

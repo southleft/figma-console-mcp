@@ -14,6 +14,7 @@ import { SANDBOX_REJECTED_SOURCE } from "../src/core/html-import/sandbox-source"
 import {
 	LOCAL_STYLES_SCRIPT,
 	addStyleTokens,
+	addVariablesToManifest,
 	buildDesignSystemSummary,
 	createEmptyManifest,
 	finalizeManifestSummary,
@@ -185,7 +186,86 @@ describe("src/local.ts wiring", () => {
 	it("loads styles and classifies typography variables in both manifest builders", () => {
 		expect(src).not.toMatch(/typographyScale: \[\]/);
 		expect((src.match(/await loadStyleTokens\(connector, manifest\)/g) || []).length).toBe(2);
-		expect((src.match(/isTypographyVariable\(variable\)/g) || []).length).toBe(2);
+		// The classification is in addVariablesToManifest, which both builders call.
+		expect((src.match(/addVariablesToManifest\(manifest, /g) || []).length).toBe(2);
 		expect((src.match(/finalizeManifestSummary\(manifest\)/g) || []).length).toBe(2);
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, {
+			variableCollections: [{ id: "C", name: "Type", defaultModeId: "m", modes: [{ modeId: "m", name: "Default" }] }],
+			variables: [{ id: "V:1", name: "size/md", resolvedType: "FLOAT", variableCollectionId: "C", valuesByMode: { m: 16 }, scopes: ["FONT_SIZE"] }],
+		});
+		expect(m.tokens.other["size/md"]).toEqual({ name: "size/md", type: "typography", value: 16, variableId: "V:1" });
+		expect(m.tokens.spacing).toEqual({});
+	});
+});
+
+/**
+ * One variable name in two collections (a library with "semantic/color/background/weak"
+ * in both its colour-scheme and its contrast collection). The token maps were keyed
+ * by name, so the second overwrote the first: one value for two tokens, counts one short.
+ */
+describe("variables that share a name across collections", () => {
+	const rgb = (r: number, g: number, b: number) => ({ r, g, b, a: 1 });
+	const data = () => ({
+		variableCollections: [
+			{ id: "C:scheme", name: "Color Scheme", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }, { modeId: "m2", name: "Dark" }] },
+			{ id: "C:contrast", name: "Contrast", defaultModeId: "k1", modes: [{ modeId: "k1", name: "Default" }] },
+			{ id: "C:space", name: "Spacing", defaultModeId: "s1", modes: [{ modeId: "s1", name: "Default" }] },
+			{ id: "C:radius", name: "Radius", defaultModeId: "r1", modes: [{ modeId: "r1", name: "Default" }] },
+		],
+		variables: [
+			{ id: "V:1", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "C:scheme", valuesByMode: { m1: rgb(1, 1, 1), m2: rgb(0, 0, 0) }, scopes: ["FRAME_FILL"] },
+			{ id: "V:2", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "C:contrast", valuesByMode: { k1: rgb(1, 0, 0) }, scopes: ["FRAME_FILL"] },
+			{ id: "V:3", name: "semantic/color/border", resolvedType: "COLOR", variableCollectionId: "C:scheme", valuesByMode: { m1: rgb(0, 0, 1), m2: rgb(0, 0, 1) } },
+			{ id: "V:4", name: "Primitive/2x", resolvedType: "FLOAT", variableCollectionId: "C:space", valuesByMode: { s1: 8 }, scopes: ["GAP"] },
+			{ id: "V:5", name: "Primitive/2x", resolvedType: "FLOAT", variableCollectionId: "C:radius", valuesByMode: { r1: 4 }, scopes: ["GAP"] },
+		],
+	});
+
+	it("keeps both, named Collection/name; a name used once stays as it is", () => {
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, data());
+		expect(Object.keys(m.tokens.colors)).toEqual(["Color Scheme/semantic/color/background/weak", "Contrast/semantic/color/background/weak", "semantic/color/border"]);
+		expect(m.tokens.colors["Color Scheme/semantic/color/background/weak"]).toMatchObject({ value: "#FFFFFF", variableId: "V:1", collection: "Color Scheme" });
+		expect(m.tokens.colors["Contrast/semantic/color/background/weak"]).toMatchObject({ value: "#FF0000", variableId: "V:2", collection: "Contrast" });
+		expect(m.tokens.colors["semantic/color/border"].collection).toBeUndefined();
+		expect(m.tokens.spacing["Spacing/Primitive/2x"]).toMatchObject({ value: 8, variableId: "V:4" });
+		expect(m.tokens.spacing["Radius/Primitive/2x"]).toMatchObject({ value: 4, variableId: "V:5" });
+		const t = getTokenSummary(m);
+		expect(t.colors).toEqual({ count: 3, groups: ["semantic"] });
+		expect(t.spacing.count).toBe(2);
+		expect(m.collections.map((c) => c.name)).toEqual(["Color Scheme", "Contrast", "Spacing", "Radius"]);
+	});
+
+	it("tells apart two variables when their collections share a name too", () => {
+		const d = data();
+		d.variableCollections[1].name = "Color Scheme";
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, d);
+		expect(Object.keys(m.tokens.colors)).toEqual(["Color Scheme/semantic/color/background/weak", "Color Scheme/semantic/color/background/weak (V:2)", "semantic/color/border"]);
+	});
+
+	it("keeps two styles that share a name", () => {
+		const m = createEmptyManifest("FILE");
+		addStyleTokens(m, {
+			text: [
+				{ id: "S:1,", name: "Body", fontFamily: "Inter", fontSize: 14 },
+				{ id: "S:2,", name: "Body", fontFamily: "Inter", fontSize: 16 },
+			],
+			effect: [
+				{ id: "E:1,", name: "Shadow", effects: [{ type: "DROP_SHADOW" }] },
+				{ id: "E:2,", name: "Shadow", effects: [{ type: "INNER_SHADOW" }] },
+			],
+		});
+		expect(Object.keys(m.tokens.typography)).toEqual(["Body", "Body (S:2,)"]);
+		expect(m.tokens.typography["Body (S:2,)"]).toMatchObject({ name: "Body", fontSize: 16, styleId: "S:2," });
+		expect(Object.keys(m.tokens.effects)).toEqual(["Shadow", "Shadow (E:2,)"]);
+		expect(getTokenSummary(m).typography.textStyles).toBe(2);
+	});
+
+	it("is what both loaders in src/local.ts use", () => {
+		const src = readFileSync(join(__dirname, "..", "src", "local.ts"), "utf-8");
+		expect((src.match(/addVariablesToManifest\(manifest, unwrapBridgeVariables\(await connector\.getVariables\(fileKey\)\)\)/g) || []).length).toBe(2);
+		expect(src).not.toMatch(/manifest\.tokens\.(colors|spacing|other)\[/);
 	});
 });

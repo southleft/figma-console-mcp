@@ -2096,9 +2096,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			const {
 				DesignSystemManifestCache,
 				createEmptyManifest,
-				makeFigmaColorResolver,
 				unwrapBridgeVariables,
-				isTypographyVariable,
+				addVariablesToManifest,
 				loadStyleTokens,
 				finalizeManifestSummary,
 				addComponentsToManifest,
@@ -2127,60 +2126,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 			// Get variables (tokens)
 			try {
-				const variablesData = unwrapBridgeVariables(await connector.getVariables(fileKey));
-				if (variablesData) {
-					for (const collection of variablesData.variableCollections || []) {
-						manifest.collections.push({
-							id: collection.id,
-							name: collection.name,
-							modes: collection.modes.map((m: any) => ({
-								modeId: m.modeId,
-								name: m.name,
-							})),
-							defaultModeId: collection.defaultModeId,
-						});
-					}
-					const colorHex = makeFigmaColorResolver(
-						variablesData.variables || [],
-						manifest.collections,
-					);
-					for (const variable of variablesData.variables || []) {
-						const tokenName = variable.name;
-						const defaultModeId = manifest.collections.find(
-							(c: any) => c.id === variable.variableCollectionId,
-						)?.defaultModeId;
-						const defaultValue = defaultModeId
-							? variable.valuesByMode?.[defaultModeId]
-							: undefined;
-
-						if (variable.resolvedType === "COLOR") {
-							manifest.tokens.colors[tokenName] = {
-								name: tokenName,
-								value: colorHex(defaultValue),
-								variableId: variable.id,
-								scopes: variable.scopes,
-							};
-						} else if (
-							(variable.resolvedType === "FLOAT" ||
-								variable.resolvedType === "STRING") &&
-							isTypographyVariable(variable)
-						) {
-							// A font size or weight is a typography token, not spacing.
-							manifest.tokens.other[tokenName] = {
-								name: tokenName,
-								type: "typography",
-								value: defaultValue,
-								variableId: variable.id,
-							};
-						} else if (variable.resolvedType === "FLOAT") {
-							manifest.tokens.spacing[tokenName] = {
-								name: tokenName,
-								value: typeof defaultValue === "number" ? defaultValue : 0,
-								variableId: variable.id,
-							};
-						}
-					}
-				}
+				addVariablesToManifest(manifest, unwrapBridgeVariables(await connector.getVariables(fileKey)));
 			} catch (error) {
 				logger.warn({ error }, "Could not fetch variables during auto-load");
 			}
@@ -2269,9 +2215,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					const {
 						DesignSystemManifestCache,
 						createEmptyManifest,
-						makeFigmaColorResolver,
 						unwrapBridgeVariables,
-						isTypographyVariable,
+						addVariablesToManifest,
 						loadStyleTokens,
 						finalizeManifestSummary,
 						buildDesignSystemSummary,
@@ -2340,61 +2285,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 					// Get variables (tokens)
 					try {
-						const variablesData = unwrapBridgeVariables(await connector.getVariables(fileKey));
-						if (variablesData) {
-							for (const collection of variablesData.variableCollections ||
-								[]) {
-								manifest.collections.push({
-									id: collection.id,
-									name: collection.name,
-									modes: collection.modes.map((m: any) => ({
-										modeId: m.modeId,
-										name: m.name,
-									})),
-									defaultModeId: collection.defaultModeId,
-								});
-							}
-							const colorHex = makeFigmaColorResolver(
-								variablesData.variables || [],
-								manifest.collections,
-							);
-							for (const variable of variablesData.variables || []) {
-								const tokenName = variable.name;
-								const defaultModeId = manifest.collections.find(
-									(c) => c.id === variable.variableCollectionId,
-								)?.defaultModeId;
-								const defaultValue = defaultModeId
-									? variable.valuesByMode?.[defaultModeId]
-									: undefined;
-
-								if (variable.resolvedType === "COLOR") {
-									manifest.tokens.colors[tokenName] = {
-										name: tokenName,
-										value: colorHex(defaultValue),
-										variableId: variable.id,
-										scopes: variable.scopes,
-									};
-								} else if (
-									(variable.resolvedType === "FLOAT" ||
-										variable.resolvedType === "STRING") &&
-									isTypographyVariable(variable)
-								) {
-									// A font size or weight is a typography token, not spacing.
-									manifest.tokens.other[tokenName] = {
-										name: tokenName,
-										type: "typography",
-										value: defaultValue,
-										variableId: variable.id,
-									};
-								} else if (variable.resolvedType === "FLOAT") {
-									manifest.tokens.spacing[tokenName] = {
-										name: tokenName,
-										value: typeof defaultValue === "number" ? defaultValue : 0,
-										variableId: variable.id,
-									};
-								}
-							}
-						}
+						addVariablesToManifest(manifest, unwrapBridgeVariables(await connector.getVariables(fileKey)));
 					} catch (error) {
 						logger.warn({ error }, "Could not fetch variables");
 					}

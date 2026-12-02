@@ -70,16 +70,23 @@ function findVar(ref) {
 const results = [];
 // A text style resets the font fields it defines, so apply it BEFORE any
 // field bindings — otherwise it would silently undo them.
+// Two styles can carry one name; the first used to be applied silently.
 async function findStyle(kind, ref) {
   const list = kind === "text" ? await figma.getLocalTextStylesAsync() : await figma.getLocalEffectStylesAsync();
-  return list.find(s => s.id === ref || s.name === ref || s.key === ref) || list.find(s => norm(s.name) === norm(ref)) || null;
+  const byId = list.find(s => s.id === ref || s.key === ref);
+  if (byId) return byId;
+  let hits = list.filter(s => s.name === ref);
+  if (hits.length === 0) hits = list.filter(s => norm(s.name) === norm(ref));
+  return hits.length > 1 ? { several: hits.slice(0, 5).map(s => s.id) } : hits[0] || null;
 }
+const SEVERAL = " styles have this name — use the style id.";
 const TEXT_STYLE = ${JSON.stringify(args.textStyle ?? null)};
 if (TEXT_STYLE) {
   if (node.type !== "TEXT") results.push({ field: "textStyle", ok: false, error: "Only text nodes take a text style." });
   else {
     const s = await findStyle("text", TEXT_STYLE);
     if (!s) results.push({ field: "textStyle", ok: false, token: TEXT_STYLE, error: "No local text style with this name or id.", options: (await figma.getLocalTextStylesAsync()).filter(x => String(TEXT_STYLE).toLowerCase().split(/[^a-z0-9]+/).some(w => w && x.name.toLowerCase().includes(w))).slice(0, 5).map(x => x.name) });
+    else if (s.several) results.push({ field: "textStyle", ok: false, token: TEXT_STYLE, error: "Several text" + SEVERAL, options: s.several });
     else { await figma.loadFontAsync(s.fontName); await node.setTextStyleIdAsync(s.id); results.push({ field: "textStyle", ok: true, token: s.name }); }
   }
 }
@@ -112,6 +119,7 @@ const EFFECT_STYLE = ${JSON.stringify(args.effectStyle ?? null)};
 if (EFFECT_STYLE) {
   const s = await findStyle("effect", EFFECT_STYLE);
   if (!s) results.push({ field: "effectStyle", ok: false, token: EFFECT_STYLE, error: "No local effect style with this name or id." });
+  else if (s.several) results.push({ field: "effectStyle", ok: false, token: EFFECT_STYLE, error: "Several effect" + SEVERAL, options: s.several });
   else if (!("setEffectStyleIdAsync" in node)) results.push({ field: "effectStyle", ok: false, error: "This node can't take an effect style." });
   else { await node.setEffectStyleIdAsync(s.id); results.push({ field: "effectStyle", ok: true, token: s.name }); }
 }
