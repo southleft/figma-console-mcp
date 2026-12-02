@@ -676,14 +676,14 @@ Generate with the design system, and never invent. These tools keep an agent to 
 Run before building. Pass the UI a request needs in plain words; each item comes back as:
 
 - **matched**: build with this component (key and nodeId included)
-- **possible**: something might fit; a person decides
+- **possible**: something might fit; the agent checks the candidates and a person settles a real tie
 - **gap**: the system has nothing for it
 
 Matching is deterministic: component names, variant values, descriptions, and a table of UI synonyms (button/CTA, select/dropdown, modal/dialog, standfirst/dek, caption/text, keyboard shortcut/kbd…). Archived, deprecated and private (`_`, `.`) components are never offered.
 
 A need is read as *what it's for* + *what it is*. In `"invite button"`, `"product name heading"` or `"storage progress bar"`, only the words that name a kind of UI (a synonym-table word or a word from the library's own component names) decide the match; the others describe content and don't count against it. `component.matchedOn` shows the words a match rests on, and `alsoConsider` names close alternatives (`"three-way toggle"` matches `Toggle` and lists `Toggle Group`). A second UI word that qualifies the kind (`"date input"`, `"icon button"`) keeps the item `possible`. Words after `with` (`"card with footer"`) are parts: check those with `parts`.
 
-Two wider readings are only ever offered as `possible`, marked with `via`: `text-content` for text that has no component of its own in most systems (a statistic, a quote, a product name) lists the library's text components, and `broader-concept` lists a general component for a missing specific one (a text input for a search field). When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise the result tells the agent to stop and report the gaps.
+Two wider readings are only ever offered as `possible`, marked with `via`: `text-content` for text that has no component of its own in most systems (a statistic, a quote, a product name) lists the library's text components, and `broader-concept` lists a general component for a missing specific one (a text input for a search field). When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise each item's `action` says what the agent does.
 
 ```javascript
 figma_resolve_components({
@@ -692,7 +692,15 @@ figma_resolve_components({
 })
 ```
 
-Each item carries an `action`: `build-with-component`, `placeholder`, `skip`, or `ask-user`. If anything is still `ask-user`, the result includes an instruction to stop before building.
+Each item carries an `action`:
+
+| action | Meaning |
+|---|---|
+| `build-with-component` | Matched: build with `component`. |
+| `build-with-candidate` | A wider reading (`via`): no component is named for the need, so build with the listed candidate that fits and say which. |
+| `ask-user` | An unclear match or a real tie. The result's `ai_instruction` says to check the candidates, use one that clearly fits, and otherwise ask. `fallbackNote` is the gap note to place when nobody can be asked. |
+| `placeholder` | A gap (or an unclear match with `onUnclear: "placeholder"`): place the `GAP: …` note. |
+| `skip` | The person said to leave it out. |
 
 With `parts`, each part of a matched component comes back `present`, `unverified` (it may fit a slot or swap, named in `foundIn`, or the component could not be read in full) or `missing`. A missing part gets a `GAP: … — part` note in `missingParts`, unless the part is a component of its own: `"links"` on a navigation bar comes back with `separateComponent` (Link, with the key and node id to instantiate) and no note. When the matched component has none of the parts, the `alsoConsider` components are checked as well and `alsoConsiderHas` says which of them has which parts.
 

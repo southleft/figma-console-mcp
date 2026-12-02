@@ -246,13 +246,19 @@ async function loadCatalog(
 	return { catalog, sources, variantKeys };
 }
 
+/** The gap note for a need nothing clearly matches: it names the closest components. */
+function unclearNote(it: NeedResolution): string {
+	const closest = it.candidates.filter((c) => c.score >= POSSIBLE_THRESHOLD).slice(0, 3).map((c) => `"${c.name}"`);
+	return `${it.need}: no clear match in the design system (closest: ${closest.join(", ")}). This is where it would go.`;
+}
+
 /** What to instantiate for a component: a set's default variant, else the component itself. */
 function instantiable(c: Candidate): { name: string; key: string; nodeId?: string } {
 	const target = c.defaultVariant ?? c;
 	return { name: c.name, key: target.key, ...(target.nodeId ? { nodeId: target.nodeId } : {}) };
 }
 
-const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (a person confirms), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
+const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (candidates to check; a person settles a real tie), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
 
 const AUDIT_DESCRIPTION = `Check a built frame against the design system: hand-built look-alikes of components and new components (errors), hand-drawn vectors, values not bound to variables or styles, instance style overrides, and GAP notes (must explain themselves; a note for a component the system has is an error). Returns componentCoverage, tokenCoverage, a 0–100 score and pass/fail (minScore default 90; any error fails). libraryFileKeys also fails instances from other libraries.`;
 
@@ -290,7 +296,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 				onUnclear: z
 					.enum(["ask", "placeholder"])
 					.optional()
-					.describe('"ask" (default) stops on unclear matches; "placeholder" marks them with a GAP note naming the candidates.'),
+					.describe('"ask" (default) leaves unclear matches as questions; "placeholder" marks them with a GAP note naming the candidates.'),
 				fileKey: z.string().optional().describe("Read local components from this open file instead of the active one."),
 			}),
 		},
@@ -398,7 +404,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 									note:
 										it.via === "text-content"
 											? "No component is named for this. It's text content, so the system's text components are offered: build it with one if it fits."
-											: "No component is named for this. These are the nearest general components.",
+											: "No component is named for this. These are the nearest general components: build it with one if it fits.",
 								}
 							: {}),
 					};
@@ -414,18 +420,24 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					} else if (d?.decision === "stop") {
 						base.action = "skip";
 						base.decidedBy = "user";
+					} else if (it.via) {
+						// Nothing is named for it, but the nearest components are known (text
+						// components for text content, a general component for a specific one):
+						// the agent builds with the one that fits. Not a question, and not a gap,
+						// so onUnclear doesn't turn it into a note.
+						base.action = "build-with-candidate";
 					} else if (it.status === "gap" || args.onUnclear === "placeholder") {
 						// Nobody chose otherwise: a missing piece is marked in place, never filled in.
 						base.action = "placeholder";
 						base.placeholderName = `${GAP_PREFIX} ${it.need}`;
 						base.decidedBy = it.status === "gap" ? "default" : "onUnclear";
-					} else base.action = "ask-user";
+					} else {
+						// A real question. When nobody can answer it, this is the note to place.
+						base.action = "ask-user";
+						base.fallbackNote = { name: `${GAP_PREFIX} ${it.need}`, note: unclearNote(it) };
+					}
 					if (base.action === "placeholder") {
-						const cands = it.candidates.filter((c) => c.score >= POSSIBLE_THRESHOLD).slice(0, 3).map((c) => `"${c.name}"`);
-						base.placeholderNote =
-							it.status === "gap"
-								? `${it.need}: the design system has no component for this. This is where it would go.`
-								: `${it.need}: no clear match in the design system (closest: ${cands.join(", ")}). This is where it would go.`;
+						base.placeholderNote = it.status === "gap" ? `${it.need}: the design system has no component for this. This is where it would go.` : unclearNote(it);
 					}
 					return base;
 				});
@@ -511,7 +523,10 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					items: out,
 					rules: [
 						"A match rests on the words in component.matchedOn; the need's other words were read as describing its content. If they name a different kind of control, treat the item as unclear. alsoConsider lists close alternatives.",
-						"Build ONLY items whose action is build-with-component, using that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
+						"Build items whose action is build-with-component with that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
+						...(out.some((o) => o.action === "build-with-candidate")
+							? ["For action build-with-candidate, no component is named for the need and candidates lists the nearest ones (note says why): build with the one that fits, the same way, and say which and why."]
+							: []),
 						`For action placeholder, put one plain frame named exactly placeholderName IN THE SPOT where the missing element belongs (same parent, same position and roughly its size), holding one text layer: placeholderNote plus what it would contain for this request. No styling that imitates a real component.`,
 						`For missingParts on a built component, place each part's gap note directly next to that instance (wrap both in a layout frame named by role, e.g. "Article 1"), where the part would sit. Don't hand-build the part on top of the instance.`,
 						...(out.some((o: any) => (o.parts ?? []).some((c: PartCheck) => c.separateComponent))
@@ -534,7 +549,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						: {}),
 					...(awaitingUser.length
 						? {
-								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, use it and say which and why. Ask the user only about items where several fit equally or none clearly does (list the candidates). Never hand-build them, and don't leave a gap note for something a candidate can do.`,
+								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, build with it and say which and why. Where several fit equally or none clearly does, ask the user (list the candidates); if nobody can be asked, put the item's fallbackNote there as a gap note. Never hand-build them, and don't leave a gap note for something a candidate can do.`,
 							}
 						: {}),
 				});

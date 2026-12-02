@@ -52,7 +52,8 @@ Each item comes back with `status` (`matched` | `possible` | `gap`) and an `acti
 | `build-with-component` | Instantiate exactly that `component` (its key and nodeId). If it has `missingParts`, add a gap note for each part next to the instance (step 5). |
 | `placeholder` | The system lacks it. Put a gap note named `placeholderName` in the spot where it belongs (step 5). |
 | `skip` | The person said to leave it out. Build nothing. |
-| `ask-user` | An unclear match. **Stop** (step 4). |
+| `build-with-candidate` | No component is named for it, and `candidates` lists the nearest ones (text components for text content, a general component for a missing specific one). Build with the one that fits and say which and why. |
+| `ask-user` | An unclear match. Settle it before building (step 4). |
 
 A part with status `unverified` could not be confirmed: it may fit a slot or swap the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it with `figma_get_component_details` before relying on it. A part with `separateComponent` is built with that component, in the slot or beside the instance, and gets no gap note.
 
@@ -60,13 +61,13 @@ Follow the result's `rules` array. If the tool returns an `error` saying no comp
 
 ## 4. Settle unclear matches: check first, ask only when it's a real toss-up
 
-Missing items don't need a decision: they become gap notes. Unclear matches (`possible`) need one, but most can be settled by looking. A gap note for something the system can do is a defect, just as much as a fake is.
+Missing items don't need a decision: they become gap notes. Unclear matches (`ask-user`) need one, but most can be settled by looking. A gap note for something the system can do is a defect, just as much as a fake is.
 
-For each `possible` item, look at its top candidates with `figma_get_component_details` (inspect toolset): description, properties, variants, slots.
+For each `ask-user` item, look at its top candidates with `figma_get_component_details` (inspect toolset): description, properties, variants, slots.
 - **One candidate clearly fits** the need and its purpose. For example, a general Card for a stat card or an article preview (its slots or properties hold the content), or Input or Input Stepper for a quantity field. Use it, and say in your report which component you chose and why.
 - **Two or more fit equally well, or none clearly does:** that's the person's call. A component made for something else is not a fit, e.g. a Badge as a stat card, or a single "Pagination Item" as pagination.
 
-If any item is still unsettled (or `ask-user`), build nothing yet and ask:
+If any item is still unsettled, build nothing yet and ask:
 
 ```
 Before I build, these have more than one possible component:
@@ -75,7 +76,7 @@ Before I build, these have more than one possible component:
 For each one: use a candidate, mark it with a gap note, or leave it out?
 ```
 
-Wait for the answer, then re-run `figma_resolve_components` (the decisions come back as actions). If the person has already said to mark anything still unclear with a note, pass `onUnclear: "placeholder"` — after you've checked the candidates as above, not instead of it.
+Wait for the answer, then re-run `figma_resolve_components` (the decisions come back as actions). If nobody can be asked (an unattended run), don't guess: put the item's `fallbackNote` there as a gap note and say so in your report. If the person has already said to mark anything still unclear with a note, pass `onUnclear: "placeholder"` — after you've checked the candidates as above, not instead of it.
 
 ## 5. Build only with approved parts
 

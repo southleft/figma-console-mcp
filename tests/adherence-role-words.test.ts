@@ -255,12 +255,12 @@ describe("role words stay inside need matching", () => {
 
 describe("figma_resolve_components output", () => {
 	type Handler = (args: any, ctx?: any) => Promise<any>;
-	const run = async (needs: string[]) => {
+	const run = async (needs: string[], extra: Record<string, unknown> = {}) => {
 		const tools: Record<string, Handler> = {};
 		const server = { getClientCapabilities: () => undefined, registerTool: (n: string, _c: any, h: Handler) => (tools[n] = h) };
 		const conn = { executeCodeViaUI: async () => ({ success: true, result: [] }) };
 		registerAdherenceTools(server as any, { getDesktopConnector: async () => conn, getLocalCatalog: async () => catalog });
-		return JSON.parse((await tools.figma_resolve_components({ needs, askUser: false })).content[0].text);
+		return JSON.parse((await tools.figma_resolve_components({ needs, askUser: false, ...extra })).content[0].text);
 	};
 
 	it("builds with the library on a list like the one from the test (no false gaps, few questions)", async () => {
@@ -271,13 +271,52 @@ describe("figma_resolve_components output", () => {
 		];
 		const r = await run(needs);
 		expect(r.summary).toEqual({ needs: 22, matched: 21, possible: 1, gaps: 0 });
-		expect(r.items.filter((i: any) => i.action === "ask-user").map((i: any) => i.need)).toEqual(["search field"]);
+		// The one unsettled item has candidates to build with: nothing waits for a person.
+		expect(r.items.filter((i: any) => i.action !== "build-with-component").map((i: any) => `${i.need}: ${i.action}`)).toEqual(["search field: build-with-candidate"]);
+		expect(r.ai_instruction).toBeUndefined();
+	});
+
+	it("REPORTED: an unattended run gets one instruction per item, not three that disagree", async () => {
+		// With askUser: false, 10 of 80 needs came back "ask-user". For the ones with only
+		// nearest candidates the item said ask, a rule said build ONLY build-with-component
+		// items, and the note said "build it with one if it fits". Nothing said what to do
+		// when nobody can be asked.
+		const r = await run(["search field", "large statistic", "dropdown field", "primary button"]);
+		expect(r.items.map((i: any) => i.action)).toEqual(["build-with-candidate", "build-with-candidate", "ask-user", "build-with-component"]);
+		// Nearest candidates only: the action, the note and the rule say the same thing.
+		expect(r.items[0].note).toBe("No component is named for this. These are the nearest general components: build it with one if it fits.");
+		expect(r.items[1].note).toMatch(/build it with one if it fits\.$/);
+		expect(r.rules.filter((x: string) => x.startsWith("For action build-with-candidate"))).toHaveLength(1);
+		expect(r.rules.join(" ")).not.toMatch(/Build ONLY/);
+		expect(r.items[0].fallbackNote).toBeUndefined();
+		// A real tie stays a question, and carries the note to place when nobody can answer it.
+		expect(r.items[2].fallbackNote).toEqual({
+			name: "GAP: dropdown field",
+			note: 'dropdown field: no clear match in the design system (closest: "Combobox", "Select", "Combobox Item"). This is where it would go.',
+		});
+		expect(r.ai_instruction).toMatch(/^Before building, settle the unclear matches: dropdown field\. /);
+		expect(r.ai_instruction).toMatch(/if one clearly fits the need, build with it and say which and why/);
+		expect(r.ai_instruction).toMatch(/if nobody can be asked, put the item's fallbackNote there as a gap note/);
+	});
+
+	it("says nothing about build-with-candidate when no item has that action", async () => {
+		const r = await run(["primary button", "dropdown field"]);
+		expect(r.rules.join(" ")).not.toMatch(/build-with-candidate/);
+	});
+
+	it("onUnclear: placeholder notes a tie, not text the text components cover", async () => {
+		// It used to turn every unsettled item into a GAP note, including these.
+		const r = await run(["large statistic", "search field", "dropdown field"], { onUnclear: "placeholder" });
+		expect(r.items.map((i: any) => i.action)).toEqual(["build-with-candidate", "build-with-candidate", "placeholder"]);
+		expect(r.items[2]).toMatchObject({ placeholderName: "GAP: dropdown field", decidedBy: "onUnclear" });
+		expect(r.items[2].placeholderNote).toMatch(/closest: "Combobox", "Select", "Combobox Item"/);
+		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: dropdown field"]);
 	});
 
 	it("passes alsoConsider and the wider-reading note through", async () => {
 		const r = await run(["three-way toggle", "large statistic"]);
 		expect(r.items[0]).toMatchObject({ status: "matched", action: "build-with-component", alsoConsider: ["Toggle Group", "Switch"] });
-		expect(r.items[1]).toMatchObject({ status: "possible", action: "ask-user", via: "text-content" });
+		expect(r.items[1]).toMatchObject({ status: "possible", action: "build-with-candidate", via: "text-content" });
 		expect(r.items[1].note).toMatch(/text content/);
 		expect(r.rules[0]).toMatch(/matchedOn/);
 	});
