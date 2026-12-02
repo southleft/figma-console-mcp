@@ -11,7 +11,10 @@
  * words (standfirst, caption, keyboard shortcut) had no synonyms, and text
  * content (a statistic, a product name) had nowhere to go.
  *
- * The catalog below has the component names of the library in that test.
+ * The catalog below has the public component names of the library in that
+ * test, including the parts whose extra word doesn't count ("Select Item",
+ * "Tabs Tab"): those tied with their own component until they were recognised
+ * as parts of it.
  */
 import { registerAdherenceTools } from "../src/core/adherence-tools";
 import { auditCode } from "../src/core/adherence/code-audit";
@@ -24,6 +27,8 @@ const NAMES = [
 	"Collapsible", "Context Menu", "Empty State", "Field", "Fieldset", "List", "List Item", "Menu", "Menu Item", "Menubar",
 	"NavigationMenu", "NavigationMenu Link", "NavigationMenu Trigger", "Pagination", "Popover", "Radio Group", "Tabs", "Toast",
 	"Tooltip", "Toggle Group", "Card", "Alert Dialog", "Dialog", "Drawer", "Toast Group", ".Button", ".Button sm", ".Chip",
+	"Accordion Item", "Breadcrumbs Item", "Combobox Item", "Context Menu Item", "NavigationMenu Popup", "Pagination Item",
+	"Pagination Nav", "Select Item", "Tabs Tab",
 ];
 const ICONS = ["Icon/Check", "Icon/Plus", "Icon/Message", "Icon/Close", "Icon/MoreHorizontal", "Icon/ChevronRight"];
 const catalog: CatalogEntry[] = [
@@ -124,8 +129,77 @@ describe("still a question, or still a gap", () => {
 	});
 
 	it("flags a real tie between two components for the same word", () => {
-		expect(verdict("dropdown field")).toBe("possible: Combobox, Select");
+		// The two rivals come first; Combobox Item is a part of one of them.
+		expect(verdict("dropdown field")).toBe("possible: Combobox, Select, Combobox Item");
 		expect(verdict("status tag")).toBe("possible: Badge, Chip");
+	});
+});
+
+describe("parts, places, wrappers and items", () => {
+	it("a part after \"with\" that the component doesn't mention costs nothing", () => {
+		// One unmentioned part used to take a clear match under the line; three made it 0.625.
+		expect(verdict("top navigation with links")).toBe("matched: NavigationMenu");
+		expect(verdict("card with image, heading and button")).toBe("matched: Card");
+		expect(verdict("tabs with icons and badges")).toBe("matched: Tabs");
+		expect(one("top navigation with links").component!.score).toBe(one("top navigation").component!.score);
+		expect(one("card with image, heading and button").component!.score).toBe(one("card").component!.score);
+	});
+
+	it("a part the variants mention supports the match, and is listed in matchedOn", () => {
+		const withMedia = catalog.map((c) => (c.name === "Card" ? { ...c, variantAxes: [{ name: "Media", values: ["image", "none"] }] } : c));
+		const r = one("plan card with image", withMedia);
+		expect(r).toMatchObject({ status: "matched", component: { name: "Card", matchedOn: ["card", "image"] } });
+		expect(r.component!.score).toBeGreaterThanOrEqual(one("plan card", withMedia).component!.score);
+	});
+
+	it("reads the rest on its own when a place is the need's only UI word", () => {
+		// "top bar" found the navigation components at 0.7, so the product name was never read as text.
+		for (const need of ["top bar product name", "header tagline", "header product name"]) {
+			const r = one(need);
+			expect(`${need}: ${r.status} via ${r.via}`).toBe(`${need}: possible via text-content`);
+			expect(r.candidates.map((c) => c.name)).toEqual(["Heading", "Text", "Dek"]);
+		}
+		// The place is still the thing when nothing else is asked for.
+		expect(verdict("top bar")).toMatch(/^possible: NavigationMenu/);
+		// And a component the system has for the place is left alone.
+		const withHeader = [...catalog, { name: "Header", key: "k-h", type: "COMPONENT_SET", source: "local" } as CatalogEntry];
+		expect(verdict("header product name", withHeader)).toBe("matched: Header");
+	});
+
+	it("tells a control from its wrapper when their words are synonyms", () => {
+		// "text input" and "field" are both inputs: Field 0.9 tied with Text Input 0.9.
+		expect(verdict("text input field")).toBe("matched: Text Input");
+		expect(one("text input field").alsoConsider).toEqual(["Field"]);
+		expect(verdict("text input field with label")).toBe("matched: Text Input");
+		expect(one("text input field with label").alsoConsider).toEqual(["Field"]);
+		expect(verdict("number input field")).toBe("matched: Number Input");
+		// The wrapper itself, and a need that doesn't say which.
+		expect(verdict("email field")).toBe("matched: Field");
+		expect(verdict("input field")).toBe("possible: Field, Text Input, Number Input");
+	});
+
+	it("a list row is a List Item", () => {
+		expect(verdict("list row")).toBe("matched: List Item");
+		expect(verdict("member list row")).toBe("matched: List Item");
+		expect(verdict("list")).toBe("matched: List");
+	});
+
+	it("a part named with a word that isn't counted is a part, not a rival", () => {
+		for (const [need, component, part] of [
+			["role select", "Select", "Select Item"],
+			["country combobox", "Combobox", "Combobox Item"],
+			["settings tabs", "Tabs", "Tabs Tab"],
+			["faq accordion", "Accordion", "Accordion Item"],
+			["page breadcrumbs", "Breadcrumbs", "Breadcrumbs Item"],
+		]) {
+			expect(`${need} → ${verdict(need)}`).toBe(`${need} → matched: ${component}`);
+			expect(one(need).alsoConsider).toContain(part);
+		}
+		// Asking for the part still gets the part.
+		expect(verdict("select item")).toBe("matched: Select Item");
+		expect(verdict("accordion item")).toBe("matched: Accordion Item");
+		// Two different components for one word are still a tie.
+		expect(verdict("role filter dropdown")).toBe("possible: Combobox, Select, Combobox Item");
 	});
 });
 

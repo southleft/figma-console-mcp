@@ -169,6 +169,7 @@ const COMPOUNDS: Array<[string, string]> = [
 	["data table", "datatable"],
 	["data grid", "datagrid"],
 	["list item", "listitem"],
+	["list row", "listitem"],
 	["menu item", "menuitem"],
 	["empty state", "emptystate"],
 	["zero state", "zerostate"],
@@ -476,7 +477,7 @@ function containment(T: ComponentTerms, mainRaw: Set<string>, mainCanon: Set<str
 	return strength;
 }
 
-type Scored = Candidate & { depth: number; exact: boolean; base: Set<string>; contained: number };
+type Scored = Candidate & { depth: number; exact: boolean; base: Set<string>; baseRaw: Set<string>; contained: number };
 
 export function resolveNeeds(
 	needs: string[],
@@ -518,25 +519,33 @@ function resolveOne(need: string, live: CatalogEntry[], vocabulary: Set<string>,
 			let withHead = 0;
 			let withHeadName: string | null = null;
 			const headWords = new Set<string>(); // every word of the components named with the head
-			const others: Array<{ e: CatalogEntry; c: number; base: Set<string> }> = [];
+			const headLiteral = new Set<string>(); // the same, as written
+			const others: Array<{ e: CatalogEntry; c: number; base: Set<string>; literal: Set<string> }> = [];
+			// The need's other words, as written. Where one of them shares the head's
+			// synonym group ("text input" and "field" are both inputs), a component
+			// named with that word is the other thing, not the head.
+			const otherLiteral = new Set(main.filter((_, i) => i !== headIdx).map((t) => t.raw));
 			for (const e of live) {
 				if (isAsset(e)) continue;
 				const T = componentTerms(e);
 				const c = containment(T, mainRaw, mainCanon);
 				if (c === 0) continue;
-				if (T.base.has(head.canon)) {
+				if (T.baseTokens.some((b) => b.raw === head.raw || (b.canon === head.canon && !otherLiteral.has(b.raw)))) {
 					if (c > withHead) {
 						withHead = c;
 						withHeadName = e.name;
 					}
 					for (const b of T.base) headWords.add(b);
-				} else others.push({ e, c, base: T.base });
+					for (const b of T.baseRaw) headLiteral.add(b);
+				} else others.push({ e, c, base: T.base, literal: T.baseRaw });
 			}
 			// A component named entirely by the other words is the specific thing asked
-			// for: "text area field" is a Text Area, "standfirst paragraph" a Dek. Not so
-			// when it's only part of a name that has the head too ("Toggle" in "toggle
-			// group", where the system has Toggle Group).
-			const specific = others.some((o) => ![...o.base].every((b) => headWords.has(b)));
+			// for: "text area field" is a Text Area, "text input field" a Text Input,
+			// "standfirst paragraph" a Dek. Not so when it's only part of a name that has
+			// the head too ("Toggle" in "toggle group", where the system has Toggle Group).
+			const specific = others.some(
+				(o) => ![...o.base].every((b) => headWords.has(b)) || [...o.literal].some((w) => otherLiteral.has(w) && !headLiteral.has(w)),
+			);
 			if (specific || (!category && withHead === 0)) {
 				demoted.add(headIdx);
 				headIdx = typeIdx[typeIdx.length - 2];
@@ -575,14 +584,15 @@ function resolveOne(need: string, live: CatalogEntry[], vocabulary: Set<string>,
 			total += w * k;
 			weights += k;
 		});
-		// After "with …": parts. They can't name the component, only support it (variants, description).
+		// After "with …": parts. They can't name the component, only support it: one the
+		// variants or description mention is a nudge, one they don't mention costs nothing
+		// (it may be a slot, a layer or a separate component; the parts check looks).
 		for (const t of tail) {
 			const w = T.variants.has(t.canon) ? 0.5 : T.desc.has(t.canon) ? 0.35 : 0;
-			if (w > 0) matchedOn.push(t.raw);
-			if (isUiWord(t)) {
-				total += w * 0.2;
-				weights += 0.2;
-			} else if (w > 0) extras++;
+			if (w > 0) {
+				matchedOn.push(t.raw);
+				extras++;
+			}
 		}
 		if (weights === 0) continue;
 		let score = total / weights;
@@ -613,6 +623,7 @@ function resolveOne(need: string, live: CatalogEntry[], vocabulary: Set<string>,
 			depth: T.depth,
 			exact: literal(entry.name.split("/").pop() ?? entry.name) === needLiteral,
 			base: T.base,
+			baseRaw: T.baseRaw,
 			contained,
 		});
 	}
@@ -621,22 +632,37 @@ function resolveOne(need: string, live: CatalogEntry[], vocabulary: Set<string>,
 	// example lives deeper than the component itself.
 	scored.sort((a, b) => b.score - a.score || Number(b.exact) - Number(a.exact) || a.depth - b.depth || a.name.localeCompare(b.name));
 	const best = scored[0];
-	const strip = ({ depth, exact, base, contained, ...c }: Scored): Candidate => c;
+	const strip = ({ depth, exact, base, baseRaw, contained, ...c }: Scored): Candidate => c;
 	// A rival is another component about as good. Not one that is the best plus
 	// more words ("NavigationMenu Link" next to "NavigationMenu"): that's a part of it.
-	const isPartOf = (c: Scored, b: Scored) => c.base.size > b.base.size && [...b.base].every((x) => c.base.has(x));
+	// The added word may be one that isn't counted ("Select Item", "Tabs Tab"), so
+	// the names as written are compared too.
+	const leaf = (n: string) => (n.split("/").pop() ?? n).trim().toLowerCase();
+	const isPartOf = (c: Scored, b: Scored) =>
+		(c.base.size > b.base.size && [...b.base].every((x) => c.base.has(x))) ||
+		(c.baseRaw.size === b.baseRaw.size && [...b.baseRaw].every((x) => c.baseRaw.has(x)) && leaf(c.name).startsWith(`${leaf(b.name)} `));
 	const rivals = best ? scored.filter((c) => c !== best && c.name !== best.name && c.score >= best.score - 0.05 && !isPartOf(c, best)) : [];
 	// Not a tie when the best is the only exact name among its rivals, or it's
 	// strictly less nested than all of them.
 	const tie = best?.exact ? rivals.some((c) => c.exact && c.depth <= best.depth) : rivals.some((c) => c.depth <= best.depth);
 
-	const candidates = scored.slice(0, maxCandidates).map(strip);
+	// Among near-equals, the alternatives come before their parts: for "dropdown"
+	// that is Combobox, Select, then Combobox Item. (The question put to a person
+	// offers the first two.)
+	const near = best ? scored.filter((c) => c === best || c.score >= best.score - 0.05) : [];
+	const isPart = (c: Scored) => c !== best && near.some((o) => o !== c && isPartOf(c, o));
+	const ordered = [...near.filter((c) => !isPart(c)), ...near.filter(isPart), ...scored.slice(near.length)];
+	const candidates = ordered.slice(0, maxCandidates).map(strip);
 	let status: NeedStatus = "gap";
 	if (best && best.score >= MATCH_THRESHOLD) status = tie ? "possible" : "matched";
 	else if (best && best.score >= POSSIBLE_THRESHOLD) status = "possible";
 
-	if (status === "gap") {
-		const wider = widerReading(main, live, maxCandidates);
+	// A place is where something sits, not what it is. When a place is the need's
+	// only UI word and nothing matched outright ("top bar product name" found the
+	// navigation components), read the rest on its own.
+	const placeOnly = status === "possible" && hasType && typeIdx.every((i) => isLocation[i]);
+	if (status === "gap" || placeOnly) {
+		const wider = widerReading(placeOnly ? main.filter((_, i) => !isLocation[i]) : main, live, maxCandidates);
 		if (wider) return { need, ...wider };
 	}
 	// Where words of the need were set aside, name the close alternatives: for "three-way
