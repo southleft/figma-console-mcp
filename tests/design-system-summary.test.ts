@@ -20,8 +20,10 @@ import {
 	finalizeManifestSummary,
 	getComponentInventory,
 	getTokenSummary,
+	getTokenValues,
 	isTypographyVariable,
 	loadStyleTokens,
+	numberKind,
 } from "../src/core/design-system-manifest";
 
 const SETS = [
@@ -267,5 +269,128 @@ describe("variables that share a name across collections", () => {
 		const src = readFileSync(join(__dirname, "..", "src", "local.ts"), "utf-8");
 		expect((src.match(/addVariablesToManifest\(manifest, unwrapBridgeVariables\(await connector\.getVariables\(fileKey\)\)\)/g) || []).length).toBe(2);
 		expect(src).not.toMatch(/manifest\.tokens\.(colors|spacing|other)\[/);
+	});
+});
+
+
+/**
+ * On a real library the summary said spacing: 463 tokens, scale -360, -270, -180…:
+ * every number variable that wasn't typography counted as spacing, rotation
+ * angles and multipliers included. And a number that is an alias (most semantic
+ * tokens) was stored as 0.
+ */
+describe("number variables: what they are for, and their values", () => {
+	const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
+	const data = () => ({
+		variableCollections: [
+			{ id: "C:prim", name: "Tier 1 | Primitives", defaultModeId: "p", modes: [{ modeId: "p", name: "Default" }] },
+			{ id: "C:sem", name: "Tier 2 | Semantic", defaultModeId: "s", modes: [{ modeId: "s", name: "Default" }] },
+		],
+		variables: [
+			{ id: "P:1", name: "primitive/number/8", resolvedType: "FLOAT", variableCollectionId: "C:prim", valuesByMode: { p: 8 }, scopes: [] },
+			{ id: "P:2", name: "primitive/number/16", resolvedType: "FLOAT", variableCollectionId: "C:prim", valuesByMode: { p: 16 }, scopes: [] },
+			{ id: "P:3", name: "primitive/angle/-90", resolvedType: "FLOAT", variableCollectionId: "C:prim", valuesByMode: { p: -90 }, scopes: ["ALL_SCOPES"] },
+			{ id: "P:4", name: "primitive/multiplier/0.9", resolvedType: "FLOAT", variableCollectionId: "C:prim", valuesByMode: { p: 0.9 }, scopes: ["ALL_SCOPES"] },
+			{ id: "P:5", name: "primitive/color/grey", resolvedType: "COLOR", variableCollectionId: "C:prim", valuesByMode: { p: { r: 0.5, g: 0.5, b: 0.5, a: 1 } } },
+			{ id: "S:1", name: "semantic/space/sm", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:1") }, scopes: ["GAP"] },
+			{ id: "S:2", name: "semantic/space/md", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:2") }, scopes: ["ALL_SCOPES"] },
+			{ id: "S:3", name: "semantic/border/radius/md", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:1") }, scopes: ["CORNER_RADIUS"] },
+			{ id: "S:4", name: "semantic/border/width/md", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: 2 }, scopes: ["STROKE_FLOAT"] },
+			{ id: "S:5", name: "semantic/size/icon/md", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:2") }, scopes: ["WIDTH_HEIGHT"] },
+			{ id: "S:6", name: "semantic/size/breakpoint/lg", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: 1024 }, scopes: [] },
+			{ id: "S:7", name: "semantic/space/library", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("VariableID:remote/1:2") }, scopes: ["GAP"] },
+			{ id: "S:8", name: "semantic/font/size/md", resolvedType: "FLOAT", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:2") }, scopes: ["FONT_SIZE"] },
+			{ id: "S:9", name: "semantic/color/text", resolvedType: "COLOR", variableCollectionId: "C:sem", valuesByMode: { s: alias("P:5") } },
+			{ id: "S:10", name: "semantic/color/brand", resolvedType: "COLOR", variableCollectionId: "C:sem", valuesByMode: { s: alias("VariableID:remote/9:9") } },
+		],
+	});
+	const manifest = () => {
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, data());
+		return m;
+	};
+
+	it("reads the kind from the scopes, then the name, then the collection's name", () => {
+		expect(numberKind({ name: "anything", scopes: ["GAP"] })).toBe("spacing");
+		expect(numberKind({ name: "anything", scopes: ["CORNER_RADIUS"] })).toBe("radius");
+		expect(numberKind({ name: "anything", scopes: ["STROKE_FLOAT"] })).toBe("borderWidth");
+		expect(numberKind({ name: "anything", scopes: ["WIDTH_HEIGHT"] })).toBe("size");
+		expect(numberKind({ name: "anything", scopes: ["OPACITY"] })).toBe("opacity");
+		expect(numberKind({ name: "anything", scopes: ["EFFECT_FLOAT"] })).toBe("effect");
+		// Several scopes: the name picks among them, else the first.
+		expect(numberKind({ name: "size/md", scopes: ["GAP", "WIDTH_HEIGHT"] })).toBe("size");
+		expect(numberKind({ name: "4", scopes: ["GAP", "WIDTH_HEIGHT"] })).toBe("spacing");
+		// No specific scope: the name.
+		expect(numberKind({ name: "semantic/space/6xl", scopes: ["ALL_SCOPES"] })).toBe("spacing");
+		expect(numberKind({ name: "layout/gutter" })).toBe("spacing");
+		expect(numberKind({ name: "paddingLg", scopes: [] })).toBe("spacing");
+		expect(numberKind({ name: "semantic/border/width/md", scopes: ["ALL_SCOPES"] })).toBe("borderWidth");
+		expect(numberKind({ name: "semantic/border/radius/md" })).toBe("radius");
+		expect(numberKind({ name: "semantic/size/breakpoint/lg", scopes: [] })).toBe("size");
+		expect(numberKind({ name: "overlay/opacity/50" })).toBe("opacity");
+		// Then the collection: a "Spacing" collection of "4", "8", "16".
+		expect(numberKind({ name: "8" }, "Spacing")).toBe("spacing");
+		expect(numberKind({ name: "Primitive/2x" }, "Radius")).toBe("radius");
+		// Nothing says: a number.
+		expect(numberKind({ name: "primitive/angle/-90", scopes: ["ALL_SCOPES"] }, "Tier 1 | Primitives")).toBe("number");
+		expect(numberKind({ name: "primitive/multiplier/0.9" })).toBe("number");
+	});
+
+	it("counts as spacing only what is spacing, and names the other kinds", () => {
+		const t = getTokenSummary(manifest());
+		// Was count 10 with a scale starting at -90.
+		expect(t.spacing).toEqual({ count: 3, scale: [8, 16] });
+		expect(t.otherNumbers).toEqual({ number: 4, radius: 1, borderWidth: 1, size: 2 });
+		expect(t.typography.variables).toBe(1);
+		const m = manifest();
+		finalizeManifestSummary(m);
+		expect(m.summary.spacingScale).toEqual([8, 16]);
+		expect(m.summary.totalTokens).toBe(15);
+		// No other numbers: no key.
+		expect(getTokenSummary(createEmptyManifest("FILE")).otherNumbers).toBeUndefined();
+	});
+
+	it("stores the value an alias leads to, and null when it leads out of the file", () => {
+		const m = manifest();
+		// Each of these was 0.
+		expect(m.tokens.spacing["semantic/space/sm"].value).toBe(8);
+		expect(m.tokens.spacing["semantic/space/md"].value).toBe(16);
+		expect(m.tokens.other["semantic/border/radius/md"]).toMatchObject({ type: "radius", value: 8 });
+		expect(m.tokens.other["semantic/size/icon/md"]).toMatchObject({ type: "size", value: 16 });
+		// Was the alias object itself.
+		expect(m.tokens.other["semantic/font/size/md"]).toMatchObject({ type: "typography", value: 16 });
+		expect(m.tokens.colors["semantic/color/text"].value).toBe("#808080");
+		// The target is a library variable this file doesn't hold: unknown, not 0 and not black.
+		expect(m.tokens.spacing["semantic/space/library"].value).toBeNull();
+		expect(m.tokens.colors["semantic/color/brand"].value).toBeNull();
+	});
+
+	it("lists spacing as spacing and the other numbers beside it, with their kind", () => {
+		const m = manifest();
+		const spacing = getTokenValues(m, { type: "spacing" });
+		expect(spacing).toEqual({
+			spacing: { "semantic/space/sm": { value: 8 }, "semantic/space/md": { value: 16 }, "semantic/space/library": { value: null } },
+			numbers: {
+				"primitive/number/8": { value: 8, kind: "number" },
+				"primitive/number/16": { value: 16, kind: "number" },
+				"primitive/angle/-90": { value: -90, kind: "number" },
+				"primitive/multiplier/0.9": { value: 0.9, kind: "number" },
+				"semantic/border/radius/md": { value: 8, kind: "radius" },
+				"semantic/border/width/md": { value: 2, kind: "borderWidth" },
+				"semantic/size/icon/md": { value: 16, kind: "size" },
+				"semantic/size/breakpoint/lg": { value: 1024, kind: "size" },
+			},
+		});
+		// A radius is still found where it was looked for.
+		expect(getTokenValues(m, { type: "spacing", filter: "radius" })).toEqual({ spacing: {}, numbers: { "semantic/border/radius/md": { value: 8, kind: "radius" } } });
+		expect(getTokenValues(m, { type: "typography" })).toEqual({ typography: { "semantic/font/size/md": { value: 16 } } });
+		expect(Object.keys(getTokenValues(m))).toEqual(["colors", "spacing", "numbers", "typography"]);
+		expect(getTokenValues(m, { type: "colors", filter: "TEXT" })).toEqual({ colors: { "semantic/color/text": { value: "#808080", scopes: undefined } } });
+		expect(Object.keys(getTokenValues(m, { type: "spacing", limit: 2 }).numbers)).toHaveLength(2);
+	});
+
+	it("is what figma_get_token_values returns", () => {
+		const src = readFileSync(join(__dirname, "..", "src", "local.ts"), "utf-8");
+		expect(src).toMatch(/const result = getTokenValues\(cacheEntry\.manifest, \{ type, filter, limit \}\);/);
 	});
 });

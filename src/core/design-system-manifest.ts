@@ -11,7 +11,8 @@
 
 export interface ColorToken {
 	name: string;
-	value: string;  // Hex color like "#3B82F6"
+	/** Hex color like "#3B82F6"; null for an alias whose target isn't among the file's variables. */
+	value: string | null;
 	variableId?: string;
 	description?: string;
 	scopes?: string[];  // e.g., ["FRAME_FILL", "TEXT_FILL"]
@@ -21,7 +22,8 @@ export interface ColorToken {
 
 export interface SpacingToken {
 	name: string;
-	value: number;  // Pixel value
+	/** Pixel value; null for an alias whose target isn't among the file's variables. */
+	value: number | null;
 	variableId?: string;
 	description?: string;
 	/** Set when the variable's name is used in several collections: `name` is then "Collection/name". */
@@ -363,7 +365,11 @@ export function addVariablesToManifest(
 	const uses = new Map<string, number>();
 	for (const v of variables) uses.set(v.name, (uses.get(v.name) ?? 0) + 1);
 	const taken = new Set<string>();
-	const colorHex = makeFigmaColorResolver(variables, manifest.collections);
+	// Default-mode values with aliases followed. A semantic token is usually an
+	// alias: stored unresolved, every such number read 0 and every such string
+	// was an alias object.
+	const resolve = makeFigmaValueResolver(variables, manifest.collections);
+	const known = <T>(v: T | undefined | null): T | null => (v === undefined || v === null ? null : v);
 	for (const variable of variables) {
 		const collection = collectionOf.get(variable.variableCollectionId);
 		const repeated = (uses.get(variable.name) ?? 0) > 1 && !!collection;
@@ -374,13 +380,19 @@ export function addVariablesToManifest(
 		const where = repeated ? { collection: collection!.name } : {};
 		const defaultValue = collection?.defaultModeId ? variable.valuesByMode?.[collection.defaultModeId] : undefined;
 
+		const resolved = resolve(defaultValue);
 		if (variable.resolvedType === 'COLOR') {
-			manifest.tokens.colors[tokenName] = { name: tokenName, value: colorHex(defaultValue), variableId: variable.id, scopes: variable.scopes, ...where };
+			manifest.tokens.colors[tokenName] = { name: tokenName, value: known(resolved) === null ? null : colorValueToHex(resolved), variableId: variable.id, scopes: variable.scopes, ...where };
 		} else if ((variable.resolvedType === 'FLOAT' || variable.resolvedType === 'STRING') && isTypographyVariable(variable)) {
 			// A font size or weight is a typography token, not spacing.
-			manifest.tokens.other[tokenName] = { name: tokenName, type: 'typography', value: defaultValue, variableId: variable.id, ...where };
+			manifest.tokens.other[tokenName] = { name: tokenName, type: 'typography', value: known(resolved), variableId: variable.id, ...where };
 		} else if (variable.resolvedType === 'FLOAT') {
-			manifest.tokens.spacing[tokenName] = { name: tokenName, value: typeof defaultValue === 'number' ? defaultValue : 0, variableId: variable.id, ...where };
+			const value = typeof resolved === 'number' ? resolved : null;
+			const kind = numberKind(variable, collection?.name);
+			// Spacing is what gaps and padding take. A radius, a size, an opacity or a
+			// rotation angle is a number of another kind: they all used to count as spacing.
+			if (kind === 'spacing') manifest.tokens.spacing[tokenName] = { name: tokenName, value, variableId: variable.id, ...where };
+			else manifest.tokens.other[tokenName] = { name: tokenName, type: kind, value, variableId: variable.id, ...where };
 		}
 	}
 }
@@ -675,6 +687,8 @@ export function getCategories(manifest: DesignSystemManifest): { name: string; c
 export function getTokenSummary(manifest: DesignSystemManifest): {
 	colors: { count: number; groups: string[] };
 	spacing: { count: number; scale: number[] };
+	/** Number variables that aren't spacing or typography, counted by kind (radius, size, borderWidth, opacity, effect, number). */
+	otherNumbers?: Record<string, number>;
 	typography: { count: number; groups: string[]; textStyles: number; variables: number };
 	effects: { count: number };
 	collections: string[];
@@ -702,8 +716,14 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 	// Get spacing scale values
 	const spacingValues = Object.values(manifest.tokens.spacing)
 		.map(t => t.value)
+		.filter((v): v is number => typeof v === 'number')
 		.filter((v, i, arr) => arr.indexOf(v) === i)
 		.sort((a, b) => a - b);
+
+	const otherNumbers: Record<string, number> = {};
+	for (const t of Object.values(manifest.tokens.other)) {
+		if (t.type !== 'typography') otherNumbers[t.type] = (otherNumbers[t.type] ?? 0) + 1;
+	}
 
 	return {
 		colors: {
@@ -714,6 +734,7 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 			count: Object.keys(manifest.tokens.spacing).length,
 			scale: spacingValues.slice(0, 15),
 		},
+		...(Object.keys(otherNumbers).length ? { otherNumbers } : {}),
 		typography: {
 			count: textStyleNames.length + typographyVariables,
 			groups: Array.from(typographyGroups).slice(0, 10),
@@ -725,6 +746,50 @@ export function getTokenSummary(manifest: DesignSystemManifest): {
 		},
 		collections: manifest.collections.map(c => c.name),
 	};
+}
+
+/**
+ * Token values for figma_get_token_values: names and default-mode values by
+ * type, at most `limit` per group (50 by default, 100 at most).
+ *
+ * `numbers` holds the number variables that are neither spacing nor typography
+ * (a radius, a size, a border width, an opacity…), each with its kind. They come
+ * with "spacing" as well as "all": that is where a caller looked for them while
+ * every number counted as spacing.
+ */
+export function getTokenValues(
+	manifest: DesignSystemManifest,
+	opts: { type?: 'colors' | 'spacing' | 'typography' | 'all'; filter?: string; limit?: number } = {},
+): Record<string, Record<string, unknown>> {
+	const type = opts.type ?? 'all';
+	const limit = Math.min(opts.limit || 50, 100);
+	const filter = opts.filter?.toLowerCase();
+	const pick = <T>(bucket: Record<string, T>, into: Record<string, unknown>, shape: (t: T) => unknown | undefined) => {
+		let count = Object.keys(into).length;
+		for (const [name, token] of Object.entries(bucket)) {
+			if (count >= limit) break;
+			if (filter && !name.toLowerCase().includes(filter)) continue;
+			const value = shape(token);
+			if (value === undefined) continue;
+			into[name] = value;
+			count++;
+		}
+		return into;
+	};
+	const { tokens } = manifest;
+	const result: Record<string, Record<string, unknown>> = {};
+	if (type === 'colors' || type === 'all') result.colors = pick(tokens.colors, {}, (t) => ({ value: t.value, scopes: t.scopes }));
+	if (type === 'spacing' || type === 'all') {
+		result.spacing = pick(tokens.spacing, {}, (t) => ({ value: t.value }));
+		const numbers = pick(tokens.other, {}, (t) => (t.type === 'typography' ? undefined : { value: t.value, kind: t.type }));
+		if (Object.keys(numbers).length) result.numbers = numbers;
+	}
+	if (type === 'typography' || type === 'all') {
+		// Text styles, then the variables that drive type (font size, weight…).
+		const typography = pick(tokens.typography, {}, (t) => ({ textStyle: true, fontFamily: t.fontFamily, fontStyle: t.fontStyle, fontSize: t.fontSize, styleId: t.styleId }));
+		result.typography = pick(tokens.other, typography, (t) => (t.type === 'typography' ? { value: t.value } : undefined));
+	}
+	return result;
 }
 
 // ============================================================================
@@ -746,6 +811,38 @@ export function isTypographyVariable(variable: { name: string; scopes?: string[]
 	const scopes = (variable.scopes ?? []).filter((s) => s !== 'ALL_SCOPES');
 	if (scopes.length > 0) return scopes.every((s) => TYPOGRAPHY_SCOPES.has(s));
 	return TYPOGRAPHY_NAME.test(variable.name);
+}
+
+/** What a non-typography number variable is for. */
+export type NumberKind = 'spacing' | 'radius' | 'borderWidth' | 'size' | 'opacity' | 'effect' | 'number';
+const SCOPE_KINDS: Array<[string, NumberKind]> = [
+	['GAP', 'spacing'], ['CORNER_RADIUS', 'radius'], ['STROKE_FLOAT', 'borderWidth'], ['WIDTH_HEIGHT', 'size'], ['OPACITY', 'opacity'], ['EFFECT_FLOAT', 'effect'],
+];
+const named = (words: string) => new RegExp(`(^|[^a-z])(${words})([^a-z]|$)`, 'i');
+const NAME_KINDS: Array<[RegExp, NumberKind]> = [
+	[/(^|[^a-z])(border|stroke|outline)[^a-z]*(width|weight|thickness)([^a-z]|$)/i, 'borderWidth'],
+	[named('radius|radii|rounded|rounding|corner'), 'radius'],
+	[named('space|spaces|spacing|spacer|gap|gutter|padding|margin|inset'), 'spacing'],
+	[named('opacity|alpha'), 'opacity'],
+	[named('size|sizes|sizing|width|height|dimension|dimensions|breakpoint|breakpoints'), 'size'],
+];
+const kindByName = (name: string | undefined): NumberKind | undefined => {
+	if (!name) return undefined;
+	const spaced = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+	return NAME_KINDS.find(([re]) => re.test(spaced))?.[1];
+};
+
+/**
+ * The kind of a number variable: by its scopes when it has specific ones (GAP is
+ * spacing, CORNER_RADIUS a radius…), else by its name, else by its collection's
+ * name ("Spacing/4"). With several scopes the name picks among them. A number
+ * nothing identifies (an angle, a multiplier) is just a "number".
+ */
+export function numberKind(variable: { name: string; scopes?: string[] }, collectionName?: string): NumberKind {
+	const byName = kindByName(variable.name) ?? kindByName(collectionName);
+	const byScope = SCOPE_KINDS.filter(([scope]) => (variable.scopes ?? []).includes(scope)).map(([, kind]) => kind);
+	if (byScope.length === 0) return byName ?? 'number';
+	return byName && byScope.includes(byName) ? byName : byScope[0];
 }
 
 /**
@@ -814,6 +911,7 @@ export function finalizeManifestSummary(manifest: DesignSystemManifest): void {
 		colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
 		spacingScale: Object.values(manifest.tokens.spacing)
 			.map((t) => t.value)
+			.filter((v): v is number => typeof v === 'number')
 			.sort((a, b) => a - b)
 			.slice(0, 10),
 		typographyScale: Object.keys(manifest.tokens.typography).slice(0, 10),
@@ -907,16 +1005,16 @@ export function rgbToHex(color: { r: number; g: number; b: number }): string {
 }
 
 /**
- * Build a resolver from a raw Figma color value to the hex Figma renders in
- * each collection's default mode. Follows aliases and composed colors
- * ({ color, opacity } — opacity a percent, applied only to an opaque color).
- * Plain figmaColorToHex can't follow aliases, so an aliased color came out as
- * #000000.
+ * Build a resolver from a raw variable value to the value Figma uses in each
+ * collection's default mode: aliases are followed, and composed colors
+ * ({ color, opacity } — opacity a percent, applied only to an opaque color) are
+ * put together. Undefined when a link of the chain isn't among `variables`
+ * (an alias to a library variable).
  */
-export function makeFigmaColorResolver(
+export function makeFigmaValueResolver(
 	variables: Array<{ id: string; variableCollectionId?: string; valuesByMode?: Record<string, any> }>,
 	collections: Array<{ id: string; defaultModeId?: string }>,
-): (value: any) => string {
+): (value: any) => any {
 	const byId = new Map(variables.map((v) => [v.id, v]));
 	const defaultMode = new Map(collections.map((c) => [c.id, c.defaultModeId]));
 	const valueOf = (id: string): any => {
@@ -937,15 +1035,31 @@ export function makeFigmaColorResolver(
 		}
 		return value;
 	};
-	return (value: any) => {
-		const resolved = resolve(value, 0);
-		if (resolved && typeof resolved === 'object' && 'r' in resolved) {
-			const hex = rgbToHex(resolved);
-			const a = resolved.a ?? 1;
-			return a < 1 ? `${hex}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : hex;
-		}
-		return figmaColorToHex(resolved);
-	};
+	return (value: any) => resolve(value, 0);
+}
+
+/** A resolved color value as the hex Figma renders (with alpha when not opaque). */
+function colorValueToHex(resolved: any): string {
+	if (resolved && typeof resolved === 'object' && 'r' in resolved) {
+		const hex = rgbToHex(resolved);
+		const a = resolved.a ?? 1;
+		return a < 1 ? `${hex}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : hex;
+	}
+	return figmaColorToHex(resolved);
+}
+
+/**
+ * Build a resolver from a raw Figma color value to the hex Figma renders in
+ * each collection's default mode. Follows aliases and composed colors.
+ * Plain figmaColorToHex can't follow aliases, so an aliased color came out as
+ * #000000.
+ */
+export function makeFigmaColorResolver(
+	variables: Array<{ id: string; variableCollectionId?: string; valuesByMode?: Record<string, any> }>,
+	collections: Array<{ id: string; defaultModeId?: string }>,
+): (value: any) => string {
+	const resolve = makeFigmaValueResolver(variables, collections);
+	return (value: any) => colorValueToHex(resolve(value));
 }
 
 /**

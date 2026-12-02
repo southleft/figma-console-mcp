@@ -3029,7 +3029,7 @@ figma_get_design_system_summary()
 **Returns:**
 - `components`: every component a designer can use, by name (`names`). A folder with more than 12 members (an icon set) is one `Icon/… (312)` line. `hidden` counts private (`.`, `_`), archived and deprecated components; `more` counts any beyond the 150-line cap. Nothing is left out without being counted.
 - `categories`: the top-level folders of component names with their counts (the 40 largest; `categoriesTotal` is the full number). Left out, with a note, when names have no folders and each component would be its own category.
-- `tokens`: counts per kind and the collection names. `typography` counts the file's text styles plus the variables that drive type (font size, weight, line height, family), which are no longer counted as spacing. `effects` counts effect styles.
+- `tokens`: counts per kind and the collection names. `spacing` counts the number variables that gaps and padding take, read from their scopes (`GAP`), else their name, else their collection's name; `scale` is their values. `otherNumbers` counts the remaining number variables by kind (`radius`, `size`, `borderWidth`, `opacity`, `effect`, and `number` for one nothing identifies, such as an angle). `typography` counts the file's text styles plus the variables that drive type (font size, weight, line height, family). `effects` counts effect styles.
 - `totals`: components, component sets and tokens.
 - `specs`: Figma Specs documents in the file (title and page).
 
@@ -3037,7 +3037,7 @@ figma_get_design_system_summary()
 
 ### `figma_get_token_values`
 
-Get all variable values organized by collection and mode.
+Get token names and values by type, in each collection's default mode.
 
 **Mode:** Local (not available in Cloud Mode)
 
@@ -3052,10 +3052,13 @@ figma_get_token_values({
 
 Use it after `figma_get_design_system_summary` to get the values behind specific tokens.
 
-**Returns:**
-- Variables organized by collection
-- Values for each mode
-- Variable metadata
+**Returns** `tokens`, with up to `limit` entries per group:
+- `colors`: name → `{ value, scopes }`, the value a hex.
+- `spacing`: name → `{ value }` in px, for the variables gaps and padding take.
+- `numbers` (with `type: "spacing"` or `"all"`): the other number variables, name → `{ value, kind }`, where `kind` is `radius`, `size`, `borderWidth`, `opacity`, `effect` or `number`.
+- `typography`: text styles (`textStyle: true`, family, style, size, `styleId`), then the variables that drive type.
+
+Aliases are followed to their value. `value` is `null` when the alias leads to a variable that is not in the file (a library variable). A name used in more than one collection is listed as `Collection/name`, the form `figma_bind_tokens` takes. For other modes use `figma_get_variables`.
 
 ---
 

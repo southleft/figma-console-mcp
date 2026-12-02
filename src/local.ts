@@ -2800,7 +2800,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_token_values",
 			{
 				description:
-					"Get actual values for design tokens (colors, spacing, typography). Use after figma_get_design_system_summary to get specific token values for implementation.",
+					"Get actual values for design tokens (colors, spacing, typography), in each collection's default mode. Other number variables (radius, size, border width, opacity…) come back under `numbers` with their kind when type is spacing or all. Use after figma_get_design_system_summary to get specific token values for implementation.",
 				inputSchema: z.object({
 					type: z
 						.enum(["colors", "spacing", "typography", "all"])
@@ -2822,6 +2822,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			},
 			async ({ type, filter, limit }) => {
 				try {
+					const { getTokenValues } = await import("./core/design-system-manifest.js");
 					// Auto-load design system cache if needed
 					const { cacheEntry } = await ensureDesignSystemCache();
 					if (!cacheEntry) {
@@ -2839,77 +2840,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						};
 					}
 
-					const tokens = cacheEntry.manifest.tokens;
-					const effectiveLimit = Math.min(limit || 50, 100);
-					const filterLower = filter?.toLowerCase();
-
-					const result: Record<string, any> = {};
-
-					if (type === "colors" || type === "all") {
-						const colors: Record<string, any> = {};
-						let count = 0;
-						for (const [name, token] of Object.entries(tokens.colors) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								colors[name] = { value: token.value, scopes: token.scopes };
-								count++;
-							}
-						}
-						result.colors = colors;
-					}
-
-					if (type === "spacing" || type === "all") {
-						const spacing: Record<string, any> = {};
-						let count = 0;
-						for (const [name, token] of Object.entries(tokens.spacing) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								spacing[name] = { value: token.value };
-								count++;
-							}
-						}
-						result.spacing = spacing;
-					}
-
-					if (type === "typography" || type === "all") {
-						// Text styles, then the variables that drive type (font size, weight…).
-						const typography: Record<string, any> = {};
-						let count = 0;
-						for (const [name, token] of Object.entries(tokens.typography) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								typography[name] = {
-									textStyle: true,
-									fontFamily: token.fontFamily,
-									fontStyle: token.fontStyle,
-									fontSize: token.fontSize,
-									styleId: token.styleId,
-								};
-								count++;
-							}
-						}
-						for (const [name, token] of Object.entries(tokens.other) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (token.type !== "typography") continue;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								typography[name] = { value: token.value };
-								count++;
-							}
-						}
-						result.typography = typography;
-					}
+					const result = getTokenValues(cacheEntry.manifest, { type, filter, limit });
 
 					return {
 						content: [
