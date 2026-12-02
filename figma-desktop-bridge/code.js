@@ -485,6 +485,64 @@ async function resolveSlotNode(params) {
   throw new Error('Provide slotId OR (instanceId + slotName)');
 }
 
+// RESIZE_NODE, sizing-aware (sliced out and run by tests/resize-node-sizing.test.ts).
+// On an axis that is HUG or FILL, node.resize() silently switches that axis to
+// FIXED, and node.resizeWithoutConstraints() keeps the mode but ignores the new
+// size. Either way the caller got a success with a different result than asked.
+// So: an axis whose size would change while it is HUG or FILL is refused, unless
+// msg.allowSizingChange is true, in which case it is switched to FIXED first
+// (so both resize calls apply it) and the switch is reported.
+function resizeNodeSizingAware(node, msg) {
+  var AXES = [
+    { key: 'layoutSizingHorizontal', name: 'width', label: 'Width', want: msg.width, have: node.width },
+    { key: 'layoutSizingVertical', name: 'height', label: 'Height', want: msg.height, have: node.height }
+  ];
+  var DESCRIBE = { HUG: 'Hug (it follows its content)', FILL: 'Fill (it stretches with its parent)' };
+  var round = function(n) { return Math.round(n * 100) / 100; };
+  var affected = [];
+  // An axis within 0.01px of its current size is left exactly as it is: passing
+  // even a sub-pixel change to resize() would switch a HUG/FILL axis to FIXED.
+  var targetW = Math.abs(msg.width - node.width) < 0.01 ? node.width : msg.width;
+  var targetH = Math.abs(msg.height - node.height) < 0.01 ? node.height : msg.height;
+  for (var i = 0; i < AXES.length; i++) {
+    var a = AXES[i];
+    if (Math.abs(a.want - a.have) < 0.01) continue;
+    var mode = a.key in node ? node[a.key] : 'FIXED';
+    if (mode === 'HUG' || mode === 'FILL') affected.push({ axis: a, mode: mode });
+  }
+
+  if (affected.length && msg.allowSizingChange !== true) {
+    var parts = affected.map(function(f) {
+      return f.axis.label + ' is ' + DESCRIBE[f.mode] + '. Resizing it to ' + round(f.axis.want) + 'px would switch it to Fixed (now ' + round(f.axis.have) + 'px).';
+    });
+    return {
+      error: parts.join(' ') + ' Nothing was changed. To make it fixed on purpose, call again with allowSizingChange: true. ' +
+        'To keep ' + (affected.length > 1 ? 'them' : 'it') + ' as ' + (affected.length > 1 ? 'they are' : 'it is') + ', pass the current ' +
+        affected.map(function(f) { return f.axis.name; }).join(' and ') + ' unchanged, or use figma_set_layout to change sizing.'
+    };
+  }
+
+  var sizingChanged = [];
+  for (var j = 0; j < affected.length; j++) {
+    node[affected[j].axis.key] = 'FIXED';
+    sizingChanged.push({ axis: affected[j].axis.name, from: affected[j].mode, to: 'FIXED' });
+  }
+
+  if (msg.withConstraints) {
+    node.resize(targetW, targetH);
+  } else {
+    node.resizeWithoutConstraints(targetW, targetH);
+  }
+
+  var out = { id: node.id, name: node.name, width: node.width, height: node.height };
+  if ('layoutSizingHorizontal' in node) {
+    out.horizontalSizing = node.layoutSizingHorizontal;
+    out.verticalSizing = node.layoutSizingVertical;
+  }
+  return { node: out, sizingChanged: sizingChanged };
+}
+// RESIZE_NODE, sizing-aware: end
+
 // Listen for requests from UI (e.g., component data requests, write operations)
 figma.ui.onmessage = async (msg) => {
 
@@ -3482,19 +3540,19 @@ figma.ui.onmessage = async (msg) => {
         throw new Error('Node type ' + node.type + ' does not support resize');
       }
 
-      if (msg.withConstraints) {
-        node.resize(msg.width, msg.height);
-      } else {
-        node.resizeWithoutConstraints(msg.width, msg.height);
+      var resized = resizeNodeSizingAware(node, msg);
+      if (resized.error) {
+        throw new Error(resized.error);
       }
 
-      console.log('🌉 [Desktop Bridge] Node resized to:', msg.width, 'x', msg.height);
+      console.log('🌉 [Desktop Bridge] Node resized to:', resized.node.width, 'x', resized.node.height);
 
       figma.ui.postMessage({
         type: 'RESIZE_NODE_RESULT',
         requestId: msg.requestId,
         success: true,
-        node: { id: node.id, name: node.name, width: node.width, height: node.height }
+        node: resized.node,
+        sizingChanged: resized.sizingChanged
       });
 
     } catch (error) {
