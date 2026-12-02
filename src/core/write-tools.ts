@@ -3345,7 +3345,7 @@ SIZE GUIDANCE: hard cap 100 variants. The timeout auto-scales with variant count
 		"figma_lint_design",
 		{
 			description:
-				"Check a node tree (or the current page) for WCAG 2.2 problems — contrast, non-text contrast, color-only meaning, focus indicators, target size, alt text, headings, reflow, reading order, disabled context — plus design-system issues (hardcoded colors, missing text styles, detached components, wrong-role tokens) and layout issues. Findings carry severity and WCAG level. Readability hints (line height, letter spacing…) are opt-in via rules ['best-practice']; they are not WCAG failures.",
+				"Check a node tree (or the current page) for WCAG 2.2 problems — contrast, non-text contrast, color-only meaning, focus indicators, target size, alt text, headings, reflow, reading order, disabled context — plus design-system issues (hardcoded colors, missing text styles, detached components, wrong-role tokens) and layout issues. Findings carry severity, WCAG level, the node's type and path, and definedBy when a component defines the node (fix it there, not by overriding the instance). Naming, style and layout findings on layers inside instances come back apart in designSystemIssues. Hidden layers are skipped. Readability hints (line height, letter spacing…) are opt-in via rules ['best-practice']; they are not WCAG failures.",
 			inputSchema: z.object({
 				nodeId: z
 					.string()

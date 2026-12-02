@@ -4070,8 +4070,8 @@ figma_lint_design({
 
 **Parameters:**
 - `nodeId` (optional): Node ID to lint (defaults to current page)
-- `rules` (optional): Rule filter — `["all"]` (default), `["wcag"]` (14 rules), `["design-system"]`, `["layout"]`, or specific rule IDs
-- `maxDepth` (optional): Maximum tree depth to traverse (default: 10)
+- `rules` (optional): Rule filter — default `["wcag", "design-system", "layout"]`; also `["best-practice"]`, `["all"]`, or specific rule IDs
+- `maxDepth` (optional): Maximum tree depth to traverse (default: 10). When it stops the walk, the result says so in `skipped`
 - `maxFindings` (optional): Maximum findings before stopping (default: 100)
 
 **Rule Groups:**
@@ -4089,7 +4089,7 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | Rule | Severity | Level | Description |
 |------|----------|-------|-------------|
 | `wcag-contrast` | critical | AA | Text contrast below 4.5:1 (3:1 for large text ≥24px or ≥18.5px bold) |
-| `wcag-non-text-contrast` | critical | AA | UI component/graphical object below 3:1 against background |
+| `wcag-non-text-contrast` | critical | AA | UI component/graphical object below 3:1 against background. A placed instance is checked as the component it is, whatever its layer was renamed to |
 | `wcag-color-only` | critical | A | Information conveyed only through color (no icon/border indicator) |
 | `wcag-target-size` | critical | AA | Interactive elements smaller than 24x24px |
 | `wcag-focus-indicator` | critical | AA | Interactive component missing a focus variant, or a focus variant with no ring, outline or shadow (on the variant or its layers) that its non-focus state doesn't already have — blocker for keyboard users |
@@ -4097,7 +4097,7 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | `wcag-text-size` | warning | best-practice | Text below 12px (readability best practice — WCAG 1.4.4 is about zoom support, not minimum size) |
 | `wcag-letter-spacing` | warning | best-practice | Negative letter spacing harms readability |
 | `wcag-image-alt` | warning | A | Image fills without description annotation |
-| `wcag-heading-hierarchy` | warning | A | Heading levels skip (e.g., H1 → H3) |
+| `wcag-heading-hierarchy` | warning | A | Heading levels skip (e.g., H1 → H3). Levels are read only where the design states them: `H2` / `Heading 3` in a layer, text style or component name, or a `Level` property. Never guessed from font size |
 | `wcag-reflow` | warning | AA | Fixed-position frames; content must support 320px min width (400% zoom on 1280px) |
 | `wcag-reading-order` | warning | A | Layer order doesn't match visual reading order |
 | `wcag-line-height` | info | best-practice | Line height below 1.5x (WCAG 1.4.12 requires supporting user overrides, not specific defaults) |
@@ -4105,8 +4105,8 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | `token-misuse` | warning | — | Variable name prefix doesn't match usage (e.g., bg/* token as text fill) |
 | `hardcoded-color` | warning | — | Solid fills not bound to a variable or style |
 | `no-text-style` | warning | — | Text nodes without an applied text style |
-| `default-name` | warning | — | Nodes with generic Figma names |
-| `detached-component` | warning | — | Frames with component naming but not a component |
+| `default-name` | warning | — | Layers with generic Figma names (`Frame 12`). Instances are exempt: one named after its component is correctly named |
+| `detached-component` | warning | — | Frames Figma records as detached from an instance (`detachedFrom` names the component). A `/` in a frame's name is not a signal |
 | `no-autolayout` | warning | — | Frames with 2+ children without auto-layout |
 | `empty-container` | info | — | Frames with zero children |
 
@@ -4123,7 +4123,8 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
       "count": 3,
       "description": "Text does not meet WCAG AA contrast ratio",
       "nodes": [
-        { "id": "1:2", "name": "Label", "ratio": "2.3:1", "required": "4.5:1", "fg": "#AAAAAA", "bg": "#FFFFFF" }
+        { "id": "I5:1;1:2", "name": "label", "type": "TEXT", "path": "Toolbar > Button > label", "definedBy": "Button",
+          "ratio": "2.3:1", "required": "4.5:1", "fg": "#AAAAAA", "bg": "#FFFFFF" }
       ]
     }
   ],
@@ -4132,9 +4133,23 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
     "warning": 8,
     "info": 1,
     "total": 12
-  }
+  },
+  "designSystemIssues": {
+    "note": "Layers inside component instances…",
+    "total": 2,
+    "items": [
+      { "component": "Kbd", "rule": "no-text-style", "severity": "warning", "layer": "⌘", "type": "TEXT", "count": 2, "nodeIds": ["I8:1;16:6", "I8:2;16:6"] }
+    ]
+  },
+  "skipped": { "hiddenLayers": 4 }
 }
 ```
+
+**Reading the result:**
+- Every finding carries the node's `type` and its `path` from the linted root. `definedBy` names the component that defines the node: the instance's own component, or the nearest enclosing instance's for a layer inside one. A finding with `definedBy` is fixed in that component (or by picking another variant), not by overriding the instance.
+- `designSystemIssues` holds the naming, style and layout findings (`design-system` and `layout` rules) on layers **inside** component instances, once per component layer with a `count`. They can't be fixed from the instance, so they aren't in `categories` or `summary`. A value that was overridden on the instance stays in `categories` with `overriddenOnInstance: true`. WCAG findings always stay in `categories`.
+- Hidden layers aren't rendered and aren't linted (`skipped.hiddenLayers`), except layers hidden inside a component definition you lint directly. `skipped.belowMaxDepth` counts layers whose children weren't visited because of `maxDepth`.
+- `notes` says when a rule couldn't check something, e.g. headings that state no level.
 
 **Natural language triggers:**
 - "Check my design for accessibility issues"

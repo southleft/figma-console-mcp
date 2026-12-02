@@ -4692,15 +4692,15 @@ figma.ui.onmessage = async (msg) => {
         'wcag-letter-spacing': 'Negative letter spacing (tighter than default) harms readability — a best-practice hint, not a WCAG failure. WCAG 1.4.12 is about supporting user-overridden spacing without loss of content (verified in code), not the default tracking in the design.',
         'wcag-paragraph-spacing': 'Multi-paragraph text has paragraph spacing below 2x font size — a readability best practice (only flagged when a text node has 2+ paragraphs). NOT a WCAG failure: 1.4.12 requires content to survive a user overriding paragraph spacing to 2x without loss of content, verified in code, not by the default value in the design.',
         'wcag-image-alt': 'Image or image fill has no description annotation for alternative text. All images need alt text; decorative images should be explicitly marked as decorative. Graphs and charts also need long descriptions (e.g., a data table) (WCAG 1.1.1)',
-        'wcag-heading-hierarchy': 'Heading levels skip a level (e.g., H1 followed by H3). Use H1 through H6 sequentially without skipping levels (WCAG 1.3.1)',
+        'wcag-heading-hierarchy': 'Heading levels skip a level (e.g., H1 followed by H3). Use H1 through H6 sequentially without skipping levels (WCAG 1.3.1). Levels are read only where the design states them (H1–H6 or "Heading 2" in a layer, text style or component name, or a Level property), never guessed from font size.',
         'wcag-reflow': 'Frame uses fixed positioning without auto-layout. Content must support 400% zoom on 1280px viewport (equivalent to 320px minimum width) without horizontal scrolling or loss of content (WCAG 1.4.10)',
         'wcag-reading-order': 'Visual position of elements does not match layer order. Keyboard navigation and screen reader order must follow a logical sequence (WCAG 1.3.2)',
         'wcag-disabled-no-context': 'Component set has disabled variants but its description gives no guidance on telling users why a control is disabled (helper text or a tooltip where it is used). Best practice, not a WCAG failure.',
         'token-misuse': 'Variable name prefix does not match its usage context (e.g., a bg/* token used as a text fill, or a text/* token used as a background). This may cause contrast issues and indicates a misbound token.',
         'hardcoded-color': 'Fill color is not bound to a variable or style',
         'no-text-style': 'Text node is not using a text style',
-        'default-name': 'Node has a default Figma name (e.g., "Frame 1")',
-        'detached-component': 'Frame uses component naming convention but is not a component or instance',
+        'default-name': 'Layer has a default Figma name (e.g., "Frame 1"). Instances are exempt: an instance named after its component is correctly named.',
+        'detached-component': 'Frame was detached from a component instance, so it no longer updates with the component',
         'no-autolayout': 'Frame with multiple children does not use auto-layout',
         'empty-container': 'Frame has no children'
       };
@@ -4720,6 +4720,48 @@ figma.ui.onmessage = async (msg) => {
         if (typeof name !== 'string') return false;
         var el = name.indexOf('__') >= 0 ? name.slice(name.lastIndexOf('__') + 2) : name;
         return interactiveNameRegex.test(lintNameWords(el));
+      }
+
+      // Form controls whose names double as everyday words ("select" is also a verb).
+      // They count only as the exact name of a component or instance ("Select",
+      // "Forms/Text Area"), never as a word somewhere in a layout frame's name.
+      var lintFormControlNames = { 'select': 1, 'combobox': 1, 'textarea': 1, 'text area': 1, 'textfield': 1, 'text field': 1 };
+      function lintIsFormControlName(name) {
+        if (typeof name !== 'string') return false;
+        var last = name.split('/').pop();
+        var words = lintNameWords(last).replace(/^[\s._]+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return lintFormControlNames[words] === 1;
+      }
+
+      // Main component of each INSTANCE the walk visits: { name, placed }.
+      // `name` is the component set's name (or the component's); `placed` is true
+      // for an instance that sits directly in the design, not inside another one.
+      var lintComponentOf = {};
+      async function lintResolveComponent(node) {
+        try {
+          var mc = typeof node.getMainComponentAsync === 'function' ? await node.getMainComponentAsync() : null;
+          if (!mc) return null;
+          var set = mc.parent && mc.parent.type === 'COMPONENT_SET' ? mc.parent : null;
+          return { name: set ? set.name : mc.name, variant: set ? mc.name : null };
+        } catch (e) { return null; }
+      }
+
+      // The name that makes this node a control, or null. A placed instance is
+      // what its COMPONENT is, whatever its layer was renamed to: a Text Input
+      // renamed "Search members" is still a text input. Layers inside components
+      // keep going by their own names, which are the same wherever the
+      // component is used.
+      function lintControlNameOf(node, nodeName, nodeType, nodeId) {
+        if (lintIsInteractiveName(nodeName)) return nodeName;
+        var isComponentNode = nodeType === 'INSTANCE' || nodeType === 'COMPONENT' || nodeType === 'COMPONENT_SET';
+        if (isComponentNode) {
+          var ownName = nodeName;
+          try { if (nodeType === 'COMPONENT' && node.parent && node.parent.type === 'COMPONENT_SET') ownName = node.parent.name; } catch (e) { /* skip */ }
+          if (lintIsFormControlName(ownName)) return ownName;
+        }
+        var ci = nodeType === 'INSTANCE' ? lintComponentOf[nodeId] : null;
+        if (ci && ci.placed && (lintIsInteractiveName(ci.name) || lintIsFormControlName(ci.name))) return ci.name;
+        return null;
       }
 
       // Inside a disabled/inactive state? WCAG 1.4.3 and 1.4.11 exempt inactive UI
@@ -4764,7 +4806,15 @@ figma.ui.onmessage = async (msg) => {
         var nm = n.name;
         if (n.type === 'COMPONENT' && n.parent && n.parent.type === 'COMPONENT_SET') nm = n.parent.name;
         var words = String(nm).split('/')[0].replace(/([a-z])([A-Z])/g, '$1 $2');
-        return lintControlWordRegex.test(words) && !lintGroupWordRegex.test(words);
+        if (lintControlWordRegex.test(words) && !lintGroupWordRegex.test(words)) return true;
+        if (lintIsFormControlName(nm)) return true;
+        // A placed instance is a control if its component is one, whatever the layer is called.
+        var ci = n.type === 'INSTANCE' ? lintComponentOf[n.id] : null;
+        if (ci && ci.placed) {
+          var cwords = String(ci.name).split('/')[0].replace(/([a-z])([A-Z])/g, '$1 $2');
+          return (lintControlWordRegex.test(cwords) && !lintGroupWordRegex.test(cwords)) || lintIsFormControlName(ci.name);
+        }
+        return false;
       }
       function lintHasInteractiveAncestor(node) {
         // Includes the lint root: linting a single control (a Checkbox) must not
@@ -4836,37 +4886,39 @@ figma.ui.onmessage = async (msg) => {
         return false;
       }
 
-      // Heading level detection from text style name or font size
-      var headingStyleRegex = /\bh(\d)\b|heading[\s-]*(\d)/i;
-      function lintGetHeadingLevel(node) {
-        // Try text style name first
+      // Heading levels. A level is only what the design STATES: "H2" or
+      // "Heading 3" in the layer name, the text style name or the component's
+      // name, or a "Level" property on the instance. Font size says nothing
+      // about level — a 18px standfirst, a 20px stat or avatar initials are not
+      // headings, and a large page title next to a small section title is not
+      // a skipped level — so size is never used.
+      var headingStyleRegex = /\bh([1-6])\b|\bheading[\s\-_\/]*([1-6])\b/i;
+      var headingLikeRegex = /\b(heading|headline|title|h[1-6])\b/i;
+      function lintLevelFromName(name) {
         try {
-          if (node.textStyleId && typeof node.textStyleId === 'string') {
-            // We can't resolve style name in plugin sandbox directly from ID alone,
-            // but we check the node name and font size as fallback
-          }
-        } catch (e) { /* skip */ }
-        // Check node name for heading patterns
-        try {
-          var match = headingStyleRegex.exec(node.name);
+          var match = headingStyleRegex.exec(String(name));
           if (match) return parseInt(match[1] || match[2], 10);
         } catch (e) { /* skip */ }
-        // Infer from font size (common convention)
+        return 0;
+      }
+      // A "Level" variant/property on the instance that holds the text ("Level=2", "Heading level=h3").
+      function lintLevelFromInstance(inst) {
         try {
-          var fs = node.fontSize;
-          if (typeof fs === 'number') {
-            if (fs >= 40) return 1;
-            if (fs >= 32) return 2;
-            if (fs >= 24) return 3;
-            if (fs >= 20) return 4;
-            if (fs >= 18) return 5;
+          var props = inst.componentProperties || inst.variantProperties || {};
+          for (var pk in props) {
+            if (!/level/i.test(pk)) continue;
+            var pv = props[pk];
+            var raw = pv && typeof pv === 'object' && 'value' in pv ? pv.value : pv;
+            var m = /^\s*h?([1-6])\s*$/i.exec(String(raw));
+            if (m) return parseInt(m[1], 10);
           }
-        } catch (e) { /* mixed */ }
-        return 0; // Not a heading
+        } catch (e) { /* skip */ }
+        return 0;
       }
 
-      // Tracking for heading hierarchy check (reset per root scan)
-      var headingSequence = [];
+      // Text layers that may be headings, in document order; levels are settled
+      // after the walk (text style names of library styles need an async lookup).
+      var headingCandidates = [];
 
       // Tracking for reading order check — collect positioned children per parent
       // (checked after tree walk per-frame)
@@ -4931,6 +4983,17 @@ figma.ui.onmessage = async (msg) => {
         } catch (e) { /* ignore */ }
       }
 
+      // Text style names, for heading levels stated in a style name ("Heading/H2").
+      var lintTextStyleNames = {};
+      if (activeRuleSet['wcag-heading-hierarchy']) {
+        try {
+          var headingStyles = await figma.getLocalTextStylesAsync();
+          for (var hsi = 0; hsi < headingStyles.length; hsi++) {
+            lintTextStyleNames[headingStyles[hsi].id] = headingStyles[hsi].name;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
       // ---- Findings storage ----
       var findings = {};
       for (var ai = 0; ai < allRuleIds.length; ai++) {
@@ -4941,13 +5004,37 @@ figma.ui.onmessage = async (msg) => {
       var totalFindings = 0;
       var nodesScanned = 0;
       var truncated = false;
+      var hiddenSkipped = 0;      // hidden layers (and everything under them) left out
+      var depthCutSubtrees = 0;   // layers at maxDepth whose children weren't visited
+      // Per visited node: its type, its path from the lint root, the component
+      // that defines it (its own, for an instance; the nearest enclosing
+      // instance's, for a layer inside one) and the placed instance it sits in.
+      var lintMeta = {};
+
+      // Where the root itself sits: inside an instance, or inside a component definition.
+      var rootCtx = { parentPath: '', inst: null, near: null, def: false };
+      try {
+        var above = rootNode.parent;
+        var enclosing = [];
+        while (above && above.type !== 'PAGE' && above.type !== 'DOCUMENT') { enclosing.unshift(above); above = above.parent; }
+        for (var ei = 0; ei < enclosing.length; ei++) {
+          var enc = enclosing[ei];
+          if (enc.type === 'COMPONENT' || enc.type === 'COMPONENT_SET') rootCtx.def = true;
+          if (enc.type === 'INSTANCE') {
+            var encInfo = await lintResolveComponent(enc);
+            var encName = encInfo ? encInfo.name : enc.name;
+            if (!rootCtx.inst) rootCtx.inst = { id: enc.id, name: enc.name, component: encName, node: enc };
+            rootCtx.near = { component: encName, node: enc };
+          }
+        }
+      } catch (e) { /* root has no readable ancestors */ }
 
       // ---- Tree walk ----
-      function walkNode(node, depth) {
+      // Async only to read each instance's main component (getMainComponentAsync
+      // is the one way to get it under documentAccess: dynamic-page).
+      async function walkNode(node, depth, ctx) {
         if (depth > maxDepth) return;
         if (truncated) return;
-
-        nodesScanned++;
 
         var nodeType, nodeName, nodeId;
         try {
@@ -4957,6 +5044,34 @@ figma.ui.onmessage = async (msg) => {
         } catch (e) {
           return; // Slot sublayer — skip entirely
         }
+
+        // A hidden layer isn't rendered, so nothing on or under it is a finding
+        // for this design. The exception is a layer hidden in a component
+        // DEFINITION being linted: it's a part a property turns on.
+        if (node !== rootNode) {
+          var isHidden = false;
+          try { isHidden = node.visible === false; } catch (e) { /* skip */ }
+          if (isHidden && !(ctx.def && !ctx.inst)) { hiddenSkipped++; return; }
+        }
+
+        nodesScanned++;
+
+        var compInfo = null;
+        var placedInst = null; // set when this node is an instance placed directly in the design
+        if (nodeType === 'INSTANCE') {
+          compInfo = await lintResolveComponent(node);
+          if (compInfo) lintComponentOf[nodeId] = { name: compInfo.name, placed: !ctx.inst };
+          if (!ctx.inst) placedInst = { id: nodeId, name: nodeName, component: compInfo ? compInfo.name : nodeName, node: node };
+        }
+        var myPath = node === rootNode ? '' : (ctx.parentPath ? ctx.parentPath + ' > ' + nodeName : String(nodeName));
+        lintMeta[nodeId] = {
+          type: nodeType,
+          path: myPath,
+          definedBy: nodeType === 'INSTANCE' ? (compInfo ? compInfo.name : null) : (ctx.near ? ctx.near.component : null),
+          // The placed instance whose component defines this node: the one it
+          // sits in, or itself (an instance's own fill comes from its component too).
+          inst: ctx.inst || placedInst
+        };
 
         // Skip pages for most checks but still recurse into their children
         var isPage = nodeType === 'PAGE';
@@ -5029,7 +5144,8 @@ figma.ui.onmessage = async (msg) => {
         // wcag-target-size: Interactive elements < 24x24
         if (activeRuleSet['wcag-target-size'] && !isPage && !isSection && !truncated) {
           try {
-            if ((nodeType === 'FRAME' || nodeType === 'COMPONENT' || nodeType === 'INSTANCE' || nodeType === 'COMPONENT_SET') && lintIsInteractiveName(nodeName) && !lintGroupWordRegex.test(String(nodeName).replace(/([a-z])([A-Z])/g, '$1 $2')) && !lintHasInteractiveAncestor(node)) {
+            var targetName = (nodeType === 'FRAME' || nodeType === 'COMPONENT' || nodeType === 'INSTANCE' || nodeType === 'COMPONENT_SET') ? lintControlNameOf(node, nodeName, nodeType, nodeId) : null;
+            if (targetName && !lintGroupWordRegex.test(String(targetName).replace(/([a-z])([A-Z])/g, '$1 $2')) && !lintHasInteractiveAncestor(node)) {
               var tw = node.width;
               var th = node.height;
               var tbox = node.absoluteBoundingBox;
@@ -5076,7 +5192,7 @@ figma.ui.onmessage = async (msg) => {
         // a field whose border meets 3:1 passes even if its fill is close to the page.
         if (activeRuleSet['wcag-non-text-contrast'] && !isPage && !isSection && !truncated && !lintIsDisabledState(node)) {
           try {
-            if ((nodeType === 'FRAME' || nodeType === 'COMPONENT' || nodeType === 'INSTANCE' || nodeType === 'COMPONENT_SET') && lintIsInteractiveName(nodeName)) {
+            if ((nodeType === 'FRAME' || nodeType === 'COMPONENT' || nodeType === 'INSTANCE' || nodeType === 'COMPONENT_SET') && lintControlNameOf(node, nodeName, nodeType, nodeId)) {
               var uiFill = lintGetNodeFillColor(node);
               var uiStroke = lintGetNodeStrokeColor(node);
               var uiBg = lintGetEffectiveBg(node);
@@ -5347,10 +5463,32 @@ figma.ui.onmessage = async (msg) => {
         // wcag-heading-hierarchy: Track heading levels for hierarchy check (WCAG 1.3.1)
         if (activeRuleSet['wcag-heading-hierarchy'] && nodeType === 'TEXT' && !truncated) {
           try {
-            var hlevel = lintGetHeadingLevel(node);
-            if (hlevel > 0) {
-              headingSequence.push({ level: hlevel, id: nodeId, name: nodeName });
+            var hStyleId = '';
+            try { if (typeof node.textStyleId === 'string') hStyleId = node.textStyleId; } catch (e) { /* mixed */ }
+            var hLevel = lintLevelFromName(nodeName);
+            var hFrom = hLevel ? 'layer name' : null;
+            if (!hLevel && ctx.near) {
+              var nearName = '';
+              try { nearName = ctx.near.node.name; } catch (e) { /* skip */ }
+              hLevel = lintLevelFromName(nearName);
+              if (hLevel) hFrom = 'layer name of its instance "' + nearName + '"';
+              if (!hLevel) {
+                hLevel = lintLevelFromInstance(ctx.near.node);
+                if (hLevel) hFrom = 'Level property of "' + ctx.near.component + '"';
+              }
+              if (!hLevel) {
+                hLevel = lintLevelFromName(ctx.near.component);
+                if (hLevel) hFrom = 'component "' + ctx.near.component + '"';
+              }
             }
+            headingCandidates.push({
+              id: nodeId,
+              name: nodeName,
+              level: hLevel,
+              from: hFrom,
+              styleId: hStyleId,
+              headingLike: headingLikeRegex.test(String(nodeName)) || (ctx.near ? headingLikeRegex.test(String(ctx.near.component)) : false)
+            });
           } catch (e) { /* skip */ }
         }
 
@@ -5642,8 +5780,10 @@ figma.ui.onmessage = async (msg) => {
           } catch (e) { /* slot sublayer or mixed */ }
         }
 
-        // default-name: Nodes with default Figma names
-        if (activeRuleSet['default-name'] && !isPage && !truncated) {
+        // default-name: Nodes with default Figma names. Not instances: an
+        // instance's default name IS its component's name, so an instance of a
+        // component called "Text" or "Group" is correctly named "Text" / "Group".
+        if (activeRuleSet['default-name'] && !isPage && nodeType !== 'INSTANCE' && !truncated) {
           try {
             if (defaultNameRegex.test(nodeName)) {
               if (totalFindings < maxFindings) {
@@ -5660,15 +5800,18 @@ figma.ui.onmessage = async (msg) => {
           } catch (e) { /* slot sublayer */ }
         }
 
-        // detached-component: Frames with "/" in name but not component/instance
+        // detached-component: a frame Figma itself records as detached from an
+        // instance (detachedInfo). The name says nothing: "Section / Profile" is
+        // an ordinary way to name a layout frame.
         if (activeRuleSet['detached-component'] && nodeType === 'FRAME' && !truncated) {
           try {
-            if (nodeName.indexOf('/') !== -1) {
+            var detached = node.detachedInfo;
+            if (detached) {
               if (totalFindings < maxFindings) {
-                findings['detached-component'].push({
-                  id: nodeId,
-                  name: nodeName
-                });
+                var detachedFinding = { id: nodeId, name: nodeName };
+                if (detached.type === 'library' && detached.componentKey) detachedFinding.detachedFrom = { library: true, componentKey: detached.componentKey };
+                else if (detached.componentId) detachedFinding.detachedFrom = { componentId: detached.componentId };
+                findings['detached-component'].push(detachedFinding);
                 totalFindings++;
               } else {
                 truncated = true;
@@ -5727,18 +5870,28 @@ figma.ui.onmessage = async (msg) => {
         }
 
         // ---- Recurse into children ----
-        try {
-          if (node.children) {
-            for (var ci = 0; ci < node.children.length; ci++) {
+        var kids = null;
+        try { kids = node.children; } catch (e) { /* no children or slot sublayer */ }
+        if (kids && kids.length) {
+          if (depth + 1 > maxDepth) {
+            depthCutSubtrees++;
+          } else {
+            var childCtx = {
+              parentPath: myPath,
+              inst: ctx.inst || placedInst,
+              near: nodeType === 'INSTANCE' ? { component: compInfo ? compInfo.name : nodeName, node: node } : ctx.near,
+              def: ctx.def || nodeType === 'COMPONENT' || nodeType === 'COMPONENT_SET'
+            };
+            for (var kci = 0; kci < kids.length; kci++) {
               if (truncated) break;
-              walkNode(node.children[ci], depth + 1);
+              try { await walkNode(kids[kci], depth + 1, childCtx); } catch (e) { /* slot sublayer */ }
             }
           }
-        } catch (e) { /* no children or slot sublayer */ }
+        }
       }
 
       // ---- Execute walk ----
-      walkNode(rootNode, 0);
+      await walkNode(rootNode, 0, rootCtx);
 
       // ---- Post-walk: target size with the WCAG 2.5.8 spacing exception ----
       // An undersized target passes when a 24px circle centred on it intersects no
@@ -5776,9 +5929,35 @@ figma.ui.onmessage = async (msg) => {
       }
 
       // ---- Post-walk: heading hierarchy validation ----
-      if (activeRuleSet['wcag-heading-hierarchy'] && headingSequence.length >= 2 && !truncated) {
+      // Settle the levels still unknown from the text style's name, then check
+      // the headings whose level the design states. Text with no stated level
+      // takes no part: its level can't be known from the design.
+      var headingsWithoutLevel = 0;
+      if (activeRuleSet['wcag-heading-hierarchy'] && headingCandidates.length) {
+        var headingSequence = [];
+        for (var hci = 0; hci < headingCandidates.length; hci++) {
+          var hc = headingCandidates[hci];
+          if (!hc.level && hc.styleId) {
+            var hStyleName = lintTextStyleNames[hc.styleId];
+            if (hStyleName === undefined) {
+              hStyleName = null;
+              try {
+                var hStyle = typeof figma.getStyleByIdAsync === 'function' ? await figma.getStyleByIdAsync(hc.styleId) : null;
+                if (hStyle && hStyle.name) hStyleName = hStyle.name;
+              } catch (e) { /* unavailable style */ }
+              lintTextStyleNames[hc.styleId] = hStyleName;
+            }
+            if (hStyleName) {
+              hc.level = lintLevelFromName(hStyleName);
+              if (hc.level) hc.from = 'text style "' + hStyleName + '"';
+              else if (headingLikeRegex.test(hStyleName)) hc.headingLike = true;
+            }
+          }
+          if (hc.level) headingSequence.push(hc);
+          else if (hc.headingLike) headingsWithoutLevel++;
+        }
         var prevLevel = 0;
-        for (var hi = 0; hi < headingSequence.length; hi++) {
+        for (var hi = 0; hi < headingSequence.length && !truncated; hi++) {
           var h = headingSequence[hi];
           if (prevLevel > 0 && h.level > prevLevel + 1) {
             // Skipped a level (e.g., H1 → H3)
@@ -5788,6 +5967,7 @@ figma.ui.onmessage = async (msg) => {
                 name: h.name,
                 level: h.level,
                 previousLevel: prevLevel,
+                levelFrom: h.from,
                 suggestion: 'Expected H' + (prevLevel + 1) + ' but found H' + h.level + '. Do not skip heading levels.'
               });
               totalFindings++;
@@ -5800,24 +5980,100 @@ figma.ui.onmessage = async (msg) => {
         }
       }
 
+      // ---- Post-walk: name the component a detached frame came from ----
+      if (findings['detached-component']) {
+        for (var dfi = 0; dfi < findings['detached-component'].length; dfi++) {
+          var df = findings['detached-component'][dfi].detachedFrom;
+          if (!df || !df.componentId) continue;
+          try {
+            var dfComponent = await figma.getNodeByIdAsync(df.componentId);
+            if (dfComponent) {
+              df.name = dfComponent.parent && dfComponent.parent.type === 'COMPONENT_SET' ? dfComponent.parent.name : dfComponent.name;
+            }
+          } catch (e) { /* component no longer in the file */ }
+        }
+      }
+
       // ---- Build response ----
+      // Every finding says what the node is (type), where it sits (path from the
+      // lint root) and, for an instance or a layer inside one, which component
+      // defines it (definedBy).
+      //
+      // How-it's-built findings (naming, styles, layout) on a layer INSIDE an
+      // instance are the component's, not this design's: nobody can rename or
+      // restructure a layer from the instance. They're reported apart, grouped
+      // per component layer, as design-system issues — unless the value was
+      // overridden on this instance, which makes it this design's again. WCAG
+      // findings stay in the main list wherever they are (they affect what
+      // people see), with definedBy saying where the fix belongs.
+      var structureRules = {
+        'default-name': [], 'detached-component': [], 'no-autolayout': [], 'empty-container': [],
+        'hardcoded-color': ['fills', 'fillStyleId'],
+        'token-misuse': ['fills', 'fillStyleId'],
+        'no-text-style': ['textStyleId', 'fontName', 'fontSize']
+      };
+      function lintOverriddenHere(inst, nodeId, fields) {
+        if (!fields.length) return false;
+        if (!inst.overridden) {
+          inst.overridden = {};
+          try {
+            var ovList = inst.node.overrides || [];
+            for (var ovi = 0; ovi < ovList.length; ovi++) inst.overridden[ovList[ovi].id] = ovList[ovi].overriddenFields || [];
+          } catch (e) { /* overrides unavailable */ }
+        }
+        var ovFields = inst.overridden[nodeId] || [];
+        for (var ofi = 0; ofi < fields.length; ofi++) if (ovFields.indexOf(fields[ofi]) !== -1) return true;
+        return false;
+      }
+
       var categories = [];
       var summaryObj = { critical: 0, warning: 0, info: 0, total: 0 };
+      var dsIssueIndex = {};
+      var dsIssues = [];
 
       for (var rk = 0; rk < allRuleIds.length; rk++) {
         var ruleId = allRuleIds[rk];
         if (!findings[ruleId] || findings[ruleId].length === 0) continue;
         var sev = severityMap[ruleId];
+        var kept = [];
+        for (var fi2 = 0; fi2 < findings[ruleId].length; fi2++) {
+          var finding2 = findings[ruleId][fi2];
+          var meta = lintMeta[finding2.id];
+          if (meta) {
+            if (!finding2.type) finding2.type = meta.type;
+            if (meta.path) finding2.path = meta.path;
+            if (meta.definedBy) finding2.definedBy = meta.definedBy;
+            if (structureRules[ruleId] && meta.inst) {
+              if (lintOverriddenHere(meta.inst, finding2.id, structureRules[ruleId])) {
+                finding2.overriddenOnInstance = true;
+              } else {
+                var owner = meta.definedBy || meta.inst.component;
+                var dsKey = ruleId + '|' + owner + '|' + String(finding2.id).split(';').pop();
+                var dsItem = dsIssueIndex[dsKey];
+                if (!dsItem) {
+                  dsItem = { component: owner, rule: ruleId, severity: sev, layer: finding2.name, type: meta.type, count: 0, nodeIds: [] };
+                  dsIssueIndex[dsKey] = dsItem;
+                  dsIssues.push(dsItem);
+                }
+                dsItem.count++;
+                if (dsItem.nodeIds.length < 3) dsItem.nodeIds.push(finding2.id);
+                continue;
+              }
+            }
+          }
+          kept.push(finding2);
+        }
+        if (kept.length === 0) continue;
         categories.push({
           rule: ruleId,
           severity: sev,
           wcagLevel: wcagLevelMap[ruleId] || null,
-          count: findings[ruleId].length,
+          count: kept.length,
           description: ruleDescriptions[ruleId],
-          nodes: findings[ruleId]
+          nodes: kept
         });
-        summaryObj[sev] = (summaryObj[sev] || 0) + findings[ruleId].length;
-        summaryObj.total += findings[ruleId].length;
+        summaryObj[sev] = (summaryObj[sev] || 0) + kept.length;
+        summaryObj.total += kept.length;
       }
 
       var responseData = {
@@ -5827,6 +6083,31 @@ figma.ui.onmessage = async (msg) => {
         categories: categories,
         summary: summaryObj
       };
+
+      if (dsIssues.length) {
+        var dsTotal = 0;
+        for (var dsi = 0; dsi < dsIssues.length; dsi++) dsTotal += dsIssues[dsi].count;
+        responseData.designSystemIssues = {
+          note: 'Layers inside component instances. The component defines them, so these are issues for the design system to fix in the component, not something to override here. Not counted in summary.',
+          total: dsTotal,
+          items: dsIssues
+        };
+      }
+
+      // What the walk left out, so "no findings" is never mistaken for "all checked".
+      if (hiddenSkipped || depthCutSubtrees) {
+        responseData.skipped = {};
+        if (hiddenSkipped) responseData.skipped.hiddenLayers = hiddenSkipped;
+        if (depthCutSubtrees) {
+          responseData.skipped.belowMaxDepth = depthCutSubtrees;
+          responseData.skipped.maxDepth = maxDepth;
+        }
+      }
+      if (headingsWithoutLevel > 0 && (!findings['wcag-heading-hierarchy'] || findings['wcag-heading-hierarchy'].length === 0)) {
+        responseData.notes = [
+          'wcag-heading-hierarchy: ' + headingsWithoutLevel + ' heading-like text layer(s) state no level (H1–H6) in their layer, text style or component name, so their order was not checked. Heading level is not inferred from font size.'
+        ];
+      }
 
       if (truncated) {
         responseData.warning = 'Showing first ' + maxFindings + ' findings...';
