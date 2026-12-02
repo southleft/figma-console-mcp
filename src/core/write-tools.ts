@@ -89,6 +89,98 @@ return { node: { id: node.id, name: node.name }, fontName: fn, fontSize: node.fo
 `;
 
 /**
+ * Where new nodes go. The Plugin API creates every node (figma.createFrame(),
+ * component.createInstance(), node.clone()) on figma.currentPage: the page
+ * open in Figma, which is not necessarily the page being worked on. With
+ * `parentId`, figma_execute runs the caller's code inside this wrapper: every
+ * node the script leaves at the top level of that page is moved into the
+ * target when it ends (also when it throws, so partial work is found where
+ * it's expected). The open page is never switched. It returns the caller's
+ * result with what was moved.
+ */
+export function wrapWithParent(code: string, parentId: string): string {
+	return `const __fcTarget = await figma.getNodeByIdAsync(${JSON.stringify(parentId)});
+if (!__fcTarget) throw new Error('parentId ' + ${JSON.stringify(parentId)} + ' was not found in this file.');
+if (typeof __fcTarget.appendChild !== 'function') throw new Error('parentId ' + ${JSON.stringify(parentId)} + ' is a ' + __fcTarget.type + ', which cannot hold other nodes. Pass a page, section or frame.');
+if (__fcTarget.type === 'PAGE' && typeof __fcTarget.loadAsync === 'function') await __fcTarget.loadAsync();
+const __fcPage = figma.currentPage;
+const __fcBefore = {};
+for (const n of __fcPage.children) __fcBefore[n.id] = true;
+const __fcPlace = () => {
+  const moved = [], notMoved = [];
+  if (__fcTarget.id === __fcPage.id) return { moved, notMoved };
+  for (const n of __fcPage.children.slice()) {
+    if (__fcBefore[n.id]) continue;
+    try { __fcTarget.appendChild(n); moved.push(n.id); }
+    catch (e) { notMoved.push({ id: n.id, name: n.name, error: e && e.message ? e.message : String(e) }); }
+  }
+  return { moved, notMoved };
+};
+let __fcResult;
+try {
+  __fcResult = await (async () => {
+${code}
+  })();
+} catch (e) {
+  __fcPlace();
+  throw e;
+}
+const __fcPlaced = __fcPlace();
+return { __figmaConsolePlacement: { parentId: __fcTarget.id, parentName: __fcTarget.name, parentType: __fcTarget.type, fromPage: __fcPage.name, moved: __fcPlaced.moved, notMoved: __fcPlaced.notMoved }, result: __fcResult };`;
+}
+
+/** The plugin's own check for results that usually mean "nothing found", for a result the wrapper returned inside an envelope. */
+export function analyzeExecuteResult(result: unknown): { type: string; isNull: boolean; isUndefined: boolean; isEmpty: boolean; warning: string | null } {
+	const analysis = { type: typeof result, isNull: result === null, isUndefined: result === undefined, isEmpty: false, warning: null as string | null };
+	if (Array.isArray(result)) {
+		analysis.isEmpty = result.length === 0;
+		if (analysis.isEmpty) analysis.warning = "Code returned an empty array. If you were searching for nodes, none were found.";
+	} else if (result !== null && typeof result === "object") {
+		const r = result as Record<string, any>;
+		analysis.isEmpty = Object.keys(r).length === 0;
+		if (analysis.isEmpty) analysis.warning = "Code returned an empty object. The operation may not have found what it was looking for.";
+		if (r.length === 0 || r.count === 0 || r.foundCount === 0 || (r.nodes && r.nodes.length === 0)) {
+			analysis.warning = "Code returned a result indicating nothing was found (count/length is 0).";
+		}
+	} else if (result === null) analysis.warning = "Code returned null. The requested node or resource may not exist.";
+	else if (result === undefined) analysis.warning = "Code returned undefined. Make sure your code has a return statement.";
+	return analysis;
+}
+
+/**
+ * Plugin script for figma_clone_node. node.clone() puts the copy on
+ * figma.currentPage whatever page the original is on, so the copy is placed
+ * explicitly: in `parentId` when given, else right after the original in its
+ * own parent.
+ */
+export const CLONE_NODE_BODY = `
+const node = await figma.getNodeByIdAsync(P.nodeId);
+if (!node) throw new Error('Node not found: ' + P.nodeId);
+if (typeof node.clone !== 'function') throw new Error('Node type ' + node.type + ' does not support cloning');
+let parent = node.parent;
+if (P.parentId) {
+  parent = await figma.getNodeByIdAsync(P.parentId);
+  if (!parent) throw new Error('parentId ' + P.parentId + ' was not found in this file.');
+  if (typeof parent.appendChild !== 'function') throw new Error('parentId ' + P.parentId + ' is a ' + parent.type + ', which cannot hold other nodes. Pass a page, section or frame.');
+  if (parent.type === 'PAGE' && typeof parent.loadAsync === 'function') await parent.loadAsync();
+}
+const clone = node.clone();
+if (parent && clone.parent !== parent) {
+  try {
+    const at = !P.parentId && typeof parent.insertChild === 'function' ? parent.children.indexOf(node) : -1;
+    if (at >= 0) parent.insertChild(at + 1, clone);
+    else parent.appendChild(clone);
+  } catch (e) {
+    clone.remove();
+    throw new Error('Could not place the copy in ' + parent.type + ' "' + parent.name + '": ' + (e && e.message ? e.message : String(e)) + (P.parentId ? '' : ' Pass parentId to put it somewhere else.'));
+  }
+}
+let page = clone;
+while (page && page.type !== 'PAGE') page = page.parent;
+return { id: clone.id, name: clone.name, x: clone.x, y: clone.y, parent: clone.parent ? { id: clone.parent.id, name: clone.parent.name, type: clone.parent.type } : null, page: page ? page.name : null };
+`;
+
+/**
  * Plugin-side converter for motion variable values (see MOTION_VALUE_DOC).
  * Non-motion types pass through unchanged. Inlined into variable scripts.
  */
@@ -185,6 +277,7 @@ export function registerWriteTools(
 		{
 			description: `Run JavaScript in the Figma plugin context (full figma API) for anything other tools don't cover. Can modify the document.
 - Instances: change content with figma_set_instance_properties; editing text inside an instance fails silently.
+- New nodes (figma.createFrame(), createInstance(), clone()) land on the page open in Figma (figma.currentPage), which may not be the page you're working on. Pass parentId to have them moved into that page, section or frame when the script ends, without switching the open page.
 - Check resultAnalysis.warning for silent failures (empty or null results).
 - Before creating, screenshot the page and pick clear space; build inside a named Section or Frame, never overlapping existing work. Screenshot after.
 - Reuse an existing page with the same name instead of creating another. On failure, remove partial artifacts (node.remove()) before retrying.
@@ -208,16 +301,39 @@ export function registerWriteTools(
 					.describe(
 						"Local Mode: run in this open file (see figma_list_open_files) without changing the active file.",
 					),
+				parentId: z
+					.string()
+					.optional()
+					.describe(
+						"Page, section or frame id. Nodes the script leaves at the top level of the open page are moved here when it ends (placement.moved lists them).",
+					),
 			}),
 		},
-		async ({ code, timeout, fileKey }) => {
+		async ({ code, timeout, fileKey, parentId }) => {
 			try {
 				const connector = await getDesktopConnector();
 				const result = await connector.executeCodeViaUI(
-					code,
+					parentId ? wrapWithParent(code, parentId) : code,
 					Math.min(timeout, 300000),
 					fileKey,
 				);
+
+				// With parentId the script's own result comes back inside the
+				// wrapper's envelope, next to what was moved.
+				let scriptResult = result.result;
+				let resultAnalysis = result.resultAnalysis;
+				let placement: Record<string, unknown> | undefined;
+				if (
+					parentId &&
+					scriptResult &&
+					typeof scriptResult === "object" &&
+					"__figmaConsolePlacement" in scriptResult
+				) {
+					const p = (scriptResult as any).__figmaConsolePlacement;
+					placement = p.notMoved && p.notMoved.length ? p : { ...p, notMoved: undefined };
+					scriptResult = (scriptResult as any).result;
+					resultAnalysis = analyzeExecuteResult(scriptResult);
+				}
 
 				return {
 					content: [
@@ -225,9 +341,10 @@ export function registerWriteTools(
 							type: "text" as const,
 							text: JSON.stringify({
 								success: result.success,
-								result: result.result,
+								result: scriptResult,
 								error: result.error,
-								resultAnalysis: result.resultAnalysis,
+								resultAnalysis,
+								...(placement ? { placement } : {}),
 								fileContext: result.fileContext,
 								timestamp: Date.now(),
 							}),
@@ -1417,7 +1534,7 @@ return {
 	server.registerTool(
 		"figma_instantiate_component",
 		{
-			description: "Place an instance of a component. Pass BOTH componentKey and nodeId from a search or resolve result from this session (node IDs go stale between sessions); unpublished components need nodeId. Screenshot afterwards to check placement.",
+			description: "Place an instance of a component. Pass BOTH componentKey and nodeId from a search or resolve result from this session (node IDs go stale between sessions); unpublished components need nodeId. Pass parentId (a page, section or frame): without it the instance lands on the page open in Figma, which may not be the one you're working on. Screenshot afterwards to check placement.",
 			inputSchema: z.object({
 				componentKey: z
 					.string()
@@ -1453,7 +1570,7 @@ return {
 				parentId: z
 					.string()
 					.optional()
-					.describe("Parent to place it in."),
+					.describe("Page, section or frame to place it in (default: the page open in Figma)."),
 			}),
 		},
 		async ({
@@ -2192,18 +2309,27 @@ return {
 		"figma_clone_node",
 		{
 			description:
-				"Duplicate a node. The clone is placed at a slight offset from the original.",
+				"Duplicate a node. The copy goes right after the original in the same parent, at the same position, or into parentId (a page, section or frame) when given. It never lands on whatever page happens to be open.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The node ID to clone"),
+				parentId: z
+					.string()
+					.optional()
+					.describe("Page, section or frame to put the copy in (default: the original's parent)."),
 			}),
 		},
-		async ({ nodeId }) => {
+		async ({ nodeId, parentId }) => {
 			try {
 				const connector = await getDesktopConnector();
-				const result = await connector.cloneNode(nodeId);
+				// Run as a script, not the plugin's CLONE_NODE command: that one calls
+				// node.clone() alone, which leaves the copy on figma.currentPage.
+				const result = await connector.executeCodeViaUI(
+					`const P = ${JSON.stringify({ nodeId, parentId: parentId ?? null })};\n${CLONE_NODE_BODY}`,
+					15000,
+				);
 
-				if (!result.success) {
-					throw new Error(result.error || "Failed to clone node");
+				if (!result?.success) {
+					throw new Error(result?.error || "Failed to clone node");
 				}
 
 				return {
@@ -2213,7 +2339,7 @@ return {
 							text: JSON.stringify({
 								success: true,
 								message: "Node cloned",
-								clonedNode: result.node,
+								clonedNode: result.result,
 							}),
 						},
 					],

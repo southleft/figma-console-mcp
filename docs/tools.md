@@ -1399,6 +1399,20 @@ figma_execute({
 - `code` (required): JavaScript code to execute. Has access to `figma` global object.
 - `timeout` (optional): Execution timeout in ms (default: 5000, max: 300000)
 - `fileKey` (optional, **Local Mode only**): Run against a specific connected file instead of the active one, without changing the active file or releasing target lock. Get connected fileKeys from `figma_list_open_files`. Cloud Mode pairs with a single plugin instance and rejects this parameter rather than silently running against the paired file.
+- `parentId` (optional): The page, section or frame that new nodes belong in. See below.
+
+**Where new nodes land.** The Plugin API creates every node (`figma.createFrame()`, `component.createInstance()`, `node.clone()`) on `figma.currentPage`, which is the page open in Figma, not necessarily the one you're working on. With `parentId`, every node the script leaves at the top level of the open page is moved into that parent when the script ends (also when it throws, so partial work is where you expect it). The open page is not switched, and nodes the script placed itself are left alone. The response lists what moved in `placement.moved`, and anything that couldn't be moved in `placement.notMoved`. Don't call `figma.setCurrentPageAsync()` in the same script, and avoid running two creating scripts against one file at the same moment: a node another script puts on the open page meanwhile would be moved too.
+
+```javascript
+figma_execute({
+  parentId: "5001:8840",   // the target page, or a frame on it
+  code: `
+    const header = figma.createFrame();   // created on the open page…
+    header.name = "Header";
+    return { header: header.id };         // …and moved to 5001:8840 when the script ends
+  `
+})
+```
 
 **Returns:**
 - Whatever the code returns (use `return` statement)
@@ -2195,7 +2209,7 @@ figma_instantiate_component({
 - `variant` (optional): Variant properties to set, such as `{ Type: "Simple", State: "Active" }`
 - `overrides` (optional): Property overrides for the instance (text, boolean, instance swap)
 - `position` (optional): `{ x, y }` on the canvas (default: 0, 0)
-- `parentId` (optional): Node to append the instance to
+- `parentId` (optional): Page, section or frame to put the instance in. Without it the instance lands on the page open in Figma, which may not be the page you're working on
 
 Node ids change between sessions, so search again before instantiating. Fonts used by the instance's text are loaded before overrides are applied, and failed overrides come back in `warnings`.
 
@@ -2611,17 +2625,18 @@ figma_move_node({
 
 ### `figma_clone_node`
 
-Create a copy of a node.
+Create a copy of a node. The copy goes right after the original in the same parent, at the same position (in an auto-layout parent it takes the next slot), or into `parentId` when given. It never lands on whatever page happens to be open.
 
 **Usage:**
 ```javascript
 figma_clone_node({
-  nodeId: "123:456"
+  nodeId: "123:456",
+  parentId: "5001:8840"   // optional: a page, section or frame to put the copy in
 })
 ```
 
 **Returns:**
-- New node ID of the clone
+- The copy's id, name and position, its `parent` and the `page` it is on
 
 ---
 

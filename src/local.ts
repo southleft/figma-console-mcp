@@ -280,6 +280,7 @@ After creating or modifying ANY visual design elements:
 ### PAGE CREATION
 - Before creating a page, check if it already exists to avoid duplicates
 - Use: await figma.loadAllPagesAsync(); const existing = figma.root.children.find(p => p.name === 'PageName');
+- New nodes land on the page open in Figma (figma.currentPage), not necessarily yours. Pass parentId to figma_execute, figma_instantiate_component or figma_clone_node to place them.
 
 ### COMMON DESIGN ISSUES TO CHECK
 - Elements using "hug contents" instead of "fill container" (causes lopsided layouts)

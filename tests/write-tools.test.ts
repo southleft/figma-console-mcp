@@ -186,8 +186,9 @@ describe("Write Tools", () => {
 			expect(parsed.error).toContain("Node is locked");
 		});
 
-		it("figma_clone_node throws when connector returns success:false", async () => {
-			mockConnector.cloneNode.mockResolvedValue({
+		it("figma_clone_node throws when the plugin reports a failure", async () => {
+			// The clone runs as a script (so the copy can be placed), not the plugin's CLONE_NODE command.
+			mockConnector.executeCodeViaUI.mockResolvedValue({
 				success: false,
 				error: "Cannot clone page node",
 			});

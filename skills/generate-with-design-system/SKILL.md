@@ -106,6 +106,7 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 **Missing tokens:** if no variable or style exists for a value you need, leave that property unset (no raw value), add a Figma annotation on the node naming the missing token (`figma_set_annotations`), and list it in your report.
 
 **Build a section per call, not a node per call.** Every tool call re-sends the whole conversation, so 40 small calls cost far more than 5 larger ones. Once resolve and the token lookups have given you the ids, build each section (header, KPI row, table area…) with **one** `figma_execute` script:
+- Pass `parentId` (the root frame or section, or the target page for the root itself): `figma_execute({ code, parentId })`. Everything the Plugin API creates starts on the page that happens to be open in Figma, which may be someone else's; with `parentId` the new top-level nodes are moved to yours when the script ends, and the open page is never switched. Don't re-parent node by node, and don't call `figma.setCurrentPageAsync()`.
 - Use only what earlier steps returned: component variant keys/node ids from resolve, variable ids from `figma_get_variables`, text style ids from `figma_get_text_styles`. A value you didn't look up is a value you invented.
 - Inside the script:
   - **Instances:** `(await figma.getNodeByIdAsync(variantNodeId)).createInstance()`, or `figma.importComponentByKeyAsync(key)` for library components. Set content with `instance.setProperties({...})`, using the names from `componentProperties`.
