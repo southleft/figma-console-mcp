@@ -31,6 +31,7 @@ import {
 	extendedCollectionView,
 	resolveValueInCollection,
 } from "./extended-collections.js";
+import { readBridgeVariables } from "./variables-read.js";
 
 const logger = createChildLogger({ component: "figma-tools" });
 
@@ -422,6 +423,17 @@ const hasModeValue = (
 	Object.prototype.hasOwnProperty.call(valuesByMode, modeId) &&
 	valuesByMode[modeId] !== undefined;
 
+/**
+ * What the caller must know about how this data was read: it is the plugin's
+ * old snapshot, or the extended collections could not be read. Kept on the
+ * cached data, so an answer from the cache says it too.
+ */
+function readWarnings(data: any): string[] {
+	return [data?.staleSnapshotWarning, data?.extendedCollectionsWarning].filter(
+		(w): w is string => typeof w === "string" && w.length > 0,
+	);
+}
+
 function generateSummary(data: any): any {
 	const summary = {
 		fileKey: data.fileKey,
@@ -460,9 +472,7 @@ function generateSummary(data: any): any {
 			})) || [],
 		variables_by_type: {} as Record<string, number>,
 		variable_names: [] as string[],
-		...(data.extendedCollectionsWarning
-			? { warnings: [data.extendedCollectionsWarning] }
-			: {}),
+		...(readWarnings(data).length > 0 ? { warnings: readWarnings(data) } : {}),
 	};
 	const extendedCount = (data.variableCollections ?? []).filter(
 		(c: any) => c.isExtension,
@@ -1146,7 +1156,12 @@ function collectionRow(c: any, verbosity: VariableVerbosity): any {
  * One call returned two shapes, depending on a five-minute cache.
  */
 export function shapeFilteredVariables(
-	source: { variables?: any[]; variableCollections?: any[] },
+	source: {
+		variables?: any[];
+		variableCollections?: any[];
+		staleSnapshotWarning?: string;
+		extendedCollectionsWarning?: string;
+	},
 	args: {
 		collection?: string;
 		namePattern?: string;
@@ -1206,6 +1221,8 @@ export function shapeFilteredVariables(
 			variableCollections: Array.isArray(collections)
 				? collections.map((c: any) => collectionRow(c, verbosity))
 				: collections,
+			// A filtered answer used to drop these: only the summary showed them
+			...(readWarnings(source).length > 0 ? { warnings: readWarnings(source) } : {}),
 		},
 		pagination,
 	};
@@ -2336,21 +2353,20 @@ export function registerFigmaAPITools(
 							"Desktop connector ready",
 						);
 
-						// When refreshCache is requested, bypass the plugin UI's stale snapshot
-						// and fetch live data directly from the Figma Plugin API
-						const desktopResult = refreshCache
-							? await connector.getVariables(fileKey)
-							: await connector.getVariablesFromPluginUI(fileKey);
-
-						// EXECUTE_CODE responses come back wrapped one level deeper:
-						// `{ success: true, result: { success: true, variables, ... } }`
-						// because handleResult in ui.html nests the script return value
-						// under `result`. The plugin-UI cache path (GET_VARIABLES_DATA) does
-						// not nest. Unwrap when we detect the EXECUTE_CODE shape so both
-						// paths produce a uniform { success, variables, ... } below. See #68.
-						const variableData = desktopResult?.result?.variables
-							? desktopResult.result
-							: desktopResult;
+						// Read LIVE from the Plugin API. The plugin UI's snapshot is taken
+						// once, when the plugin opens: a variable created or changed since
+						// is missing or old in it, and this read used to return it unless
+						// refreshCache was set. It is now only the fallback, and the answer
+						// says so. refreshCache asks for a re-read: live, or an error.
+						// (readBridgeVariables also unwraps the EXECUTE_CODE envelope, #68.)
+						const read = await readBridgeVariables(connector, fileKey, {
+							snapshotFallback: !refreshCache,
+						});
+						const variableData = read.data;
+						if (read.staleWarning) {
+							variableData.staleSnapshotWarning = read.staleWarning;
+							logger.warn({ fileKey }, read.staleWarning);
+						}
 
 						if (variableData?.success && variableData?.variables) {
 							// Extended collections keep their overrides on the collection, not
@@ -2383,6 +2399,9 @@ export function registerFigmaAPITools(
 											extendedCollectionsWarning:
 												variableData.extendedCollectionsWarning,
 										}
+									: {}),
+								...(variableData.staleSnapshotWarning
+									? { staleSnapshotWarning: variableData.staleSnapshotWarning }
 									: {}),
 							};
 

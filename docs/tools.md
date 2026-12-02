@@ -1081,7 +1081,7 @@ figma_get_variables({ refreshCache: true })
 - `export_formats` (optional): Code formats to generate
 - `include_usage` (optional): Include usage in styles/components
 - `include_dependencies` (optional): Include dependency graph
-- `refreshCache` (optional): Force fresh data fetch, bypassing cache
+- `refreshCache` (optional): Skip the five-minute cache and read the file again. Without it a read that misses the cache is live too; if the live read fails, the answer is the snapshot the plugin took when it opened and `data.warnings` says so. With it, a failed live read is an error
 - `format` (optional): `summary` (default: counts and names), `filtered` (with `collection`, `namePattern` and `mode`; paged, 50 a page) or `full`. A filter implies `filtered`
 - `collection`, `namePattern`, `mode` (optional): narrow a filtered read. `mode` is a mode name or id, matched in each variable's own collection
 - `verbosity` (optional): `inventory` (id, name, collection), `summary` (adds the type), `standard` (adds the values by mode id, description and scopes) or `full`

@@ -7,6 +7,7 @@ import type { FigmaAPI } from "../../core/figma-api.js";
 import { extractFigmaUrlInfo, formatVariables } from "../../core/figma-api.js";
 import type { IFigmaConnector } from "../../core/figma-connector.js";
 import { createChildLogger } from "../../core/logger.js";
+import { readBridgeVariables } from "../../core/variables-read.js";
 import type { DesignSystemRawData } from "../design-system-dashboard/scoring/types.js";
 import type { TokenBrowserData } from "../token-browser/export.js";
 
@@ -126,8 +127,8 @@ export function createTokenBrowserDataFetcher(deps: AppDataDeps): (fileUrl?: str
 			const connector = await deps.getDesktopConnector();
 			const target = await bridgeTarget(deps, connector, fileKey);
 			if (target === null) throw new Error("The paired plugin has a different file open");
-			const desktopResult =
-				await connector.getVariablesFromPluginUI(target);
+			// Live first: the plugin's snapshot dates from when it opened
+			const { data: desktopResult } = await readBridgeVariables(connector, target);
 
 			if (desktopResult.success && desktopResult.variables) {
 				// Cache the desktop result
@@ -255,8 +256,8 @@ export function createDesignSystemAuditDataFetcher(
 				const connector = await deps.getDesktopConnector();
 				const target = await bridgeTarget(deps, connector, fileKey);
 				if (target === null) throw new Error("The paired plugin has a different file open");
-				const desktopResult =
-					await connector.getVariablesFromPluginUI(target);
+				// Live first: the plugin's snapshot dates from when it opened
+				const { data: desktopResult } = await readBridgeVariables(connector, target);
 
 				if (desktopResult.success && desktopResult.variables) {
 					deps.variablesCache.set(fileKey, {

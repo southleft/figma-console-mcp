@@ -142,10 +142,12 @@ function setup(opts: { executeFails?: boolean } = {}) {
 	const f = fixture();
 	const tools: Record<string, any> = {};
 	const server = { registerTool: (name: string, ...rest: any[]) => { tools[name] = rest[rest.length - 1]; } };
+	const payload = async () => ({ success: true, variables: JSON.parse(JSON.stringify(f.variables)), variableCollections: JSON.parse(JSON.stringify(f.variableCollections)) });
 	const connector = {
 		getTransportType: () => "websocket",
-		getVariablesFromPluginUI: jest.fn(async () => ({ success: true, variables: JSON.parse(JSON.stringify(f.variables)), variableCollections: JSON.parse(JSON.stringify(f.variableCollections)) })),
-		getVariables: jest.fn(),
+		getVariablesFromPluginUI: jest.fn(payload),
+		// The live read, which the tool tries first
+		getVariables: jest.fn(payload),
 		executeCodeViaUI: jest.fn(async () => {
 			if (opts.executeFails) throw new Error("Plugin timed out");
 			return { success: true, result: f.extensions };

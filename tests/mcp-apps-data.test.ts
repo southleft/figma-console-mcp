@@ -9,16 +9,23 @@ import { fileKeyOf } from "../src/apps/token-browser/export";
 
 const URL_A = "https://www.figma.com/design/AAA/File-A";
 const bridgeVars = { success: true, variables: [{ id: "v1", name: "from/bridge" }], variableCollections: [] };
+// What the plugin kept from the moment it opened: one variable short of the file.
+const snapshotVars = { success: true, variables: [], variableCollections: [] };
 const restVars = { meta: { variables: { v2: { name: "from/rest", resolvedType: "COLOR", valuesByMode: {}, variableCollectionId: "c" } }, variableCollections: {} } };
 
-function makeDeps(opts: { routes: boolean; pairedKey: string }) {
+function makeDeps(opts: { routes: boolean; pairedKey: string; liveFails?: boolean }) {
 	const calls: Array<{ method: string; fileKey?: string }> = [];
 	const connector: any = {
+		// The live read. Like the real cloud connector, both reads ignore the
+		// fileKey there and the paired file's variables come back.
+		getVariables: async (fileKey?: string) => {
+			calls.push({ method: "getVariables", fileKey });
+			if (opts.liveFails) throw new Error("WebSocket command EXECUTE_CODE timed out");
+			return { success: true, result: bridgeVars };
+		},
 		getVariablesFromPluginUI: async (fileKey?: string) => {
 			calls.push({ method: "getVariablesFromPluginUI", fileKey });
-			// Like the real cloud connector: the fileKey is ignored and the
-			// paired file's variables come back.
-			return bridgeVars;
+			return opts.liveFails ? bridgeVars : snapshotVars;
 		},
 		executeCodeViaUI: async (code: string, _t?: number, fileKey?: string) => {
 			calls.push({ method: "executeCodeViaUI", fileKey });
@@ -55,7 +62,24 @@ describe("MCP Apps data fetchers", () => {
 		const { deps, calls } = makeDeps({ routes: true, pairedKey: "OTHER" });
 		const data = await createTokenBrowserDataFetcher(deps)(URL_A);
 		expect(data.variables[0].name).toBe("from/bridge");
-		expect(calls).toContainEqual({ method: "getVariablesFromPluginUI", fileKey: "AAA" });
+		expect(calls).toContainEqual({ method: "getVariables", fileKey: "AAA" });
+	});
+	it("reads the variables live, not the snapshot the plugin took when it opened", async () => {
+		// The snapshot here is empty: a variable created since the plugin opened
+		// was missing from the Token Browser and the audit.
+		const browser = makeDeps({ routes: true, pairedKey: "AAA" });
+		expect((await createTokenBrowserDataFetcher(browser.deps)(URL_A)).variables.map((v: any) => v.name)).toEqual(["from/bridge"]);
+		expect(browser.calls.map((c) => c.method)).not.toContain("getVariablesFromPluginUI");
+		const audit = makeDeps({ routes: true, pairedKey: "AAA" });
+		const data: any = await createDesignSystemAuditDataFetcher(audit.deps)(URL_A);
+		expect(data.variables.map((v: any) => v.name)).toEqual(["from/bridge"]);
+		expect(audit.calls.map((c) => c.method)).not.toContain("getVariablesFromPluginUI");
+	});
+	it("falls back to the snapshot when the live read fails", async () => {
+		const { deps, calls } = makeDeps({ routes: true, pairedKey: "AAA", liveFails: true });
+		const data = await createTokenBrowserDataFetcher(deps)(URL_A);
+		expect(data.variables[0].name).toBe("from/bridge");
+		expect(calls.map((c) => c.method)).toEqual(expect.arrayContaining(["getVariables", "getVariablesFromPluginUI"]));
 	});
 	it("Cloud Mode reads the paired file without a fileKey when it's the requested one", async () => {
 		const { deps, calls } = makeDeps({ routes: false, pairedKey: "AAA" });
