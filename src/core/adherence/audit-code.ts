@@ -54,7 +54,7 @@ const stats = {
   styledProps: 0, boundProps: 0,
   hardcoded: { color: 0, spacing: 0, radius: 0, typography: 0, effect: 0 },
   gaps: 0, imitations: 0, suspects: 0, newComponents: 0, handDrawnVectors: 0,
-  instancesWithStyleOverrides: 0,
+  instancesWithStyleOverrides: 0, styleOverridesUnverified: 0,
 };
 const used = {};      // component name -> { key, source, count }
 const gapNames = [];
@@ -147,6 +147,219 @@ function checkText(node) {
   add(node, "hardcoded-typography", "warning", "Text (" + size + "px) has no text style or typography variables.", { value: size });
 }
 
+// ---- Instance style overrides ----------------------------------------------
+// instance.overrides lists every field that differs from the placed instance's
+// main component. That includes differences the SYSTEM made: a nested instance
+// set to another variant brings that variant's own styling, and a swapped icon
+// keeps the colour its parent component gives its icon. So an entry only counts
+// as a restyle if the layer's styling differs from its definition:
+//   - the same layer (same id path) in the placed instance's main component;
+//   - or, when a nested instance on the way was swapped (that id path no longer
+//     exists, or the layer is itself the swapped instance): the layer's own
+//     component, and each enclosing component's same-named layer. A property
+//     that matches at any of those levels is the system's, not an override.
+// Bindings are compared (variable ids, style ids), never resolved values, so a
+// theme mode on an ancestor doesn't read as a difference.
+const STYLE_FIELDS = {
+  fills: "fill", fillStyleId: "fill",
+  strokes: "stroke", strokeStyleId: "stroke",
+  effects: "effect", effectStyleId: "effect",
+  cornerRadius: "radius", topLeftRadius: "radius", topRightRadius: "radius", bottomLeftRadius: "radius", bottomRightRadius: "radius",
+  paddingLeft: "spacing", paddingRight: "spacing", paddingTop: "spacing", paddingBottom: "spacing", itemSpacing: "spacing", counterAxisSpacing: "spacing",
+  fontSize: "text", fontName: "text", textStyleId: "text",
+};
+const GROUP_LABEL = { fill: "fill", stroke: "stroke", effect: "effect", radius: "radius", spacing: "spacing", text: "text style" };
+const idSegs = id => String(id).replace(/^I/, "").split(";");
+const idOf = arr => (arr.length === 1 ? arr[0] : "I" + arr.join(";"));
+function findIn(M, id) {
+  if (!M) return null;
+  if (M.id === id) return M;
+  try { return "findOne" in M ? M.findOne(x => x.id === id) : null; } catch (e) { return null; }
+}
+const hexOf = c => "#" + [c.r, c.g, c.b].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("").toUpperCase();
+const boundId = (n, k) => { const b = n.boundVariables && n.boundVariables[k]; if (!b) return null; return Array.isArray(b) ? (b[0] ? b[0].id : null) : (b.id || null); };
+const numOr = (n, k) => { const id = boundId(n, k); return id ? "var:" + id : (typeof n[k] === "number" ? String(Math.round(n[k] * 100) / 100) : ""); };
+
+// One comparable key list per property group; null = the group doesn't apply to this node.
+function paintKeys(n, prop) {
+  if (!(prop in n)) return null;
+  const styleId = prop === "fills" ? n.fillStyleId : n.strokeStyleId;
+  if (typeof styleId === "string" && styleId !== "") return ["style:" + styleId];
+  const arr = n[prop];
+  if (isMixed(arr)) return ["mixed"];
+  if (!Array.isArray(arr)) return [];
+  if (prop === "strokes" && n.strokeWeight === 0) return [];
+  return arr.filter(p => p.visible !== false).map(p => {
+    if (p.type === "SOLID") {
+      // A bound paint's colour AND opacity come from the variable (and change with its mode).
+      const b = p.boundVariables && p.boundVariables.color;
+      if (b && b.id) return "var:" + b.id;
+      return hexOf(p.color) + (p.opacity !== undefined && p.opacity < 1 ? " @" + Math.round(p.opacity * 100) + "%" : "");
+    }
+    if (p.type === "IMAGE") return "IMAGE:" + (p.imageHash || "");
+    if (Array.isArray(p.gradientStops)) {
+      return p.type + ":" + p.gradientStops.map(s => (s.boundVariables && s.boundVariables.color ? "var:" + s.boundVariables.color.id : hexOf(s.color)) + "@" + Math.round(s.position * 100)).join(",");
+    }
+    return String(p.type);
+  });
+}
+function effectKeys(n) {
+  if (!("effects" in n)) return null;
+  if (typeof n.effectStyleId === "string" && n.effectStyleId !== "") return ["style:" + n.effectStyleId];
+  if (isMixed(n.effects) || !Array.isArray(n.effects)) return [];
+  return n.effects.filter(e => e.visible !== false).map(e => {
+    const b = e.boundVariables || {};
+    const part = (k, raw) => (b[k] && b[k].id ? "var:" + b[k].id : (raw === undefined || raw === null ? "" : String(raw)));
+    const color = e.color ? hexOf(e.color) + "@" + Math.round((e.color.a === undefined ? 1 : e.color.a) * 100) : "";
+    return [e.type, part("color", color), part("offsetX", e.offset ? e.offset.x : ""), part("offsetY", e.offset ? e.offset.y : ""), part("radius", e.radius), part("spread", e.spread)].join(" ");
+  });
+}
+function radiusKeys(n) {
+  if (!("cornerRadius" in n) && !("topLeftRadius" in n)) return null;
+  return ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"].map(k => numOr(n, k));
+}
+function spacingKeys(n) {
+  if (!("layoutMode" in n) || n.layoutMode === "NONE") return null;
+  const keys = ["paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "itemSpacing"];
+  if (n.layoutWrap === "WRAP") keys.push("counterAxisSpacing");
+  return keys.map(k => numOr(n, k));
+}
+function textKeys(n) {
+  if (n.type !== "TEXT") return null;
+  if (isMixed(n.textStyleId)) return ["mixed"];
+  if (typeof n.textStyleId === "string" && n.textStyleId !== "") return ["style:" + n.textStyleId];
+  const font = n.fontName && !isMixed(n.fontName) ? n.fontName : null;
+  const fam = boundId(n, "fontFamily"), sty = boundId(n, "fontStyle") || boundId(n, "fontWeight"), size = boundId(n, "fontSize");
+  return [
+    fam ? "var:" + fam : (font ? font.family : "mixed"),
+    sty ? "var:" + sty : (font ? font.style : "mixed"),
+    size ? "var:" + size : (typeof n.fontSize === "number" ? n.fontSize + "px" : "mixed"),
+  ];
+}
+function groupKeys(n, group) {
+  if (group === "fill") return paintKeys(n, "fills");
+  if (group === "stroke") return paintKeys(n, "strokes");
+  if (group === "effect") return effectKeys(n);
+  if (group === "radius") return radiusKeys(n);
+  if (group === "spacing") return spacingKeys(n);
+  return textKeys(n);
+}
+// Property groups (of the ones asked for) whose styling differs between a layer and a definition of it.
+function styleDiff(node, ref, groups) {
+  const out = [];
+  for (const g of groups) {
+    const a = groupKeys(node, g), b = groupKeys(ref, g);
+    if (a === null || b === null) continue;
+    if (a.join("|") !== b.join("|")) out.push({ group: g, from: b, to: a });
+  }
+  return out;
+}
+
+const loadedPages = {};
+async function ensureLoaded(n) {
+  let p = n;
+  while (p && p.type !== "PAGE") p = p.parent;
+  if (!p || loadedPages[p.id]) return;
+  loadedPages[p.id] = true;
+  try { if (typeof p.loadAsync === "function") await p.loadAsync(); } catch (e) {}
+}
+const mainCache = {};
+async function mainOf(inst) {
+  if (inst.id in mainCache) return mainCache[inst.id];
+  let m = null;
+  try { m = await inst.getMainComponentAsync(); } catch (e) {}
+  if (m) await ensureLoaded(m);
+  mainCache[inst.id] = m;
+  return m;
+}
+// The same layer in the placed instance's main component (same id path, same type).
+function exactRef(target, inst, main) {
+  if (target.id === inst.id) return main;
+  const rest = idSegs(target.id).slice(idSegs(inst.id).length);
+  if (!rest.length) return null;
+  const r = findIn(main, idOf(rest));
+  return r && r.type === target.type ? r : null;
+}
+// After a swap: the layer's own component, then each enclosing component's version of it —
+// the same id path where it exists, else the same-named layer under the nearest ancestor that does.
+async function levelRefs(target, inst) {
+  const chain = [];
+  let q = target;
+  while (q) { if (q.type === "INSTANCE") chain.push(q); if (q.id === inst.id) break; q = q.parent; }
+  const tSeg = idSegs(target.id);
+  const refs = [];
+  for (const A of chain) {
+    const M = await mainOf(A);
+    if (!M) continue;
+    if (A.id === target.id) { refs.push(M); continue; }
+    const rel = tSeg.slice(idSegs(A.id).length);
+    if (!rel.length) continue;
+    let r = findIn(M, idOf(rel));
+    if (!(r && r.type === target.type)) {
+      r = null;
+      for (let k = rel.length - 1; k >= 1; k--) {
+        const anc = findIn(M, idOf(rel.slice(0, k)));
+        if (anc) { try { r = "findOne" in anc ? anc.findOne(x => x.name === target.name && x.type === target.type) : null; } catch (e) { r = null; } break; }
+      }
+    }
+    if (r) refs.push(r);
+  }
+  return refs;
+}
+const labelCache = {};
+async function keyLabel(k) {
+  if (typeof k !== "string") return String(k);
+  if (k in labelCache) return labelCache[k];
+  let out = k;
+  try {
+    if (k.indexOf("var:") === 0) { const v = await figma.variables.getVariableByIdAsync(k.slice(4)); out = v ? v.name : "a variable"; }
+    else if (k.indexOf("style:") === 0) { const s = await figma.getStyleByIdAsync(k.slice(6)); out = s ? s.name : "a style"; }
+  } catch (e) { out = k.indexOf("var:") === 0 ? "a variable" : (k.indexOf("style:") === 0 ? "a style" : k); }
+  labelCache[k] = out;
+  return out;
+}
+async function describeKeys(keys) {
+  const parts = [];
+  for (const k of keys) if (k !== "") parts.push(await keyLabel(k));
+  return parts.length ? parts.join(", ") : "none";
+}
+// Layers of a placed instance whose styling really differs from the component's.
+async function restyledLayers(inst, main) {
+  const found = [];
+  let unverified = 0;
+  for (const o of (inst.overrides || [])) {
+    const groups = [];
+    for (const f of (o.overriddenFields || [])) { const g = STYLE_FIELDS[f]; if (g && groups.indexOf(g) < 0) groups.push(g); }
+    if (!groups.length) continue;
+    let target = null;
+    try { target = o.id === inst.id ? inst : await figma.getNodeByIdAsync(o.id); } catch (e) {}
+    if (!target) { unverified++; continue; }
+    let ref = exactRef(target, inst, main);
+    if (ref && target.type === "INSTANCE" && target.id !== inst.id) {
+      // Same id, another component: this nested instance was swapped, so its own
+      // styling is defined by the component it points to now.
+      const tm = await mainOf(target), rm = await mainOf(ref);
+      if (tm && rm && tm.id !== rm.id) ref = null;
+    }
+    let changes;
+    if (ref) changes = styleDiff(target, ref, groups);
+    else {
+      const refs = await levelRefs(target, inst);
+      if (!refs.length) { unverified++; continue; }
+      const diffs = refs.map(r => styleDiff(target, r, groups));
+      changes = diffs[0].filter(c => diffs.every(d => d.some(x => x.group === c.group)));
+    }
+    if (changes.length) found.push({ target, changes });
+  }
+  return { found, unverified };
+}
+function pathInside(target, inst) {
+  const parts = [];
+  let p = target;
+  while (p && p.id !== inst.id && parts.length < 8) { parts.unshift(p.name); p = p.parent; }
+  return parts.join(" > ");
+}
+
 function imitation(node) {
   const words = nameWords(node.name);
   const trimmed = words.trim();
@@ -191,14 +404,34 @@ while (queue.length) {
     used[k].count++;
     if (used[k].nodeIds.length < 5) used[k].nodeIds.push(node.id);
     if (!mc) add(node, "missing-main-component", "error", "Instance's main component is missing (deleted or unavailable).");
-    try {
-      const styleFields = ["fills", "strokes", "effects", "cornerRadius", "topLeftRadius", "paddingLeft", "paddingTop", "itemSpacing", "fontSize", "fontName", "textStyleId", "fillStyleId"];
-      const ov = (node.overrides || []).filter(o => (o.overriddenFields || []).some(f => styleFields.indexOf(f) >= 0));
-      if (ov.length) {
-        stats.instancesWithStyleOverrides++;
-        add(node, "style-override", "info", ov.length + " layer(s) inside this " + label + " have styling overridden. Check they use tokens, or use a variant instead.", { overriddenLayers: ov.length });
-      }
-    } catch (e) {}
+    if (mc) {
+      try {
+        await ensureLoaded(mc);
+        const res = await restyledLayers(node, mc);
+        stats.styleOverridesUnverified += res.unverified;
+        if (res.found.length) {
+          stats.instancesWithStyleOverrides++;
+          const layers = [];
+          for (const f of res.found.slice(0, 10)) {
+            const changes = [];
+            for (const c of f.changes) changes.push(GROUP_LABEL[c.group] + ": " + (await describeKeys(c.from)) + " → " + (await describeKeys(c.to)));
+            const own = f.target.id === node.id;
+            layers.push({ nodeId: f.target.id, name: own ? "(the instance itself)" : f.target.name, type: f.target.type, path: own ? "" : pathInside(f.target, node), changes });
+          }
+          const tail = " Check " + (res.found.length === 1 ? "it uses" : "they use") + " tokens, or use a variant instead.";
+          let message;
+          if (res.found.length === 1) {
+            const one = layers[0];
+            message = (one.path === "" ? "This " + label + "'s own styling differs" : "\\"" + one.name + "\\" inside this " + label + " has styling that differs") + " from the component (" + one.changes.join("; ") + ")." + tail;
+          } else {
+            message = res.found.length + " layers inside this " + label + " have styling that differs from the component: " +
+              layers.slice(0, 5).map(l => "\\"" + l.name + "\\" (" + l.changes.map(c => c.split(":")[0]).join(", ") + ")").join(", ") +
+              (res.found.length > 5 ? ", …" : "") + "." + tail;
+          }
+          add(node, "style-override", "info", message, { overriddenLayers: res.found.length, layers });
+        }
+      } catch (e) {}
+    }
     continue;
   }
 
