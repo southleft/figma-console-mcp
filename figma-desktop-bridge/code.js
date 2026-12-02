@@ -5004,6 +5004,7 @@ figma.ui.onmessage = async (msg) => {
       var totalFindings = 0;
       var nodesScanned = 0;
       var truncated = false;
+      var tokenUses = [];         // colour variables bound to fills, judged after the walk (token-misuse)
       var hiddenSkipped = 0;      // hidden layers (and everything under them) left out
       var depthCutSubtrees = 0;   // layers at maxDepth whose children weren't visited
       // Per visited node: its type, its path from the lint root, the component
@@ -5663,58 +5664,19 @@ figma.ui.onmessage = async (msg) => {
 
         // ---- Design System checks ----
 
-        // token-misuse: Variable name prefix doesn't match usage context
+        // token-misuse: Variable name prefix doesn't match usage context. The
+        // rule needs the variable's NAME, and under documentAccess: dynamic-page
+        // only getVariableByIdAsync can read it: the synchronous getVariableById
+        // throws, which (inside a try/catch) left this rule silently dead. The
+        // walk collects the bindings; the names are resolved after it.
         if (activeRuleSet['token-misuse'] && !isPage && !isSection && !truncated) {
           try {
             var tmFills = node.fills;
             if (tmFills && tmFills.length > 0) {
               for (var tmi = 0; tmi < tmFills.length; tmi++) {
                 var tmFill = tmFills[tmi];
-                if (tmFill.type === 'SOLID' && tmFill.visible !== false) {
-                  try {
-                    if (tmFill.boundVariables && tmFill.boundVariables.color) {
-                      var tmVarId = tmFill.boundVariables.color.id;
-                      // Resolve variable name
-                      try {
-                        var tmVar = figma.variables.getVariableById(tmVarId);
-                        if (tmVar) {
-                          var tmVarName = tmVar.name.toLowerCase();
-                          var isBgToken = /^(bg|background|surface|fill)[\/-]/.test(tmVarName);
-                          var isTextNode = nodeType === 'TEXT';
-                          // Flag: bg/surface token used as text fill
-                          if (isTextNode && isBgToken) {
-                            if (totalFindings < maxFindings) {
-                              findings['token-misuse'].push({
-                                id: nodeId,
-                                name: nodeName,
-                                variable: tmVar.name,
-                                usage: 'text fill',
-                                expectedPrefix: 'text/*, fg/*, foreground/*',
-                                suggestion: 'This text node uses a background/surface token ("' + tmVar.name + '") as its fill color. This is likely a misbound token — use a text/foreground token instead.'
-                              });
-                              totalFindings++;
-                            } else { truncated = true; }
-                          }
-                          // Flag: text/foreground token used as frame/shape background
-                          var isTextToken = /^(text|fg|foreground|font)[\/-]/.test(tmVarName);
-                          var isContainerNode = nodeType === 'FRAME' || nodeType === 'COMPONENT' || nodeType === 'INSTANCE' || nodeType === 'RECTANGLE';
-                          if (isContainerNode && isTextToken && !truncated) {
-                            if (totalFindings < maxFindings) {
-                              findings['token-misuse'].push({
-                                id: nodeId,
-                                name: nodeName,
-                                variable: tmVar.name,
-                                usage: 'background fill',
-                                expectedPrefix: 'bg/*, background/*, surface/*',
-                                suggestion: 'This container uses a text/foreground token ("' + tmVar.name + '") as its background fill. This is likely a misbound token — use a background/surface token instead.'
-                              });
-                              totalFindings++;
-                            } else { truncated = true; }
-                          }
-                        }
-                      } catch (e) { /* can't resolve variable */ }
-                    }
-                  } catch (e) { /* no bound vars */ }
+                if (tmFill.type === 'SOLID' && tmFill.visible !== false && tmFill.boundVariables && tmFill.boundVariables.color && tmFill.boundVariables.color.id) {
+                  tokenUses.push({ id: nodeId, name: nodeName, type: nodeType, variableId: tmFill.boundVariables.color.id });
                 }
               }
             }
@@ -5925,6 +5887,54 @@ figma.ui.onmessage = async (msg) => {
             findings['wcag-target-size'].push({ id: cand.id, name: cand.name, width: cand.width, height: cand.height, note: 'Under 24x24 and too close to another target for the spacing exception.' });
             totalFindings++;
           } else { truncated = true; break; }
+        }
+      }
+
+      // ---- Post-walk: token misuse (variable names need an async lookup) ----
+      if (activeRuleSet['token-misuse'] && tokenUses.length && typeof figma.variables.getVariableByIdAsync === 'function') {
+        var tokenNames = {};
+        for (var tui = 0; tui < tokenUses.length && !truncated; tui++) {
+          var tokenUse = tokenUses[tui];
+          var tokenName = tokenNames[tokenUse.variableId];
+          if (tokenName === undefined) {
+            tokenName = null;
+            try {
+              var tokenVar = await figma.variables.getVariableByIdAsync(tokenUse.variableId);
+              if (tokenVar && tokenVar.name) tokenName = tokenVar.name;
+            } catch (e) { /* variable unavailable */ }
+            tokenNames[tokenUse.variableId] = tokenName;
+          }
+          if (!tokenName) continue;
+          var tokenNameLower = tokenName.toLowerCase();
+          var tokenFinding = null;
+          // A bg/surface token used as a text fill
+          if (tokenUse.type === 'TEXT' && /^(bg|background|surface|fill)[\/-]/.test(tokenNameLower)) {
+            tokenFinding = {
+              id: tokenUse.id,
+              name: tokenUse.name,
+              variable: tokenName,
+              usage: 'text fill',
+              expectedPrefix: 'text/*, fg/*, foreground/*',
+              suggestion: 'This text node uses a background/surface token ("' + tokenName + '") as its fill color. This is likely a misbound token — use a text/foreground token instead.'
+            };
+          }
+          // A text/foreground token used as a frame or shape background
+          var tokenOnContainer = tokenUse.type === 'FRAME' || tokenUse.type === 'COMPONENT' || tokenUse.type === 'INSTANCE' || tokenUse.type === 'RECTANGLE';
+          if (!tokenFinding && tokenOnContainer && /^(text|fg|foreground|font)[\/-]/.test(tokenNameLower)) {
+            tokenFinding = {
+              id: tokenUse.id,
+              name: tokenUse.name,
+              variable: tokenName,
+              usage: 'background fill',
+              expectedPrefix: 'bg/*, background/*, surface/*',
+              suggestion: 'This container uses a text/foreground token ("' + tokenName + '") as its background fill. This is likely a misbound token — use a background/surface token instead.'
+            };
+          }
+          if (!tokenFinding) continue;
+          if (totalFindings < maxFindings) {
+            findings['token-misuse'].push(tokenFinding);
+            totalFindings++;
+          } else { truncated = true; }
         }
       }
 

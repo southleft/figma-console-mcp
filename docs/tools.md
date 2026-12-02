@@ -1470,8 +1470,12 @@ Each file's code runs in that file's own plugin context, so one file's failure o
 figma_execute_across_files({
   fileKeys: ["abc123", "def456"],     // from figma_list_open_files
   code: `
-    const detached = figma.currentPage.findAll(n => n.type === "INSTANCE" && !n.mainComponent);
-    return { detachedCount: detached.length };
+    // n.mainComponent throws in this plugin (dynamic page loading): use the async getter.
+    let missing = 0;
+    for (const n of figma.currentPage.findAllWithCriteria({ types: ["INSTANCE"] })) {
+      if (!(await n.getMainComponentAsync())) missing++;
+    }
+    return { instancesWithoutMainComponent: missing };
   `,
   timeout: 10000
 })

@@ -1853,7 +1853,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								`var ids = [${nodeIds}];
 								var results = [];
 								for (var i = 0; i < ids.length; i++) {
-									var node = figma.getNodeById(ids[i]);
+									var node = await figma.getNodeByIdAsync(ids[i]);
 									if (!node) continue;
 									var info = { id: node.id, name: node.name, type: node.type };
 									if ('fills' in node) info.fills = node.fills;
@@ -1874,6 +1874,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 							);
 							if (details.success && details.result) {
 								result.details = details.result;
+							} else if (details && details.success === false) {
+								result.detailsError = `Could not fetch detailed properties: ${details.error ?? "unknown error"}`;
 							}
 						} catch (err) {
 							result.detailsError = "Could not fetch detailed properties";
