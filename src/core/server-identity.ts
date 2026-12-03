@@ -19,7 +19,7 @@ export interface ServerIdentity {
 	entry: string | null;
 	/** When that file was written: the build time of a checkout, the install time of a package. */
 	builtAt: string | null;
-	/** Where the plugin bridge listens, e.g. "127.0.0.1:9224". Null while no port is bound. */
+	/** Where the plugin bridge listens, e.g. "127.0.0.1:9224, [::1]:9224". Null while no port is bound. */
 	address: string | null;
 }
 

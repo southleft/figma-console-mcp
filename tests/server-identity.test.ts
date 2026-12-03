@@ -108,8 +108,8 @@ describe("wiring in local.ts (it cannot be imported under jest)", () => {
 		expect(src).toMatch(/mode: "local",\n[^\n]*\/\/[^\n]*\n\s*server: this\.identity\(\),/);
 	});
 
-	it("builds it from the package version and the address the bridge is bound to", () => {
-		expect(src).toMatch(/serverIdentity\(getServerVersion\(\), \[\s*this\.wsServer\?\.isStarted\(\) \? this\.wsServer\.address\(\) : null,\s*\]\)/);
+	it("builds it from the package version and every address the bridge is bound to", () => {
+		expect(src).toMatch(/serverIdentity\(\s*getServerVersion\(\),\s*this\.wsServer\?\.isStarted\(\) \? this\.wsServer\.addresses\(\) : \[\],\s*\)/);
 	});
 
 	it("figma_diagnose gets the same block", () => {

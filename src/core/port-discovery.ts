@@ -469,10 +469,11 @@ function isValidProbePort(port: unknown): port is number {
  * output path there makes curl exit non-zero, which reads as "nothing
  * responding" and would let the reaper kill a healthy sibling.
  *
- * The host MUST be `localhost`, not `127.0.0.1`. The WebSocket server binds
+ * The host MUST be `localhost`, not `127.0.0.1`. A server up to 2.5.1 binds
  * `options.host || 'localhost'`, and on a dual-stack macOS box Node resolves
  * that to the IPv6 loopback — `lsof` shows `[::1]:9223`, with nothing
- * listening on IPv4. Probing `127.0.0.1` therefore returned connection-refused
+ * listening on IPv4. (Later servers listen on both loopback addresses, but
+ * the older ones are still out there.) Probing `127.0.0.1` therefore returned connection-refused
  * for every *healthy* server, which `probeServerHealth` maps to `false` =
  * "confirmed dead". That inverted every kill-safety gate below: the probe that
  * exists to spare live-but-stale siblings was instead rubber-stamping their

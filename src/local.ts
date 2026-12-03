@@ -525,9 +525,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 	/** This process, for figma_get_status and figma_diagnose. */
 	private identity() {
-		return serverIdentity(getServerVersion(), [
-			this.wsServer?.isStarted() ? this.wsServer.address() : null,
-		]);
+		return serverIdentity(
+			getServerVersion(),
+			this.wsServer?.isStarted() ? this.wsServer.addresses() : [],
+		);
 	}
 
 	/** Stable plugin directory path (set during startup) */
@@ -1500,7 +1501,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											preferredPort: String(this.wsPreferredPort),
 											...(this.wsServer?.loopbackFallback
 												? {
-														loopbackFallback: `IPv6 loopback (::1) wasn't accepting connections, so the bridge listens on ${this.wsServer.loopbackFallback}. On a Mac this usually means it has run out of local ports (closed connections stuck after a long uptime); restarting the Mac fixes it.`,
+														loopbackFallback: `IPv6 loopback (::1) wasn't accepting connections when this server started, so the bridge is reached on ${this.wsServer.loopbackFallback}. On a Mac this usually means it has run out of local ports (closed connections stuck after a long uptime); restarting the Mac fixes it.`,
 													}
 												: {}),
 											portFallbackUsed:
