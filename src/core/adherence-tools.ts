@@ -489,15 +489,17 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						const wanted = partsByNeed.get(String(o.need).trim().toLowerCase())!;
 						const checks: PartCheck[] = checkParts(wanted, entry, anatomy[o.component.nodeId]);
 						// A part the component doesn't show may be a component of its own ("links" on a
-						// navigation bar → Link). The audit rejects a gap note for one of those, so no
-						// note is proposed: the part names the component to build it with.
-						const mayCover = new Map<string, string>();
+						// navigation bar → Link, a "photo" → Image). The audit rejects a gap note for any
+						// part that resolves to a component (gap-but-component-exists), whatever the
+						// score, so the same test decides here: no note, and the part names the
+						// component to build it with. A part that resolves to this very component is
+						// what the component is.
 						for (const c of checks) {
 							if (c.status === "present") continue;
 							const hit = resolveNeeds([c.part], catalog)[0];
-							if (hit?.status !== "matched" || !hit.component || hit.component.name === o.component.name) continue;
-							if (hit.component.score === 1) c.separateComponent = instantiable(hit.component);
-							else mayCover.set(c.part, hit.component.name); // a synonym: a pointer, not a verdict
+							if (hit?.status !== "matched" || !hit.component) continue;
+							if (hit.component.name === o.component.name) Object.assign(c, { status: "present", foundIn: "the component itself" });
+							else c.separateComponent = instantiable(hit.component);
 						}
 						o.parts = checks;
 						const elsewhere = new Set<string>();
@@ -516,9 +518,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 							o.missingParts = missing.map((m) => ({
 								part: m.part,
 								placeholderName: `${GAP_PREFIX} ${o.need} — ${m.part}`,
-								placeholderNote:
-									`${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the ${m.part} would go.` +
-									(mayCover.has(m.part) ? ` The system's "${mayCover.get(m.part)}" may cover it: use that instead of this note if it fits.` : ""),
+								placeholderNote: `${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the ${m.part} would go.`,
 							}));
 						}
 					}
@@ -563,7 +563,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						`For action placeholder, put one plain frame named exactly placeholderName IN THE SPOT where the missing element belongs (same parent, same position and roughly its size), holding one text layer: placeholderNote plus what it would contain for this request. No styling that imitates a real component.`,
 						`For missingParts on a built component, place each part's gap note directly next to that instance (wrap both in a layout frame named by role, e.g. "Article 1"), where the part would sit. Don't hand-build the part on top of the instance.`,
 						...(out.some((o: any) => (o.parts ?? []).some((c: PartCheck) => c.separateComponent))
-							? ["A part with separateComponent is a component of its own: instantiate that in the instance's slot (foundIn names one) or beside the instance. It needs no gap note."]
+							? ["A part with separateComponent has a component of its own in the system (matched by name, like a need): build the part with that, in the instance's slot (foundIn names one) or beside the instance. Leave no gap note for it: the audit rejects one."]
 							: []),
 						...(out.some((o: any) => o.alsoConsiderHas)
 							? ["alsoConsiderHas names an alternative that has parts the matched component lacks: build with it instead if it fits the need."]

@@ -192,7 +192,7 @@ describe("parts that are components of their own", () => {
 		expect(item.missingParts).toBeUndefined();
 		expect(r.gapNotes).toBeUndefined();
 		expect(r.summary.partGaps).toBeUndefined();
-		expect(r.rules.join(" ")).toMatch(/separateComponent is a component of its own/);
+		expect(r.rules.join(" ")).toMatch(/separateComponent has a component of its own/);
 	});
 
 	it("names the component for a part that may fit a slot, too", async () => {
@@ -207,29 +207,48 @@ describe("parts that are components of their own", () => {
 		]);
 	});
 
-	it("keeps the note for a synonym-level hit, and says which component may cover it", async () => {
-		// "placeholder" finds Skeleton through the synonym table (0.8): a pointer, not a verdict.
-		const r = json(await setup(nav()).figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts: ["placeholder", "chart"] }] }));
-		const notes = r.items[0].missingParts.map((m: any) => m.placeholderNote);
-		expect(notes[0]).toMatch(/no slot or swap to hold it\. This is where the placeholder would go\. The system's "Skeleton" may cover it: use that instead of this note if it fits\.$/);
-		expect(notes[1]).toMatch(/This is where the chart would go\.$/);
-		expect(r.items[0].parts.some((p: any) => p.separateComponent)).toBe(false);
+	it("names the component for a part found through a synonym too, as the audit does", async () => {
+		// Only an exact name (score 1) used to count. "headline" → Heading, "photo" → Image and
+		// "cta" → Button are found through the synonym table (0.8): each got a gap note, and
+		// the audit flags exactly such a note as gap-but-component-exists.
+		const t = setup({
+			catalog: [comp("Card"), comp("Heading"), comp("Image"), comp("Button"), comp("Skeleton")],
+			anatomy: { "n-Card": { layers: [{ name: "Frame 1" }], textLayers: 0 } },
+		});
+		const r = json(await t.figma_resolve_components({ needs: ["card"], askUser: false, parts: [{ need: "card", parts: ["headline", "photo", "cta", "placeholder", "chart"] }] }));
+		expect(r.items[0].parts.map((p: any) => `${p.part}: ${p.separateComponent?.name ?? "-"}`)).toEqual(["headline: Heading", "photo: Image", "cta: Button", "placeholder: Skeleton", "chart: -"]);
+		expect(r.items[0].missingParts).toEqual([
+			{ part: "chart", placeholderName: "GAP: card — chart", placeholderNote: 'chart: "Card" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the chart would go.' },
+		]);
+		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: card — chart"]);
+		expect(r.rules.join(" ")).toMatch(/Leave no gap note for it: the audit rejects one\./);
 	});
 
-	it("never proposes a part note the audit rejects without naming the component the audit names", async () => {
+	it("a part that names the component itself is what the component is: present, no note", async () => {
+		// "navigation" on a navigation bar resolves to NavigationMenu. A note for it would be
+		// flagged by the audit ("the system has NavigationMenu").
+		const t = setup({ catalog: [comp("NavigationMenu"), comp("Button")], anatomy: { "n-NavigationMenu": { layers: [{ name: "list" }], textLayers: 0 } } });
+		const r = json(await t.figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts: ["navigation", "chart"] }] }));
+		expect(r.items[0].parts).toEqual([
+			{ part: "navigation", status: "present", foundIn: "the component itself" },
+			{ part: "chart", status: "missing" },
+		]);
+		expect(r.items[0].missingParts.map((m: any) => m.part)).toEqual(["chart"]);
+	});
+
+	it("proposes a part note exactly where the audit accepts one", async () => {
 		const setupOpts = nav();
-		const parts = ["links", "button", "placeholder", "chart", "navigation link"];
-		const r = json(await setup(setupOpts).figma_resolve_components({ needs: ["top navigation bar"], askUser: false, parts: [{ need: "top navigation bar", parts }] }));
-		const proposed: Array<{ placeholderName: string; placeholderNote: string }> = r.items[0].missingParts ?? [];
-		// Place every proposed note, then audit it against the same catalog.
-		const placed = proposed.map((n, i) => ({ nodeId: `9:${i}`, need: n.placeholderName.replace(/^GAP:\s*/, ""), note: n.placeholderNote }));
+		const need = "top navigation bar";
+		const parts = ["links", "button", "placeholder", "chart", "navigation link", "navigation", "cta", "hyperlink", "sparkline"];
+		const r = json(await setup(setupOpts).figma_resolve_components({ needs: [need], askUser: false, parts: [{ need, parts }] }));
+		const proposed: string[] = (r.items[0].missingParts ?? []).map((m: any) => m.part);
+		// Place a note for EVERY part, proposed or not, and audit them against the same catalog.
+		const placed = parts.map((part, i) => ({ nodeId: `9:${i}`, need: `${need} — ${part}`, note: `${part}: the navigation bar has no place for it. This is where the ${part} would go.` }));
 		const a = json(await setup({ ...setupOpts, audit: audit(placed) }).figma_audit_adherence({ nodeId: "1:1" }));
-		const rejected = a.findings.filter((f: any) => f.rule === "gap-but-component-exists");
-		expect(rejected.map((f: any) => f.component)).toEqual(["Skeleton"]);
-		for (const f of rejected) {
-			const note = proposed.find((n) => n.placeholderName === f.name)!;
-			expect(note.placeholderNote).toContain(`"${f.component}"`);
-		}
+		const rejected = a.findings.filter((f: any) => f.rule === "gap-but-component-exists").map((f: any) => String(f.name).split(" — ")[1]);
+		expect(rejected).toEqual(["links", "button", "placeholder", "navigation link", "navigation", "cta", "hyperlink"]);
+		expect(proposed).toEqual(parts.filter((part) => !rejected.includes(part)));
+		expect(proposed).toEqual(["chart", "sparkline"]);
 	});
 
 	it("checks the close alternatives when the matched component has none of the parts", async () => {
