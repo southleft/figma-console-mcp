@@ -4,12 +4,22 @@
  * All three builders built with figma_execute only, yet step 5 taught the
  * per-node tools first and named the script path afterwards. They re-sent
  * their helpers in every script (10 to 25% of the script text) because
- * nothing said a property on globalThis outlives a call. Each wrote the same
- * script to list component layers, had the fixed child sizes in its own
- * output, and placed the instances anyway. One shipped a Card with no border
- * or padding: the component depends on a variable mode other than the theme.
+ * nothing said a property on globalThis outlives a call. It outlives the
+ * build too, and the three builds ran one after another on one plugin: under
+ * one fixed key a later build's check would pass on an earlier build's ids,
+ * so the key is named per build. One shipped a Card with no border or
+ * padding: the component depends on a variable mode other than the theme.
  *
- * The wording is checked as written, and the globalThis claim is checked
+ * Each wrote the same script to list component layers. As the second readers
+ * of the recordings found, two of the three printed only the first letter of
+ * each sizing value, so FIXED and FILL looked alike, and none printed
+ * textAutoResize. The recipe says to print whole words and adds
+ * textAutoResize, constraints and layoutPositioning, so the sentence about
+ * what follows an instance's width has something to be read from. That
+ * sentence no longer says a FIXED layer will not follow: most are meant to
+ * be fixed.
+ *
+ * The wording is checked as written, and the globalThis claims are checked
  * against the plugin's real EXECUTE_CODE handler.
  */
 import { readFileSync } from "fs";
@@ -66,6 +76,8 @@ describe("helpers and id maps are defined once", () => {
 	const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 	const runExecute = new AsyncFunction("figma", "msg", "console", code.slice(start, end));
 	const KEY = "__gen_jest_probe";
+	const OWN_KEY = "__gen_jest_probe_second_build";
+	const GUARD = (key: string) => `const H = globalThis.${key}; if (!H) return { error: "helpers missing: re-send the setup script" };`;
 
 	async function execute(script: string) {
 		let result: any;
@@ -75,13 +87,42 @@ describe("helpers and id maps are defined once", () => {
 	}
 	afterEach(() => {
 		delete (globalThis as any)[KEY];
+		delete (globalThis as any)[OWN_KEY];
 	});
 
 	it("the skill says where they live, what to keep there, and how each later script checks", () => {
 		const bullet = linesWith(step5, "globalThis")[0];
-		expect(bullet).toMatch(/Variables don't survive a call, but a property on `globalThis` does, until the plugin restarts/);
-		expect(bullet).toMatch(/one key, unique to this build; functions and id strings only, never nodes/);
+		expect(bullet).toMatch(/Variables don't survive a call, but a property on `globalThis` does, until the plugin restarts, so past the end of your build/);
+		expect(bullet).toMatch(/functions and id strings only, never nodes/);
 		expect(bullet).toMatch(/if \(!H\) return \{ error: "helpers missing: re-send the setup script" \};/);
+	});
+
+	it("the key is named per build, and the example is a blank to fill in, not a name to copy", () => {
+		const bullet = linesWith(step5, "globalThis")[0];
+		expect(bullet).toMatch(/Name the key for this build, from the target frame and the time: under a fixed key the check below passes on an earlier build's ids/);
+		const keys = [...bullet.matchAll(/globalThis\.([^ ;`]+)/g)].map((m) => m[1]);
+		expect(keys).toEqual(["__gen_<frame>_<time>", "__gen_<frame>_<time>"]);
+		// Copied as it stands it is a syntax error, not a key every build shares.
+		expect(() => new Function(`globalThis.${keys[0]} = {};`)).toThrow(SyntaxError);
+	});
+
+	it("REPORTED: under a key two builds share, the second build's check passes on the first build's ids", async () => {
+		// Build one sets up and finishes. The plugin keeps running.
+		await execute(`globalThis.${KEY} = { ids: { root: "1:10" } }; return 1;`);
+
+		// Build two, before its own setup script has run (skipped, failed, or lost with the context):
+		const shared = await execute(`${GUARD(KEY)} return H.ids.root;`);
+		expect(shared).toMatchObject({ success: true, result: "1:10" }); // another build's frame
+
+		const own = await execute(`${GUARD(OWN_KEY)} return H.ids.root;`);
+		expect(own).toMatchObject({ success: true, result: { error: "helpers missing: re-send the setup script" } });
+	});
+
+	it("two builds with a key each do not overwrite one another", async () => {
+		await execute(`globalThis.${KEY} = { ids: { root: "1:10" } }; return 1;`);
+		await execute(`globalThis.${OWN_KEY} = { ids: { root: "2:20" } }; return 1;`);
+		expect(await execute(`${GUARD(KEY)} return H.ids.root;`)).toMatchObject({ result: "1:10" });
+		expect(await execute(`${GUARD(OWN_KEY)} return H.ids.root;`)).toMatchObject({ result: "2:20" });
 	});
 
 	it("in the plugin a const ends with its call and a globalThis property does not", async () => {
@@ -107,13 +148,21 @@ describe("what is inside a component", () => {
 	it("step 5 gives the layer listing as one read-only script for all the chosen components", () => {
 		const bullet = linesWith(step5, "one line per layer")[0];
 		expect(bullet).toMatch(/read them all in one read-only script, one line per layer/);
-		for (const field of ["layoutSizingHorizontal", "textAutoResize", "componentPropertyReferences", "getMainComponentAsync"]) {
+		for (const field of ["layoutSizingHorizontal", "textAutoResize", "constraints", "layoutPositioning", "componentPropertyReferences", "getMainComponentAsync"]) {
 			expect(bullet).toContain(field);
 		}
+		// Two of the recorded listings printed "F" for FIXED and for FILL.
+		expect(bullet).toMatch(/Print values as whole words \(FIXED and FILL share an initial\)/);
 	});
 
-	it("says which layers will not follow the instance's width, before they are placed", () => {
-		expect(step5).toMatch(/A FIXED-width child, a text layer with `textAutoResize` HEIGHT on a fixed width, or WIDTH_AND_HEIGHT text will not follow the instance's width/);
+	it("says what to read before setting an instance's width, and does not call every FIXED layer a problem", () => {
+		const bullet = linesWith(step5, "one line per layer")[0];
+		expect(bullet).toMatch(/Before you set an instance's width, check which layers follow it: sizing and `textAutoResize` in auto layout, `constraints` for an ABSOLUTE layer or a parent without auto layout/);
+		expect(bullet).toMatch(/FIXED is often right \(an icon\): plan widths around the layers that hold your copy, or report them/);
+		expect(step5).not.toMatch(/FIXED[^.]*will not follow/);
+		// Everything the sentence sends the reader to is in the listing above it.
+		const listed = bullet.slice(0, bullet.indexOf("Print values"));
+		for (const field of ["layoutSizingHorizontal", "textAutoResize", "constraints", "layoutPositioning"]) expect(listed).toContain(field);
 	});
 
 	it("a component that needs another variable mode gets it on the wrapping frame", () => {
@@ -124,7 +173,7 @@ describe("what is inside a component", () => {
 
 	it("every Plugin API name in the new guidance is one this project's plugin code calls", () => {
 		const pluginSide = code + read("src", "core", "html-import", "plugin-scripts.ts");
-		for (const name of ["layoutSizingHorizontal", "textAutoResize", "componentPropertyReferences", "getMainComponentAsync", "setExplicitVariableModeForCollection"]) {
+		for (const name of ["layoutSizingHorizontal", "textAutoResize", "constraints", "layoutPositioning", "componentPropertyReferences", "getMainComponentAsync", "setExplicitVariableModeForCollection"]) {
 			expect(step5).toContain(name);
 			expect(pluginSide).toContain(name);
 		}
