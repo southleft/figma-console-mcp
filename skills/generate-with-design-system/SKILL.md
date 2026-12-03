@@ -23,7 +23,7 @@ Do just enough to know what exists. Don't dump everything.
 
 - Overview: `figma_get_design_system_summary` gives categories, counts and collection names.
 - Components: `figma_search_components({ query, limit: 25 })` for the active file, or add `libraryFileKey` for a published library. `figma_get_library_components({ libraryFileKey, query })` returns component sets with their **variant keys**. Instantiate variant keys, not the set key.
-- Variables: `figma_get_variables({ format: "filtered", collection, namePattern, verbosity: "inventory" })` returns local variable names and IDs. For library variables, call `figma_get_library_variables({ libraryName?, collectionName?, resolvedType? })`, then `figma_import_library_variable({ variableKey })` for each one you'll bind. The returned local `id` is what you bind.
+- Variables: `figma_get_variables({ format: "filtered", collection, namePattern, verbosity: "inventory" })` returns local variable names and IDs. Ask for values (`resolveAliases: true`) only for the narrow set you are comparing. For library variables, call `figma_get_library_variables({ libraryName?, collectionName?, resolvedType? })`, then `figma_import_library_variable({ variableKey })` for each one you'll bind. The returned local `id` is what you bind.
 - Text styles: `figma_get_text_styles` gives style IDs and names.
 - When you need everything at once on a small system, use `figma_get_design_system_kit({ include: ["components","tokens","styles"], format: "compact" })`.
 
@@ -55,7 +55,7 @@ Each item comes back with `status` (`matched` | `possible` | `gap`) and an `acti
 | `build-with-candidate` | No component is named for it, and `candidates` lists the nearest ones (text components for text content, a general component for a missing specific one). Build with the one that fits and say which and why. |
 | `ask-user` | An unclear match. Settle it before building (step 4). |
 
-A part with status `unverified` could not be confirmed: it may fit a slot or swap the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it with `figma_get_component_details` before relying on it. A part with `separateComponent` is built with that component, in the slot or beside the instance, and gets no gap note.
+A part with status `unverified` could not be confirmed: it may fit a slot or swap the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it before relying on it: `figma_get_component_details` lists a local component's properties and slots, and the layer listing in step 5 shows what is inside one. A part with `separateComponent` is built with that component, in the slot or beside the instance, and gets no gap note.
 
 Follow the result's `rules` array. If the tool returns an `error` saying no components were found, that's a setup problem (wrong file, missing library key or token), **not** "everything is a gap". Fix the source and re-run.
 
@@ -80,34 +80,7 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
 
 ## 5. Build only with approved parts
 
-**Placement.** Take a screenshot of the page first (`figma_capture_screenshot`) to find clear space. Put the work in a named Section or top-level Frame, below or beside existing content and never overlapping it. Reuse a page that already exists rather than creating a duplicate.
-
-**Structure.**
-- Create the root and layout frames with `figma_create_child({ parentId, nodeType: "FRAME", properties: { name } })`.
-- Lay them out with `figma_set_layout({ nodeId, mode: "VERTICAL"|"HORIZONTAL"|"GRID", gap, padding, primaryAlign, counterAlign, horizontalSizing, verticalSizing, children: [...] })`. Use FILL for content that should stretch. Hug-everything layouts end up lopsided.
-- Name layout frames by **role**: "Header", "Main column", "Row 1", "Actions". **Don't** name one exactly like a component ("Card", "Button", "Tabs"): the audit fails that as a hand-built imitation. A name that only contains a component word ("Card grid", "Sidebar") is a warning when the system has that component and the frame holds no instance of it, and just a note otherwise.
-
-**Components.**
-- `figma_instantiate_component({ componentKey, nodeId, variant: { ... }, overrides: { ... }, parentId })`. For a component set, use the resolve result's `component.defaultVariant` key and nodeId (variant keys, never the set key) and pass `variant` for other values; no separate library lookup needed. Always pass both `componentKey` and `nodeId`.
-- Set content through component properties where the component has them: `figma_set_instance_properties({ nodeId, properties: { Label: "Save", "Show Icon": false } })`. `figma_get_component_details` lists a component's properties.
-- Many components expose **no text property** for some or all of their text (in some libraries Heading, Text, Card, Tabs, Breadcrumbs and Toast have none). Then edit the text layer inside the instance: `figma_set_text({ nodeId: "<the text layer's id>", text })` loads the fonts and sets it. That is a normal Figma text override, it works, and the audit doesn't count it as a style override. Change the words only: not the font, size, colour or the layer structure.
-- Pick the variant you need rather than restyling an instance. Style overrides on instances get reported.
-
-**Tokens, never raw values.** Everything outside an instance must be bound:
-- Fills: `figma_set_fills({ nodeId, fills: [{ type: "SOLID", variableId: "VariableID:…" }] })`. Strokes: `figma_set_strokes` with the same `variableId` field. If you need a color and no variable exists for it, that's a gap. Report it, don't pick a hex.
-- Spacing, radius, sizes: set the layout with `figma_set_layout`, then bind the values to the system's variables with `figma_bind_tokens({ nodeId, bindings: { padding: "space/md", gap: "space/sm", cornerRadius: "radius/lg" } })` (names or ids; shorthands `padding`, `paddingX`, `paddingY`, `gap`, `cornerRadius`, or exact fields like `paddingTop`, `itemSpacing`, `topLeftRadius`). It never creates tokens: a field it can't bind comes back in `failed` with the closest real names. Pick from those only if one is clearly intended; otherwise it's a missing token. Tell the user.
-- Text outside instances: create the node with `figma_create_child({ nodeType: "TEXT", properties: { text } })`, then `figma_bind_tokens({ nodeId, textStyle: "<style name from figma_get_text_styles>" })`. Don't hand-set fontSize or fontFamily.
-- The root frame counts too: bind its fill or leave it empty.
-
-**Gap notes**, for items whose action is `placeholder` and for each `missingParts` entry:
-- **Where:** in the exact spot the missing element belongs. Pagination goes under the table it pages; a missing card image goes above the card's content; a missing chart goes in the chart's panel. A part gap sits beside its instance, with both wrapped in a layout frame named by role ("Article 1").
-- **What:** one frame named exactly `placeholderName` (e.g. `GAP: pagination`, `GAP: article preview card — image`), roughly the missing element's size, holding one text layer. Start the text from `placeholderNote` and add what it would hold for *this* request, e.g. "Pagination for the 48-row watchlist goes here. The design system has no pagination component."
-- **Look:** plain and clearly not the real thing. Bind its fill, stroke, spacing and text style to system variables like everything else. Don't draw a fake of the missing element.
-- **Never** use a gap note for something the system has. The audit fails a note that stands in for an existing component.
-
-**Missing tokens:** if no variable or style exists for a value you need, leave that property unset (no raw value), add a Figma annotation on the node naming the missing token (`figma_set_annotations`), and list it in your report.
-
-**Build a section per call, not a node per call.** Every tool call re-sends the whole conversation, so 40 small calls cost far more than 5 larger ones. Once resolve and the token lookups have given you the ids, build each section (header, KPI row, table area…) with **one** `figma_execute` script:
+**Build a section per call, not a node per call.** Every tool call re-sends the whole conversation, so 40 small calls cost far more than 5 larger ones. Once resolve and the token lookups have given you the ids, build each section (header, KPI row, table area…) with **one** `figma_execute` script. Keep the single-purpose tools named below for one-off fixes after the audit. `figma_bind_tokens` is still the safest way to bind one node, because it refuses names that don't exist.
 - Pass `parentId` (the root frame or section, or the target page for the root itself): `figma_execute({ code, parentId })`. Everything the Plugin API creates starts on the page that happens to be open in Figma, which may be someone else's; with `parentId` the new top-level nodes are moved to yours when the script ends, and the open page is never switched. Don't re-parent node by node, and don't call `figma.setCurrentPageAsync()`.
 - Use only what earlier steps returned: component variant keys/node ids from resolve, variable ids from `figma_get_variables`, text style ids from `figma_get_text_styles`. A value you didn't look up is a value you invented.
 - Inside the script:
@@ -118,9 +91,32 @@ Wait for the answer, then re-run `figma_resolve_components` (the decisions come 
   - **Text:** `await text.setTextStyleIdAsync(styleId)` after loading its font.
 - Return only ids and names, e.g. `{ header: "12:3", kpis: ["12:7", …] }`. Not node dumps: whatever a script returns enters the conversation.
 - Make it re-runnable. Find or create the section by name, and on failure remove what it created before retrying (scripts can time out and keep running, so check the page before a retry).
-- Keep the single-purpose tools for one-off fixes after the audit. `figma_bind_tokens` is still the safest way to bind one node, because it refuses names that don't exist.
+- Define helpers and id maps once. Variables don't survive a call, but a property on `globalThis` does, until the plugin restarts. First script: `globalThis.__gen_7f3a = { ids, mk, txt }` (one key, unique to this build; functions and id strings only, never nodes). Every later script starts with `const H = globalThis.__gen_7f3a; if (!H) return { error: "helpers missing: re-send the setup script" };`.
 
 The audit in step 6 checks a script-built section exactly like a tool-built one, so no component or token shortcut gets past it.
+
+**Placement.** Take a screenshot of the page first (`figma_capture_screenshot`) to find clear space. Put the work in a named Section or top-level Frame, below or beside existing content and never overlapping it. Reuse a page that already exists rather than creating a duplicate.
+
+**Structure** (one-off: `figma_create_child`, `figma_set_layout`). Use FILL for content that should stretch; hug-everything layouts end up lopsided. Name layout frames by **role**: "Header", "Main column", "Row 1", "Actions". **Don't** name one exactly like a component ("Card", "Button", "Tabs"): the audit fails that as a hand-built imitation. A name that only contains a component word ("Card grid", "Sidebar") is a warning when the system has that component and the frame holds no instance of it, and just a note otherwise.
+
+**Components.**
+- Pick the variant you need rather than restyling an instance: style overrides on instances get reported. One-off: `figma_instantiate_component({ componentKey, nodeId, variant, parentId })` with the resolve result's `defaultVariant` key and nodeId for a set (variant keys, never the set key). Always pass both.
+- Set content through component properties where the component has them: `figma_set_instance_properties({ nodeId, properties: { Label: "Save", "Show Icon": false } })`. `figma_get_component_details` lists a component's properties.
+- Many components expose **no text property** for some or all of their text. Then edit the text layer inside the instance: `figma_set_text({ nodeId: "<the text layer's id>", text })` loads the fonts and sets it. That is a normal Figma text override, it works, and the audit doesn't count it as a style override. Change the words only: not the font, size, colour or the layer structure.
+- To see inside the components you chose, read them all in one read-only script, one line per layer: type, name, text, size, `layoutSizingHorizontal`/`Vertical`, `textAutoResize`, hidden, `componentPropertyReferences`, and a nested instance's component (`await n.getMainComponentAsync()`). A FIXED-width child, a text layer with `textAutoResize` HEIGHT on a fixed width, or WIDTH_AND_HEIGHT text will not follow the instance's width: plan copy and widths around it, or report it.
+- A component can depend on a variable mode other than the theme (the summary's `tokens.collectionModes` lists them), and arrive without its border or padding. Set that mode on the wrapping frame (`frame.setExplicitVariableModeForCollection(collection, modeId)`), not as overrides on the instance.
+
+**Tokens, never raw values.** Everything outside an instance must be bound, the root frame's fill too (or leave it empty). If you need a color and no variable exists for it, that's a gap: report it, don't pick a hex. Don't hand-set fontSize or fontFamily. One-off:
+- `figma_set_fills` and `figma_set_strokes` take a `variableId` on each paint: `fills: [{ type: "SOLID", variableId: "VariableID:…" }]`.
+- `figma_bind_tokens({ nodeId, bindings: { padding: "space/md", gap: "space/sm", cornerRadius: "radius/lg" } })`, or `{ nodeId, textStyle: "<style name>" }` on a text node, by name or id. It never creates tokens: a field it can't bind comes back in `failed` with the closest real names. Pick from those only if one is clearly intended; otherwise it's a missing token. Tell the user.
+
+**Gap notes**, for items whose action is `placeholder` and for each `missingParts` entry:
+- **Where:** in the exact spot the missing element belongs. Pagination goes under the table it pages; a missing card image goes above the card's content; a missing chart goes in the chart's panel. A part gap sits beside its instance, with both wrapped in a layout frame named by role ("Article 1").
+- **What:** one frame named exactly `placeholderName` (e.g. `GAP: pagination`, `GAP: article preview card — image`), roughly the missing element's size, holding one text layer. Start the text from `placeholderNote` and add what it would hold for *this* request, e.g. "Pagination for the 48-row watchlist goes here. The design system has no pagination component."
+- **Look:** plain and clearly not the real thing. Bind its fill, stroke, spacing and text style to system variables like everything else. Don't draw a fake of the missing element.
+- **Never** use a gap note for something the system has. The audit fails a note that stands in for an existing component.
+
+**Missing tokens:** if no variable or style exists for a value you need, leave that property unset (no raw value), add a Figma annotation on the node naming the missing token (`figma_set_annotations`), and list it in your report.
 
 ## 6. Audit, look, fix (max 3 rounds)
 
