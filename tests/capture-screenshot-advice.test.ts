@@ -3,7 +3,8 @@
  * against mock nodes.
  *
  * The plugin lowers the export scale so the longest side is at most 1568 px.
- * That cap is right and stays. Three things around it were not:
+ * Whether 1568 is the right number is not judged here, and it is unchanged.
+ * Three things around it were wrong whatever the number:
  *  - the way to more detail (capture a child) was said only for a page below
  *    0.5x, so a capped frame got no hint: one builder took four extra
  *    captures to find it out
