@@ -85,7 +85,7 @@ flowchart TB
 
 **Plugin distribution:**
 - The Desktop Bridge plugin ships as `manifest.json`, `code.js`, and `ui.html` — the full UI (~60 KB) is loaded directly by Figma at plugin-open time (no bootloader fetch).
-- Plugin files are copied to `~/.figma-console-mcp/plugin/` on server startup so users have a stable import path; the MCP server keeps the copy in sync with the running build.
+- Plugin files are copied to `~/.figma-console-mcp/plugin/` on server startup so users have a stable import path; the MCP server keeps the copy in sync with the running build, writing only the files that differ. With servers of different builds on one machine, the folder holds the files of the one that started last, and the others say so in `figma_get_status` (`pluginPathWarning`).
 - Updating the plugin code requires re-importing `manifest.json` in Figma (Plugins → Manage plugins → re-import) because Figma caches plugin files at the application level. Closing and reopening the plugin window is enough for most edits; a full Figma restart is rarely needed.
 
 **Capabilities:**

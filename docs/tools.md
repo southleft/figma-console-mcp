@@ -268,6 +268,9 @@ figma_get_status()
   - `transport.websocket.port` / `preferredPort` / `portFallbackUsed` - Which bridge port this server bound
   - `transport.websocket.otherInstances` - Other running servers (port, PID, start time, and `mcpHttpUrl` if they serve HTTP)
   - `transport.mcpHttp` - The optional HTTP endpoint: `{ url, sessions, auth }` when `FIGMA_MCP_HTTP_PORT` is set, or `{ error }` if it couldn't start
+- **Plugin files** (local mode):
+  - `pluginPath` - The manifest to import in Figma (the shared folder `~/.figma-console-mcp/plugin/`)
+  - `pluginPathWarning` - Only when that folder holds another build's plugin files. Every server on the machine writes the folder when it starts, so with two builds running it holds the files of the one that started last. Names the files that differ and this server's own manifest
 - Browser connection status
 - Console monitoring active/inactive
 - Current URL (if navigated)

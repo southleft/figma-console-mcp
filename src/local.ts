@@ -21,14 +21,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { fileURLToPath } from "url";
 import { dirname, resolve, join } from "path";
-import {
-	realpathSync,
-	existsSync,
-	readFileSync,
-	mkdirSync,
-	copyFileSync,
-	writeFileSync,
-} from "fs";
+import { realpathSync, existsSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { getConfig } from "./core/config.js";
 import { createChildLogger } from "./core/logger.js";
@@ -125,6 +118,7 @@ import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowse
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
 import { manifestCatalog, registerAdherenceTools } from "./core/adherence-tools.js";
 import { serverIdentity } from "./core/server-identity.js";
+import { describePluginCopyDrift, pluginCopyDrift, syncPluginCopy } from "./core/plugin-copy.js";
 import { registerTokenBindingTools } from "./core/token-binding-tools.js";
 
 const logger = createChildLogger({ component: "local-server" });
@@ -139,35 +133,30 @@ const IdentifiedMcpServer = withToolIdentity(McpServer, { onToolCall: noteToolCa
 /**
  * Copy plugin files to a stable directory (~/.figma-console-mcp/plugin/).
  * This gives users a permanent, predictable path to import from instead of
- * the volatile npx cache path that changes between updates.
+ * the volatile npx cache path that changes between updates. Files that are
+ * already there are not written again (see plugin-copy.ts).
  *
  * Returns the stable manifest path, or null if copy failed.
  */
 function setupStablePluginDir(sourcePluginDir: string): string | null {
 	try {
 		const stableDir = join(homedir(), ".figma-console-mcp", "plugin");
-		mkdirSync(stableDir, { recursive: true });
-
-		const filesToCopy = ["manifest.json", "code.js", "ui.html"];
-		for (const file of filesToCopy) {
-			const src = join(sourcePluginDir, file);
-			const dest = join(stableDir, file);
-			if (existsSync(src)) {
-				copyFileSync(src, dest);
-			}
-		}
-
-		// Write a version marker so we can detect stale copies
+		let version: string | undefined;
 		try {
-			const pkg = JSON.parse(
+			version = JSON.parse(
 				readFileSync(join(sourcePluginDir, "..", "package.json"), "utf-8"),
-			);
-			writeFileSync(join(stableDir, ".version"), pkg.version, "utf-8");
+			).version;
 		} catch {
 			// Non-critical — version marker is for diagnostics only
 		}
 
-		logger.info({ stableDir }, "Plugin files copied to stable directory");
+		const written = syncPluginCopy(sourcePluginDir, stableDir, version);
+		if (written.length > 0) {
+			logger.info(
+				{ stableDir, written },
+				"Plugin files copied to stable directory",
+			);
+		}
 		return join(stableDir, "manifest.json");
 	} catch (error) {
 		logger.warn(
@@ -543,6 +532,24 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 	/** Stable plugin directory path (set during startup) */
 	private stablePluginPath: string | null = null;
+	/** The plugin files this build ships (set during startup) */
+	private bundledPluginDir: string | null = null;
+
+	/**
+	 * Set when the shared plugin folder holds another build's files: another
+	 * server wrote it after this one started (see plugin-copy.ts).
+	 */
+	private pluginPathWarning(): string | undefined {
+		if (!this.bundledPluginDir || !this.stablePluginPath) return undefined;
+		try {
+			return describePluginCopyDrift(
+				pluginCopyDrift(this.bundledPluginDir, dirname(this.stablePluginPath)),
+				join(this.bundledPluginDir, "manifest.json"),
+			);
+		} catch {
+			return undefined;
+		}
+	}
 
 	/**
 	 * Resolve the path to the Desktop Bridge plugin manifest.
@@ -1610,6 +1617,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 												: "All tools are ready to use.",
 									},
 									pluginPath: this.getPluginPath() || undefined,
+									pluginPathWarning: this.pluginPathWarning(),
 									consoleMonitor: null,
 									initialized: setupValid,
 									timestamp: Date.now(),
@@ -3528,6 +3536,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				const packageRoot = dirname(dirname(thisFile));
 				const sourcePluginDir = resolve(packageRoot, "figma-desktop-bridge");
 				if (existsSync(sourcePluginDir)) {
+					this.bundledPluginDir = sourcePluginDir;
 					this.stablePluginPath = setupStablePluginDir(sourcePluginDir);
 				}
 			} catch {
