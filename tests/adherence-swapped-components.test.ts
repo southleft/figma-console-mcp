@@ -87,12 +87,65 @@ describe("audit: components swapped into a placed instance", () => {
 		expect(out.stats.swappedIn).toBe(10);
 	});
 
-	it("leaves the instance count, and so the score, where it was", async () => {
+	it("leaves the instance count where it was: a swapped-in component is not a placed instance", async () => {
+		// The count is unchanged. The score is not always: see the frame named after a component, below.
 		const lib = library();
 		const out = await audit(screenOf(instantiate(lib.avatarMd, "99:1"), memberRow(lib, "100:1"), memberRow(lib, "100:2")), lib);
 		expect(out.stats.instances).toBe(3);
 		expect(out.stats.localInstances).toBe(3);
 		expect(out.componentsUsed.reduce((sum: number, u: any) => sum + u.count, 0)).toBe(3);
+	});
+
+	it("REPORTED: lists everything swapped into the second test's member screen, and not its disabled button", async () => {
+		// That audit missed more than the Avatar and Badge: the icon button in each row
+		// (".Button icon" ×5), the icon swapped into each of those (Icon/MoreHorizontal ×5) and
+		// the icons swapped into two buttons (Icon/Plus, Icon/Check). The same screen has a
+		// button set to State=disabled, which also points at another main component than its
+		// definition does: a variant of the same set, so not a swap.
+		const lib = library();
+		const add = (n: N) => {
+			lib.page.children.push(n);
+			n.parent = lib.page;
+			return n;
+		};
+		const more = add(mk("COMPONENT", "Icon/MoreHorizontal", { id: "25:1", key: "key-25:1" }));
+		const plus = add(mk("COMPONENT", "Icon/Plus", { id: "26:1", key: "key-26:1" }));
+		const iconButton = add(mk("COMPONENT", ".Button icon", { id: "27:1", key: "key-27:1" }, [instantiate(lib.placeholder, "27:2", "icon")]));
+		const disabled = mk("COMPONENT", "Variant=primary, State=disabled", { id: "40:5", key: "key-40:5" }, [instantiate(lib.placeholder, "40:6", "icon")]);
+		const formSet = lib.formDefault.parent;
+		formSet.children.push(disabled);
+		disabled.parent = formSet;
+
+		const rows = [1, 2, 3, 4, 5].map((i) => {
+			const row = instantiate(lib.listItem, `100:${i}`);
+			swap(slot(row, "before"), lib.avatarMd);
+			const trailing = slot(row, "after");
+			swap(trailing, iconButton);
+			swap(byName(trailing, "icon"), more);
+			return row;
+		});
+		const invite = instantiate(lib.button, "101:1");
+		swap(byName(byName(invite, "Form"), "icon"), plus);
+		const save = instantiate(lib.button, "101:2");
+		swap(byName(byName(save, "Form"), "icon"), lib.check);
+		const off = instantiate(lib.button, "101:3");
+		swap(byName(off, "Form"), disabled);
+
+		const out = await audit(screenOf(...rows, invite, save, off), lib);
+		expect(out.componentsUsed.map((u: any) => `${u.name}: ${u.count} placed, ${u.swappedIn ?? 0} swapped in`)).toEqual([
+			"List Item: 5 placed, 0 swapped in",
+			"Button: 3 placed, 0 swapped in",
+			"Avatar: 0 placed, 5 swapped in",
+			".Button icon: 0 placed, 5 swapped in",
+			"Icon/MoreHorizontal: 0 placed, 5 swapped in",
+			"Icon/Plus: 0 placed, 1 swapped in",
+			"Icon/Check: 0 placed, 1 swapped in",
+		]);
+		expect(out.stats.swappedIn).toBe(17);
+		expect(out.stats.instances).toBe(8);
+		// The disabled button's set (.Button) and its untouched icon are not in the list.
+		expect(entry(out, ".Button")).toEqual([]);
+		expect(entry(out, "Icon/Placeholder")).toEqual([]);
 	});
 
 	it("does not list the instances a component is built from", async () => {
@@ -151,6 +204,28 @@ describe("audit: components swapped into a placed instance", () => {
 		const code = buildAuditCode({ nodeId: "1:1", maxNodes: 5000, componentNames: [], vocabulary: { avatar: { components: ["Avatar"] } } });
 		const out = await runPluginScript(code, fakeFigma({ roots: [screenOf(group), lib.page], variables }));
 		expect(out.findings.filter((f: any) => f.rule === "looks-hand-built")).toEqual([]);
+		expect(out.stats.suspects).toBe(0);
+	});
+
+	it("so a score can move: that frame counted against componentCoverage before", async () => {
+		// The swapped-in instances are not counted as instances, but they are what a frame
+		// "holds". With the Avatars unseen, "Avatar list" was a hand-built suspect: one
+		// invention beside two instances, componentCoverage 0.667 and a score of 67. The same
+		// screen now scores 100. A score only moves this way, up; the allowed-libraries check
+		// is where a swapped-in component can newly fail an audit.
+		const lib = library();
+		const screen = screenOf(mk("FRAME", "Avatar list", { id: "60:1" }, [memberRow(lib, "100:1"), memberRow(lib, "100:2")]));
+		const catalog = [{ name: "Avatar", key: "set-22:0", nodeId: "22:0", type: "COMPONENT_SET", source: "local" }];
+		const r = await tool(lib, screen, [], catalog)();
+		expect(r.stats).toMatchObject({ instances: 2, suspects: 0, swappedIn: 4 });
+		expect(r.componentCoverage).toBe(1);
+		expect(r.score).toBe(100);
+		// The same frame holding rows without an Avatar is still a suspect, at the old numbers.
+		const bare = screenOf(mk("FRAME", "Avatar list", { id: "60:1" }, [instantiate(lib.listItem, "100:1"), instantiate(lib.listItem, "100:2")]));
+		const before = await tool(lib, bare, [], catalog)();
+		expect(before.stats).toMatchObject({ instances: 2, suspects: 1, swappedIn: 0 });
+		expect(before.componentCoverage).toBe(0.667);
+		expect(before.score).toBe(67);
 	});
 
 	it("counts the nested instances it looks at against maxNodes, and says when it stopped", async () => {
@@ -261,7 +336,7 @@ describe("audit: a cut list says it is cut", () => {
 // ---------------------------------------------------------------------------
 
 type Handler = (args: any, ctx?: any) => Promise<any>;
-function tool(lib: Lib, screen: N, libraryKeys: string[]) {
+function tool(lib: Lib, screen: N, libraryKeys: string[], localCatalog: any[] = []) {
 	const tools: Record<string, Handler> = {};
 	const server = { getClientCapabilities: () => undefined, registerTool: (n: string, _c: any, h: Handler) => (tools[n] = h) };
 	const figma = fakeFigma({ roots: [screen, lib.page], variables });
@@ -276,7 +351,7 @@ function tool(lib: Lib, screen: N, libraryKeys: string[]) {
 		getComponents: async () => ({ meta: { components: libraryKeys.map((key, i) => ({ key, name: `c${i}`, node_id: `9:${i}` })) } }),
 		getComponentSets: async () => ({ meta: { component_sets: [] } }),
 	};
-	registerAdherenceTools(server as any, { getDesktopConnector: async () => conn, getLocalCatalog: async () => [], getFigmaAPI: async () => api });
+	registerAdherenceTools(server as any, { getDesktopConnector: async () => conn, getLocalCatalog: async () => localCatalog, getFigmaAPI: async () => api });
 	return async (args: any = {}) => JSON.parse((await tools.figma_audit_adherence({ nodeId: screen.id, ...args })).content[0].text);
 }
 
@@ -325,7 +400,7 @@ describe("figma_audit_adherence: swapped-in components and the allowed libraries
 	it("the scoring text says what componentsUsed counts and that layout is not checked", async () => {
 		const lib = library();
 		const r = await tool(lib, screenOf(memberRow(lib, "100:1")), [])();
-		expect(r.scoring).toContain("swappedIn those put inside another instance by a swap or a slot (not scored)");
+		expect(r.scoring).toContain("swappedIn those put inside another instance by a swap or a slot: not counted as instances, though a frame named after a component counts them as holding it.");
 		expect(r.scoring).toContain("Layout (wrapping, overlap, clipping) is not checked: look at a screenshot.");
 		expect(r.score).toBe(100);
 	});
