@@ -802,6 +802,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										scale: result.image.scale,
 										format,
 										byteLength: result.image.byteLength,
+										// Why the scale is lower than asked, and how to get detail
+										...(result.image.formatAdvice
+											? { formatAdvice: result.image.formatAdvice }
+											: {}),
 										source: "desktop_bridge",
 										note: "Screenshot captured via the Desktop Bridge plugin (current runtime state, no REST token required). The image is included below for visual analysis.",
 									}),

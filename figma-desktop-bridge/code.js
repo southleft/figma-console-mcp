@@ -4185,6 +4185,7 @@ figma.ui.onmessage = async (msg) => {
       var AI_MAX_DIMENSION = 1568;
       var nodeWidth = 0;
       var nodeHeight = 0;
+      var pageBounds = null;
 
       if (node.type === 'PAGE') {
         // Pages don't have fixed dimensions — calculate from visible children
@@ -4202,6 +4203,7 @@ figma.ui.onmessage = async (msg) => {
         if (minX !== Infinity) {
           nodeWidth = maxX - minX;
           nodeHeight = maxY - minY;
+          pageBounds = { x: minX, y: minY, width: nodeWidth, height: nodeHeight };
         }
       } else if ('width' in node && 'height' in node) {
         nodeWidth = node.width;
@@ -4264,16 +4266,23 @@ figma.ui.onmessage = async (msg) => {
         adviceParts.push('Image/gradient-heavy content — try format: "JPG" for smaller file.');
       }
 
-      // Scale capping advice
-      if (scale < (msg.scale || 1)) {
-        adviceParts.push('Scale capped from ' + (msg.scale || 1) + 'x to ' +
+      // Scale capping advice. A change under 1% is not worth a sentence: it
+      // read "Scale capped from 0.5x to 0.50x".
+      var requestedScale = msg.scale || 1;
+      var scaleCapped = scale < requestedScale * 0.99;
+      if (scaleCapped) {
+        adviceParts.push('Scale capped from ' + requestedScale + 'x to ' +
           scale.toFixed(2) + 'x (AI vision max: 1568px).');
       }
 
-      // Scope advice for full-page captures with heavy downscaling
+      // Scope advice: the way to more detail is a smaller node. Said for a
+      // full-page capture with heavy downscaling, and for any capped node that
+      // has children to capture instead (it used to be said for pages only).
       if (node.type === 'PAGE' && scale < 0.5) {
         adviceParts.push('Full-page capture at ' + scale.toFixed(2) +
           'x — text may be unreadable. Pass a nodeId to target a specific frame or component.');
+      } else if (scaleCapped && 'children' in node && node.children.length > 0) {
+        adviceParts.push('For detail, pass a child\'s nodeId to capture that part at full size.');
       }
 
       var formatAdvice = adviceParts.join(' ');
@@ -4289,10 +4298,13 @@ figma.ui.onmessage = async (msg) => {
       // Convert to base64
       var base64 = figma.base64Encode(bytes);
 
-      // Get node bounds for context
+      // Get node bounds for context. A page has no box of its own: return the
+      // union of its visible children, the box the cap was computed from.
       var bounds = null;
       if ('absoluteBoundingBox' in node) {
         bounds = node.absoluteBoundingBox;
+      } else if (pageBounds) {
+        bounds = pageBounds;
       }
 
       console.log('🌉 [Desktop Bridge] Screenshot captured:', bytes.length, 'bytes (' + format + ' @ ' + scale.toFixed(2) + 'x)');

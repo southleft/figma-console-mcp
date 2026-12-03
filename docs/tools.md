@@ -490,6 +490,8 @@ figma_capture_screenshot({
 })
 ```
 
+**Returns:** The image, with `image.scale` (the scale used) and `image.bounds` (the node's box on the canvas; for a page, the box of its visible top-level layers). When the cap lowered the scale, `metadata.formatAdvice` says so and, for a node with children, says to capture a child for full-size detail.
+
 ---
 
 ## 👁️ Real-Time Awareness Tools
