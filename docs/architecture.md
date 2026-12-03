@@ -202,7 +202,7 @@ See [Cloud Write Relay](#cloud-write-relay) for full details.
 
 Multiple MCP server processes can run simultaneously (e.g., Claude Desktop Chat tab, Code tab, Cursor, etc.). Each server binds to the first available port in the range 9223–9232. The Desktop Bridge Plugin scans all ports in the range and connects to every active server.
 
-Each server writes a port file (`figma-console-mcp-<port>.json` in the OS temp dir, `$TMPDIR` on macOS) with its PID, a 30-second heartbeat, the time of its last tool call (`lastToolCall`) and, when enabled, its HTTP endpoint (`mcpHttpUrl`). When all ten ports are taken, a new server ends the **least recently used** server, never one started or used in the last two minutes (v1.42.1).
+Each server writes a port file (`~/.figma-console-mcp/ports/figma-console-mcp-<port>.json`, plus a copy in the OS temp dirs, where servers up to 2.5.1 keep theirs) with its PID, a 30-second heartbeat, the time of its last tool call (`lastToolCall`) and, when enabled, its HTTP endpoint (`mcpHttpUrl`). When all ten ports are taken, a new server ends the **least recently used** server, never one started or used in the last two minutes (v1.42.1).
 
 #### Sharing one server over HTTP
 

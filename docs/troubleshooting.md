@@ -38,10 +38,10 @@ You should only need this **once, right after upgrading**, to clear pre-v1.31.0 
 ```bash
 # Kill any stale Figma Console MCP servers, then clear their port-advertisement files
 pkill -f figma-console-mcp
-rm -f "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
+rm -f ~/.figma-console-mcp/ports/*.json "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
 ```
 
-Then reload the Desktop Bridge plugin in Figma — the watchdog reconnects to the clean server. (Port files live in the OS temp dir, which on macOS is `$TMPDIR` → `/var/folders/…`, not `/tmp`, so both paths are listed.) To inspect what's holding the range without killing anything: `lsof -i :9223-9232 | grep LISTEN`.
+Then reload the Desktop Bridge plugin in Figma — the watchdog reconnects to the clean server. (Port files live in `~/.figma-console-mcp/ports/`. Servers up to 2.5.1 kept them in the OS temp dir, which on macOS is `$TMPDIR` → `/var/folders/…` for some clients and `/tmp` for others, and newer servers still keep a copy there for them, so all three paths are listed.) To inspect what's holding the range without killing anything: `lsof -i :9223-9232 | grep LISTEN`.
 
 ---
 

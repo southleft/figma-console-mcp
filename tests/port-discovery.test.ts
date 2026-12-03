@@ -4,10 +4,10 @@
  * stale file cleanup, zombie detection, heartbeat, and multi-instance discovery.
  */
 
-import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
-import { tmpdir } from 'os';
-import { spawn } from 'child_process';
+import { tmpdir, homedir } from 'os';
+import { spawn, execFileSync } from 'child_process';
 import { WebSocketServer as WSServer } from 'ws';
 import {
   DEFAULT_WS_PORT,
@@ -22,6 +22,8 @@ import {
   KILL_ELIGIBLE_EXTRA_STALE_MS,
   getPortRange,
   getPortFilePath,
+  getPortFileDirs,
+  setPortFileDirs,
   advertisePort,
   unadvertisePort,
   readPortFile,
@@ -44,16 +46,26 @@ import { FigmaWebSocketServer } from '../src/core/websocket-server.js';
 // Use high port numbers for tests to avoid conflicts with real instances
 const TEST_PORT_BASE = 29223;
 
+// Every test in this file advertises in private folders. The real ones hold
+// the port files of the servers running on this machine: this suite used to
+// delete the files for 9223-9232 from the real temp folder after each test and
+// to run the stale-file cleanup, which can end a process, over what was there.
+const SANDBOX = mkdtempSync(join(tmpdir(), 'fcm-ports-'));
+const SHARED = join(SANDBOX, 'shared');
+const PRIVATE_DIRS = { primary: SHARED, legacy: [] as string[] };
+mkdirSync(SHARED, { recursive: true });
+setPortFileDirs(PRIVATE_DIRS);
+
+afterAll(() => {
+  setPortFileDirs(null);
+  rmSync(SANDBOX, { recursive: true, force: true });
+});
+
 describe('Port Discovery Module', () => {
   // Clean up test port files after each test
   afterEach(() => {
     for (let i = 0; i < PORT_RANGE_SIZE + 5; i++) {
       const filePath = getPortFilePath(TEST_PORT_BASE + i);
-      try { if (existsSync(filePath)) unlinkSync(filePath); } catch { /* ignore */ }
-    }
-    // Also clean up default port files in case any test uses them
-    for (let i = 0; i < PORT_RANGE_SIZE; i++) {
-      const filePath = getPortFilePath(DEFAULT_WS_PORT + i);
       try { if (existsSync(filePath)) unlinkSync(filePath); } catch { /* ignore */ }
     }
   });
@@ -81,9 +93,9 @@ describe('Port Discovery Module', () => {
   });
 
   describe('getPortFilePath', () => {
-    it('should return a path in the temp directory', () => {
+    it('should return a path in the folder port files are kept in', () => {
       const path = getPortFilePath(9223);
-      expect(path).toContain(tmpdir());
+      expect(path).toContain(SHARED);
       expect(path).toContain('figma-console-mcp-9223.json');
     });
 
@@ -815,6 +827,37 @@ describe('cleanupOrphanedProcesses — SIGKILL escalation (integration)', () => 
     }
   }, 20000);
 
+  runIf('spares a server that advertises only in an old temp folder', async () => {
+    // A server up to 2.5.1 advertises in its own TMPDIR. To a server started
+    // with another TMPDIR it was a port holder with no file: an orphan.
+    const port = TEST_PORT_BASE + 5;
+    const oldTmp = join(SANDBOX, 'old-tmp-orphan');
+    mkdirSync(oldTmp, { recursive: true });
+    const { child, dir, listening } = await spawnOrphan(port, false);
+    try {
+      expect(listening).toBe(true);
+      setPortFileDirs({ primary: SHARED, legacy: [oldTmp] });
+      writeFileSync(join(oldTmp, `figma-console-mcp-${port}.json`), JSON.stringify({
+        port,
+        pid: child.pid,
+        host: 'localhost',
+        startedAt: new Date().toISOString(),
+        lastSeen: new Date().toISOString(),
+      }));
+
+      // Age guard off: only the port file stands between this process and the reaper.
+      cleanupOrphanedProcesses(TEST_PORT_BASE, { minAgeMs: 0 });
+      await cleanupOrphanedProcessesAsync(TEST_PORT_BASE, { minAgeMs: 0 });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(isAlive(child.pid!)).toBe(true);
+    } finally {
+      setPortFileDirs(PRIVATE_DIRS);
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+      try { rmSync(oldTmp, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }, 20000);
+
   runIf('async variant spares a brand-new orphan when the age guard is active', async () => {
     const port = TEST_PORT_BASE + 6;
     const { child, dir, listening } = await spawnOrphan(port, false);
@@ -1056,6 +1099,296 @@ describe('Reaper self-harm regressions', () => {
         expect(body).toContain("health !== false");
       }
     });
+  });
+});
+
+// ============================================================================
+// One folder for every server
+//
+// Port files lived in os.tmpdir(), which follows TMPDIR, and MCP clients start
+// servers both with and without it. Seen on one machine: two servers
+// advertising in /tmp and five in the per-user temp folder, neither group able
+// to see the other. To the orphan reaper the other group's servers were port
+// holders with no advertisement.
+// ============================================================================
+describe('port files: one folder for every server', () => {
+  const runIf = process.platform === 'win32' ? it.skip : it;
+
+  // Stand-ins for the two temp folders that servers up to 2.5.1 write and read
+  const OLD_TMP = join(SANDBOX, 'old-tmp');
+  const OLD_USER_TMP = join(SANDBOX, 'old-user-tmp');
+  const ALL = [SHARED, OLD_TMP, OLD_USER_TMP];
+  const BASE = TEST_PORT_BASE + 40; // a range no other test uses
+
+  const fileIn = (dir: string, port: number) => join(dir, `figma-console-mcp-${port}.json`);
+  const read = (filePath: string): PortFileData => JSON.parse(readFileSync(filePath, 'utf-8'));
+  const record = (port: number, pid: number, extra: Partial<PortFileData> = {}): PortFileData => ({
+    port,
+    pid,
+    host: 'localhost',
+    startedAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+    lastSeen: new Date().toISOString(),
+    ...extra,
+  });
+  const put = (dir: string, data: PortFileData) => writeFileSync(fileIn(dir, data.port), JSON.stringify(data));
+
+  const isAlive = (pid: number): boolean => {
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  };
+  const waitFor = async (pred: () => boolean, timeoutMs: number): Promise<boolean> => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (pred()) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  };
+
+  // Live processes standing in for other servers
+  const others: ReturnType<typeof spawn>[] = [];
+  const otherServer = (): number => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    others.push(child);
+    return child.pid!;
+  };
+
+  beforeEach(() => {
+    for (const dir of ALL) mkdirSync(dir, { recursive: true });
+    setPortFileDirs({ primary: SHARED, legacy: [OLD_TMP, OLD_USER_TMP] });
+  });
+
+  afterEach(() => {
+    for (const child of others.splice(0)) {
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    }
+    for (const dir of [OLD_TMP, OLD_USER_TMP]) rmSync(dir, { recursive: true, force: true });
+    for (let i = 0; i < PORT_RANGE_SIZE; i++) {
+      try { unlinkSync(fileIn(SHARED, BASE + i)); } catch { /* not written */ }
+    }
+    setPortFileDirs(PRIVATE_DIRS);
+  });
+
+  describe('where the files are', () => {
+    // os.tmpdir() is what follows TMPDIR. (Jest keeps its own copy of
+    // process.env, so setting TMPDIR here would not reach it.)
+    const os = require('os');
+    const startedWithTmpdir = (dir: string) => {
+      jest.spyOn(os, 'tmpdir').mockReturnValue(dir);
+      setPortFileDirs(null); // resolve the real folders again
+    };
+    const realTmpdir = tmpdir();
+    afterEach(() => jest.restoreAllMocks());
+
+    it('is under the home folder, the same whatever TMPDIR the server was started with', () => {
+      startedWithTmpdir('/tmp');
+      const one = getPortFilePath(9223);
+      startedWithTmpdir(realTmpdir);
+      const another = getPortFilePath(9223);
+
+      expect(one).toBe(join(homedir(), '.figma-console-mcp', 'ports', 'figma-console-mcp-9223.json'));
+      expect(another).toBe(one);
+    });
+
+    it('still covers where servers up to 2.5.1 advertise: this TMPDIR, /tmp and the per-user temp folder', () => {
+      const custom = join(SANDBOX, 'custom-temp');
+      startedWithTmpdir(custom);
+      const { primary, legacy } = getPortFileDirs();
+
+      expect(legacy).toContain(custom);
+      if (process.platform !== 'win32') expect(legacy).toContain('/tmp');
+      if (process.platform === 'darwin') {
+        const userTemp = execFileSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf-8' }).trim().replace(/\/+$/, '');
+        expect(legacy).toContain(userTemp);
+      }
+      expect(legacy).not.toContain(primary);
+    });
+
+    it('lists a folder once when TMPDIR is one of the usual two', () => {
+      startedWithTmpdir('/tmp');
+      const { legacy } = getPortFileDirs();
+      expect(new Set(legacy).size).toBe(legacy.length);
+      expect(legacy.filter((dir) => dir === '/tmp')).toHaveLength(1);
+    });
+
+    it('falls back to the temp folder when there is no home folder', () => {
+      jest.spyOn(os, 'homedir').mockImplementation(() => {
+        throw new Error('ENOENT: no home directory');
+      });
+      setPortFileDirs(null);
+      const { primary, legacy } = getPortFileDirs();
+      expect(primary).toBe(realTmpdir);
+      expect(legacy).not.toContain(primary);
+    });
+  });
+
+  describe('servers started with different TMPDIRs', () => {
+    it('finds servers that advertise only in the old locations', () => {
+      const a = otherServer();
+      const b = otherServer();
+      put(OLD_TMP, record(BASE, a));
+      put(OLD_USER_TMP, record(BASE + 1, b));
+
+      expect(discoverActiveInstances(BASE).map((i) => [i.port, i.pid])).toEqual([[BASE, a], [BASE + 1, b]]);
+      expect(readPortFile(BASE + 1)?.pid).toBe(b);
+    });
+
+    it('advertises in the shared folder and keeps a copy where older servers look', () => {
+      const port = BASE + 2;
+      const files = ALL.map((dir) => fileIn(dir, port));
+      advertisePort(port, '127.0.0.1');
+      try {
+        const written = files.map(read);
+        expect(written[0]).toMatchObject({ port, pid: process.pid, host: '127.0.0.1' });
+        for (const data of written) expect(data).toEqual(written[0]);
+        // one server, however many folders its file is in
+        expect(discoverActiveInstances(BASE).filter((i) => i.port === port)).toHaveLength(1);
+
+        // the heartbeat keeps the copies current and puts back one that was removed
+        unlinkSync(files[1]);
+        refreshPortAdvertisement(port);
+        const refreshed = files.map(read);
+        for (const data of refreshed) expect(data).toEqual(refreshed[0]);
+
+        unadvertisePort(port);
+        for (const filePath of files) expect(existsSync(filePath)).toBe(false);
+      } finally {
+        unadvertisePort(port);
+      }
+    });
+
+    it('leaves the file of another live server on the same port number alone', () => {
+      const port = BASE + 3;
+      const a = otherServer();
+      put(OLD_TMP, record(port, a));
+
+      advertisePort(port);
+      try {
+        expect(read(fileIn(OLD_TMP, port)).pid).toBe(a);
+        expect(read(fileIn(SHARED, port)).pid).toBe(process.pid);
+        expect(read(fileIn(OLD_USER_TMP, port)).pid).toBe(process.pid);
+        // both are known: neither is an orphan to the reaper
+        const pids = discoverActiveInstances(BASE).filter((i) => i.port === port).map((i) => i.pid);
+        expect(pids.sort()).toEqual([a, process.pid].sort());
+
+        refreshPortAdvertisement(port);
+        expect(read(fileIn(OLD_TMP, port)).pid).toBe(a);
+      } finally {
+        unadvertisePort(port);
+      }
+      expect(read(fileIn(OLD_TMP, port)).pid).toBe(a);
+      expect(existsSync(fileIn(SHARED, port))).toBe(false);
+      expect(existsSync(fileIn(OLD_USER_TMP, port))).toBe(false);
+    });
+
+    it('takes over the copy a dead server left behind', () => {
+      const port = BASE + 4;
+      put(OLD_TMP, record(port, 999999999));
+      advertisePort(port);
+      try {
+        expect(read(fileIn(OLD_TMP, port)).pid).toBe(process.pid);
+      } finally {
+        unadvertisePort(port);
+      }
+    });
+
+    it("removes a dead server's file from every folder", () => {
+      const port = BASE + 7;
+      for (const dir of ALL) put(dir, record(port, 999999999));
+      expect(cleanupStalePortFiles()).toBe(3);
+      for (const dir of ALL) expect(existsSync(fileIn(dir, port))).toBe(false);
+    });
+
+    runIf("evicts a server that advertises only in an old location, and removes every copy of an evicted server's file", async () => {
+      const oldBuild = otherServer(); // up to 2.5.1: one file, in its own temp folder
+      put(OLD_TMP, record(BASE, oldBuild));
+      expect(evictOldestInstance(BASE)).toBe(true);
+      expect(await waitFor(() => !isAlive(oldBuild), 3000)).toBe(true);
+      expect(existsSync(fileIn(OLD_TMP, BASE))).toBe(false);
+
+      const thisBuild = otherServer(); // a file in each folder
+      for (const dir of ALL) put(dir, record(BASE + 1, thisBuild));
+      expect(evictOldestInstance(BASE)).toBe(true);
+      expect(await waitFor(() => !isAlive(thisBuild), 3000)).toBe(true);
+      for (const dir of ALL) expect(existsSync(fileIn(dir, BASE + 1))).toBe(false);
+    }, 20000);
+  });
+
+  describe('unadvertisePort', () => {
+    it("removes only this process's file", () => {
+      // Files are named by port number. Two servers held one number on
+      // different loopback addresses, and the one that exited deleted the
+      // advertisement of the one still running.
+      const port = BASE + 5;
+      const a = otherServer();
+      advertisePort(port);
+      put(SHARED, record(port, a)); // the other server wrote last
+
+      unadvertisePort(port);
+
+      expect(read(getPortFilePath(port)).pid).toBe(a);
+    });
+  });
+
+  describe('self-healing heartbeat', () => {
+    it('keeps the start time and host of the first advertisement', async () => {
+      // It re-advertised with the current time and "localhost", so a server
+      // whose file had been removed looked freshly started to its siblings.
+      const port = BASE + 6;
+      advertisePort(port, '127.0.0.1');
+      try {
+        const first = read(getPortFilePath(port));
+        await new Promise((r) => setTimeout(r, 25));
+        unlinkSync(getPortFilePath(port));
+
+        refreshPortAdvertisement(port);
+
+        const healed = read(getPortFilePath(port));
+        expect(healed.startedAt).toBe(first.startedAt);
+        expect(healed.host).toBe('127.0.0.1');
+        expect(new Date(healed.lastSeen!).getTime()).toBeGreaterThan(new Date(first.lastSeen!).getTime());
+      } finally {
+        unadvertisePort(port);
+      }
+    });
+  });
+
+  describe('a temp folder shared with other users', () => {
+    // A port file names a pid, and the cleanup passes may end that process.
+    const writtenBySomeoneElse = (dir: string) => {
+      const fs = require('fs');
+      const real = fs.statSync;
+      return jest.spyOn(fs, 'statSync').mockImplementation((...args: any[]) => {
+        const stat = real(...args);
+        if (stat && String(args[0]).startsWith(dir)) stat.uid = process.getuid!() + 1;
+        return stat;
+      });
+    };
+
+    runIf('never reads a port file another user wrote', async () => {
+      const mine = otherServer(); // one of this user's processes, named by the planted file
+      const port = BASE + 8; // nothing listens here, so the health probe fails
+      const planted = fileIn(OLD_TMP, port);
+      put(OLD_TMP, record(port, mine, { lastSeen: new Date(Date.now() - 60 * 60 * 1000).toISOString() }));
+
+      const spy = writtenBySomeoneElse(OLD_TMP);
+      try {
+        expect(readPortFile(port)).toBeNull();
+        expect(discoverActiveInstances(BASE)).toEqual([]);
+        expect(cleanupStalePortFiles()).toBe(0);
+        expect(await cleanupStalePortFilesAsync()).toBe(0);
+        expect(evictOldestInstance(BASE)).toBe(false);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(isAlive(mine)).toBe(true);
+        expect(existsSync(planted)).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+
+      // The same file written by this user is a zombie's: an old heartbeat and
+      // nothing answering on its port. That is what the check above kept out.
+      expect(await cleanupStalePortFilesAsync()).toBe(1);
+      expect(await waitFor(() => !isAlive(mine), 3000)).toBe(true);
+    }, 20000);
   });
 });
 
