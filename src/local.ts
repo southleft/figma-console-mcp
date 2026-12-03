@@ -124,6 +124,7 @@ import { libraryReader } from "./core/tokens/library-variables.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./apps/shared/data.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
 import { manifestCatalog, registerAdherenceTools } from "./core/adherence-tools.js";
+import { serverIdentity } from "./core/server-identity.js";
 import { registerTokenBindingTools } from "./core/token-binding-tools.js";
 
 const logger = createChildLogger({ component: "local-server" });
@@ -531,6 +532,13 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					`No special launch flags needed — the plugin connects automatically.`,
 			);
 		}
+	}
+
+	/** This process, for figma_get_status and figma_diagnose. */
+	private identity() {
+		return serverIdentity(getServerVersion(), [
+			this.wsServer?.isStarted() ? this.wsServer.address() : null,
+		]);
 	}
 
 	/** Stable plugin directory path (set during startup) */
@@ -1449,6 +1457,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								type: "text",
 								text: JSON.stringify({
 									mode: "local",
+									// Which process and build is answering: several servers run on one machine.
+									server: this.identity(),
 									currentFileName:
 										currentFileName ||
 										"(unable to retrieve - Desktop Bridge may need to be opened)",
@@ -3320,6 +3330,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				}
 			},
 			getBundledPluginVersion,
+			getServerIdentity: () => this.identity(),
 			getPluginState: () => {
 				if (!this.wsServer) return null;
 				const fileInfo = this.wsServer.getConnectedFileInfo();

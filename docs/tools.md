@@ -261,6 +261,8 @@ figma_get_status()
   - `setup.transport` - Transport status (`websocket` or `none`)
   - `setup.setupInstructions` - Step-by-step setup guide (if no transport available)
   - `setup.ai_instruction` - Guidance for AI assistants
+- **Server** (local mode):
+  - `server` - The process that answered: `{ version, pid, startedAt, entry, builtAt, address }`. `entry` is the script it runs (links resolved), `builtAt` when that file was written (the build time of a checkout, the install time of a package) and `address` where the plugin bridge listens. Several servers can run on one machine, from different builds: this says which one a result came from. `figma_diagnose` prints the same on its `Process:` line
 - **Transport** (local mode):
   - `transport.websocket.connectedFiles` - Every file with the Desktop Bridge open, with plugin version and whether an update is available
   - `transport.websocket.port` / `preferredPort` / `portFallbackUsed` - Which bridge port this server bound
