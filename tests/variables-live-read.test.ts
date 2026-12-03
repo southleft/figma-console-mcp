@@ -25,7 +25,7 @@ const SNAPSHOT = { success: true, timestamp: 1000, variables: [variable("a", "sp
 // Since then space/a was changed to 12 and space/b was created.
 const LIVE = { success: true, timestamp: 2000, variables: [variable("a", "space/a", 12), variable("b", "space/b", 16)], variableCollections: [collection(["a", "b"])] };
 
-type Live = "ok" | "throws" | "plugin-error";
+type Live = "ok" | "throws" | "plugin-error" | "empty";
 
 function tool(opts: { live?: Live; snapshot?: any; extensionsFail?: boolean } = {}) {
 	const state = { live: opts.live ?? ("ok" as Live) };
@@ -37,6 +37,8 @@ function tool(opts: { live?: Live; snapshot?: any; extensionsFail?: boolean } = 
 		getVariables: jest.fn(async () => {
 			if (state.live === "throws") throw new Error("WebSocket command EXECUTE_CODE timed out after 32000ms.");
 			if (state.live === "plugin-error") return { success: true, result: { success: false, error: "variables are not available" } };
+			// An answer with nothing in it (a script that returned no value) is a failed read too.
+			if (state.live === "empty") return undefined;
 			return { success: true, result: clone(LIVE) };
 		}),
 		getVariablesFromPluginUI: jest.fn(async () => clone(opts.snapshot ?? SNAPSHOT)),
@@ -86,14 +88,14 @@ describe("figma_get_variables: a fresh read is a live read", () => {
 });
 
 describe("figma_get_variables: the snapshot is the fallback, and says so", () => {
-	it.each(["throws", "plugin-error"] as Live[])("uses the snapshot when the live read fails (%s) and warns", async (live) => {
+	it.each(["throws", "plugin-error", "empty"] as Live[])("uses the snapshot when the live read fails (%s) and warns", async (live) => {
 		const { call, connector } = tool({ live });
 		const body = await call(FILTERED);
 		expect(connector.getVariables).toHaveBeenCalledTimes(1);
 		expect(body.data.variables.map((v: any) => [v.name, v.valuesByMode.m])).toEqual([["space/a", 8]]);
 		expect(body.data.warnings).toHaveLength(1);
 		expect(body.data.warnings[0]).toMatch(STALE);
-		expect(body.data.warnings[0]).toContain(live === "throws" ? "EXECUTE_CODE timed out" : "variables are not available");
+		expect(body.data.warnings[0]).toContain({ throws: "EXECUTE_CODE timed out", "plugin-error": "variables are not available", empty: "no variable data returned" }[live as "throws" | "plugin-error" | "empty"]);
 	});
 
 	it("warns in the summary too", async () => {
@@ -112,10 +114,19 @@ describe("figma_get_variables: the snapshot is the fallback, and says so", () =>
 		expect((await call({ format: "summary" })).data.warnings[0]).toMatch(STALE);
 	});
 
-	it("refreshCache reads live or fails: it is never answered from the snapshot", async () => {
-		const { raw, connector } = tool({ live: "throws" });
+	it.each(["throws", "empty"] as Live[])("refreshCache reads live or fails (%s): it is never answered from the snapshot", async (live) => {
+		const { raw, connector } = tool({ live });
 		const res = await raw({ ...FILTERED, refreshCache: true });
 		expect(res.isError).toBe(true);
+		expect(connector.getVariablesFromPluginUI).not.toHaveBeenCalled();
+	});
+
+	it("a file that really has no variables is an answer, not a failed read", async () => {
+		const { call, connector } = tool();
+		connector.getVariables.mockResolvedValueOnce({ success: true, result: { success: true, timestamp: 3000, variables: [], variableCollections: [] } });
+		const body = await call({ format: "summary" });
+		expect(body.data.overview.total_variables).toBe(0);
+		expect(body.data.warnings).toBeUndefined();
 		expect(connector.getVariablesFromPluginUI).not.toHaveBeenCalled();
 	});
 
