@@ -51,7 +51,6 @@ import { registerMultiFileTools } from "./core/multi-file-tools.js";
 import { registerDesignSystemExtractionTools } from "./core/design-system-extraction-tools.js";
 import { registerTokensTools } from "./core/tokens-tools.js";
 import { withToolIdentity } from "./core/identity.js";
-import { PACKAGE_ROOT } from "./core/resolve-package-root.js";
 import type { IFigmaConnector } from "./core/figma-connector.js";
 import {
 	FigmaWebSocketServer,
@@ -3329,15 +3328,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		// token/OAuth error that may have been emitted by a different Figma-related MCP.
 		registerDiagnoseTool(server, {
 			mode: "local",
-			getServerVersion: () => {
-				try {
-					return JSON.parse(
-						readFileSync(join(PACKAGE_ROOT, "package.json"), "utf-8"),
-					).version;
-				} catch {
-					return "0.0.0";
-				}
-			},
+			// The version this process loaded, the one its `initialize` answer and
+			// figma_get_status give. Reading package.json again here reported whatever
+			// is on disk now, which after a pull or a release bump is another build's.
+			getServerVersion,
 			getBundledPluginVersion,
 			getServerIdentity: () => this.identity(),
 			getPluginState: () => {

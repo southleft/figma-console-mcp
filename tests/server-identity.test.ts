@@ -115,4 +115,15 @@ describe("wiring in local.ts (it cannot be imported under jest)", () => {
 	it("figma_diagnose gets the same block", () => {
 		expect(src).toContain("getServerIdentity: () => this.identity(),");
 	});
+
+	it("figma_diagnose reports the version this process loaded, not the one on disk now", () => {
+		// It read package.json again on every call. After a pull or a release bump the
+		// "Server version" line named another build than figma_get_status and the
+		// `initialize` answer of the same process.
+		expect(src).toMatch(/registerDiagnoseTool\(server, \{\s*mode: "local",\s*(?:\/\/[^\n]*\n\s*)*getServerVersion,\s*getBundledPluginVersion,/);
+		expect(src).not.toMatch(/getServerVersion: \(\) => \{/);
+		// One source for the three: the value read when the module loaded.
+		expect(src).toContain("version: getServerVersion(),");
+		expect(src).not.toMatch(/readFileSync\(join\(PACKAGE_ROOT, "package\.json"\)/);
+	});
 });
