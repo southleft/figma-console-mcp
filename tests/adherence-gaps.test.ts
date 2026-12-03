@@ -60,7 +60,7 @@ describe("in-place gap notes", () => {
 		expect(card.parts.map((p: any) => `${p.part}:${p.status}`)).toEqual(["image:missing", "title:present", "excerpt:present"]);
 		expect(card.missingParts).toEqual([expect.objectContaining({ part: "image", placeholderName: "GAP: card — image" })]);
 		// The note says what was looked at.
-		expect(card.missingParts[0].placeholderNote).toBe('image: "Card" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the image would go.');
+		expect(card.missingParts[0].placeholderNote).toBe('image: "Card" has no property, variant or layer named for it, and no slot to hold it. This is where the image would go.');
 	});
 });
 
@@ -218,7 +218,7 @@ describe("parts that are components of their own", () => {
 		const r = json(await t.figma_resolve_components({ needs: ["card"], askUser: false, parts: [{ need: "card", parts: ["headline", "photo", "cta", "placeholder", "chart"] }] }));
 		expect(r.items[0].parts.map((p: any) => `${p.part}: ${p.separateComponent?.name ?? "-"}`)).toEqual(["headline: Heading", "photo: Image", "cta: Button", "placeholder: Skeleton", "chart: -"]);
 		expect(r.items[0].missingParts).toEqual([
-			{ part: "chart", placeholderName: "GAP: card — chart", placeholderNote: 'chart: "Card" has no property, variant or layer named for it, and no slot or swap to hold it. This is where the chart would go.' },
+			{ part: "chart", placeholderName: "GAP: card — chart", placeholderNote: 'chart: "Card" has no property, variant or layer named for it, and no slot to hold it. This is where the chart would go.' },
 		]);
 		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: card — chart"]);
 		expect(r.rules.join(" ")).toMatch(/Leave no gap note for it: the audit rejects one\./);
@@ -332,10 +332,23 @@ describe("checkParts: slots, text layers and what was read", () => {
 		expect(r[0]).toEqual({ part: "avatar", status: "unverified", foundIn: 'may fit slot layer "item-slot-before" or slot layer "item-slot-after"' });
 	});
 
-	it("a SLOT or INSTANCE_SWAP property keeps a part unverified with the layers read too", () => {
+	it("a SLOT property keeps a part unverified with the layers read too", () => {
 		const layers = { layers: [{ name: "Header" }], textLayers: 0 };
 		expect(checkParts(["image"], { properties: [{ name: "Content", type: "SLOT" }] }, layers)[0]).toEqual({ part: "image", status: "unverified", foundIn: 'may fit slot "Content"' });
-		expect(checkParts(["badge"], { properties: [{ name: "Icon", type: "INSTANCE_SWAP" }] }, layers)[0]).toEqual({ part: "badge", status: "unverified", foundIn: 'may fit swap "Icon"' });
+	});
+
+	it("a swap property is not a slot unless it is named one", () => {
+		// Every INSTANCE_SWAP property counted as a place that may hold the part, so an avatar
+		// on a Badge came back "may fit swap Icon" and the gap was never reported.
+		const layers = { layers: [{ name: "Header" }], textLayers: 0 };
+		const badge = { properties: [{ name: "Icon", type: "INSTANCE_SWAP" }, { name: "Show icon", type: "BOOLEAN" }] };
+		expect(checkParts(["avatar"], badge, layers)[0]).toEqual({ part: "avatar", status: "missing" });
+		// What the swap is named for is still found in it.
+		expect(checkParts(["icon"], badge, layers)[0]).toEqual({ part: "icon", status: "present", foundIn: 'property "Icon" (INSTANCE_SWAP)' });
+		// A swap built as a slot says so in its name.
+		expect(checkParts(["avatar"], { properties: [{ name: "Slot start", type: "INSTANCE_SWAP" }] }, layers)[0]).toEqual({ part: "avatar", status: "unverified", foundIn: 'may fit swap "Slot start"' });
+		// Without the layers nothing is called missing, and no place is offered either.
+		expect(checkParts(["avatar"], badge, undefined)[0]).toEqual({ part: "avatar", status: "unverified" });
 	});
 
 	it("still reports a part missing from a component read in full that has nowhere to put it", () => {
@@ -350,6 +363,32 @@ describe("checkParts: slots, text layers and what was read", () => {
 		expect(checkParts(["label"], {}, layers(true))[0]).toMatchObject({ status: "present", foundIn: 'layer "label"' });
 		// A frame or nested instance still counts through the synonym table.
 		expect(checkParts(["tag"], {}, { layers: [{ name: "Badge" }], textLayers: 0 })[0]).toMatchObject({ status: "present", foundIn: 'layer "Badge"' });
+	});
+
+	it("a word for text is not a word for a component, whatever carries the name", () => {
+		// "badge" came back present in "label": the two are synonyms for components, and the
+		// rule that kept them apart covered text layers only. A frame, a TEXT or BOOLEAN
+		// property or a variant value called "label" answered to "badge" all the same.
+		const read = { layers: [{ name: "Frame 1" }], textLayers: 0 };
+		for (const entry of [
+			{ properties: [{ name: "Label", type: "TEXT" }] },
+			{ properties: [{ name: "Show label", type: "BOOLEAN" }] },
+			{ variantAxes: [{ name: "Label", values: ["true", "false"] }] },
+			{ variantAxes: [{ name: "Content", values: ["Label only", "Icon only"] }] },
+		]) {
+			expect(checkParts(["badge"], entry, read)[0]).toEqual({ part: "badge", status: "missing" });
+			expect(checkParts(["label"], entry, read)[0].status).toBe("present");
+		}
+		expect(checkParts(["badge"], {}, { layers: [{ name: "label" }], textLayers: 0 })[0]).toEqual({ part: "badge", status: "missing" });
+		// The other way round too: a nested Badge is not the label text.
+		expect(checkParts(["label"], {}, { layers: [{ name: "Badge" }], textLayers: 0 })[0]).toEqual({ part: "label", status: "missing" });
+		// A date picker is not a date, and a date is not a date picker.
+		expect(checkParts(["date"], {}, { layers: [{ name: "Date Picker" }], textLayers: 0 })[0].status).toBe("missing");
+		expect(checkParts(["date picker"], { properties: [{ name: "Date", type: "TEXT" }] }, read)[0].status).toBe("missing");
+		// Two words for text still find each other, and two for a component do.
+		expect(checkParts(["title"], { properties: [{ name: "Show heading", type: "BOOLEAN" }] }, read)[0]).toEqual({ part: "title", status: "present", foundIn: 'property "Show heading" (BOOLEAN)' });
+		expect(checkParts(["headline"], {}, { layers: [{ name: "title", text: true }], textLayers: 1 })[0]).toEqual({ part: "headline", status: "present", foundIn: 'layer "title"' });
+		expect(checkParts(["chip"], { properties: [{ name: "Tag", type: "BOOLEAN" }] }, read)[0]).toEqual({ part: "chip", status: "present", foundIn: 'property "Tag" (BOOLEAN)' });
 	});
 
 	it("says unverified when the component was too large to read in full", () => {

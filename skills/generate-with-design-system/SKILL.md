@@ -55,7 +55,7 @@ Each item comes back with `status` (`matched` | `possible` | `gap`) and an `acti
 | `build-with-candidate` | No component is named for it, and `candidates` lists the nearest ones (text components for text content, a general component for a missing specific one). Build with the one that fits and say which and why. |
 | `ask-user` | An unclear match. Settle it before building (step 4). |
 
-A part with status `unverified` could not be confirmed: it may fit a slot or swap the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it before relying on it: `figma_get_component_details` lists a local component's properties and slots, and the layer listing in step 5 shows what is inside one. A part with `separateComponent` is built with that component, in the slot or beside the instance, and gets no gap note.
+A part with status `unverified` could not be confirmed: it may fit a slot the component has (`foundIn` names it), or the component's layers could not be read (library-only, or too large). Check it before relying on it: `figma_get_component_details` lists a local component's properties and slots, and the layer listing in step 5 shows what is inside one. A part with `separateComponent` is built with that component, in the slot or beside the instance, and gets no gap note.
 
 Follow the result's `rules` array. If the tool returns an `error` saying no components were found, that's a setup problem (wrong file, missing library key or token), **not** "everything is a gap". Fix the source and re-run.
 

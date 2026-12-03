@@ -20,8 +20,8 @@ export interface ComponentAnatomy {
 
 /**
  * Parts any text layer can carry (content is set through properties/overrides).
- * Compared as written: "label" is one, but its component synonyms (badge, tag,
- * chip) are not text.
+ * A word for text is not a word for a component, even where the synonym table
+ * pairs them: "label" is text, its synonyms badge, tag and chip are not.
  */
 const TEXT_PARTS = new Set(
 	[
@@ -47,10 +47,12 @@ export interface PartCheck {
 export function checkParts(parts: string[], entry: Pick<CatalogEntry, "properties" | "variantAxes" | "description">, anatomy?: ComponentAnatomy): PartCheck[] {
 	const props = entry.properties ?? [];
 	const axes = entry.variantAxes ?? [];
-	// Places made to hold other content: a slot or swap property, or anything named
-	// "slot" (some libraries build slots as frames shown by a BOOLEAN property).
+	// Places made to hold other content: a slot property, or anything named "slot"
+	// (some libraries build slots as frames shown by a BOOLEAN property, or as a swap
+	// called "Slot"). A swap property as such is not one: most hold an icon, and
+	// offering a Badge's "Icon" swap for an avatar would hide a real gap.
 	const namedSlot = (name: string) => tokenize(name).includes("slot");
-	const slotProps = props.filter((p) => p.type === "SLOT" || p.type === "INSTANCE_SWAP" || namedSlot(p.name));
+	const slotProps = props.filter((p) => p.type === "SLOT" || namedSlot(p.name));
 	const slotLayers = (anatomy?.layers ?? []).filter((l) => !l.text && namedSlot(l.name));
 	const open = slotProps.length
 		? slotProps.slice(0, 3).map((p) => `${p.type === "INSTANCE_SWAP" ? "swap" : "slot"} "${p.name}"`)
@@ -59,15 +61,12 @@ export function checkParts(parts: string[], entry: Pick<CatalogEntry, "propertie
 		const wantTokens = tokenizeDetailed(part);
 		const want = wantTokens.map((t) => t.canon);
 		if (want.length === 0) return { part, status: "unverified" as const };
+		// A name answers to a part when they share a word, or a synonym of the same kind:
+		// "tag" finds "Badge" and "title" finds "Heading", but "badge" does not find a
+		// property, frame or text called "label". That is the label's text, not a badge.
 		const hit = (text: string) => {
-			const have = tokenize(text);
-			return want.some((w) => have.includes(w));
-		};
-		// A text layer answers to its own name only: a "label" text is not a badge,
-		// though the two words are synonyms for components.
-		const hitAsWritten = (text: string) => {
-			const have = tokenizeDetailed(text).map((t) => t.raw);
-			return wantTokens.some((w) => have.includes(w.raw));
+			const have = tokenizeDetailed(text);
+			return wantTokens.some((w) => have.some((h) => h.raw === w.raw || (h.canon === w.canon && TEXT_PARTS.has(h.raw) === TEXT_PARTS.has(w.raw))));
 		};
 		const isText = wantTokens.every((t) => TEXT_PARTS.has(t.raw));
 		for (const p of props) if (hit(p.name)) return { part, status: "present" as const, foundIn: `property "${p.name}" (${p.type})` };
@@ -77,7 +76,7 @@ export function checkParts(parts: string[], entry: Pick<CatalogEntry, "propertie
 			if (v) return { part, status: "present" as const, foundIn: `variant ${a.name}=${v}` };
 		}
 		if (anatomy) {
-			const l = anatomy.layers.find((x) => (x.text ? hitAsWritten(x.name) : hit(x.name)));
+			const l = anatomy.layers.find((x) => hit(x.name));
 			if (l) return { part, status: "present" as const, foundIn: `layer "${l.name}"${l.variant ? ` in variant ${l.variant}` : ""}` };
 			if (want.includes("image") && anatomy.imageIn !== undefined)
 				return { part, status: "present" as const, foundIn: `image fill${anatomy.imageIn ? ` in variant ${anatomy.imageIn}` : ""}` };
@@ -86,9 +85,9 @@ export function checkParts(parts: string[], entry: Pick<CatalogEntry, "propertie
 		} else if (isText && props.some((p) => p.type === "TEXT")) {
 			return { part, status: "present" as const, foundIn: "text property" };
 		}
-		// Nothing is named for it. A slot or swap may still hold it; and without the
-		// component's layers (library components, a failed or cut-off read) it may be a
-		// fixed layer. Only a component read in full, with nowhere to put it, lacks it.
+		// Nothing is named for it. A slot may still hold it; and without the component's
+		// layers (library components, a failed or cut-off read) it may be a fixed layer.
+		// Only a component read in full, with nowhere to put it, lacks it.
 		if (open.length) return { part, status: "unverified" as const, foundIn: `may fit ${open.join(" or ")}` };
 		if (!anatomy) return { part, status: "unverified" as const };
 		if (anatomy.truncated) return { part, status: "unverified" as const, foundIn: "the component is too large to read in full" };
