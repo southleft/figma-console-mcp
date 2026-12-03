@@ -491,15 +491,18 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						// A part the component doesn't show may be a component of its own ("links" on a
 						// navigation bar → Link, a "photo" → Image). The audit rejects a gap note for any
 						// part that resolves to a component (gap-but-component-exists), whatever the
-						// score, so the same test decides here: no note, and the part names the
-						// component to build it with. A part that resolves to this very component is
-						// what the component is.
+						// score, so for a missing part the same test decides here: no note, and the
+						// part names the component to build it with. A part that could not be checked
+						// has no note at stake and may well be a layer of the component (a card's
+						// "title" is not a Heading to add): it is pointed only to a component named
+						// exactly for it. A part that resolves to this very component is what the
+						// component is.
 						for (const c of checks) {
 							if (c.status === "present") continue;
 							const hit = resolveNeeds([c.part], catalog)[0];
 							if (hit?.status !== "matched" || !hit.component) continue;
 							if (hit.component.name === o.component.name) Object.assign(c, { status: "present", foundIn: "the component itself" });
-							else c.separateComponent = instantiable(hit.component);
+							else if (c.status === "missing" || hit.component.score === 1) c.separateComponent = instantiable(hit.component);
 						}
 						o.parts = checks;
 						const elsewhere = new Set<string>();

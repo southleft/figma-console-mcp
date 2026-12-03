@@ -224,6 +224,18 @@ describe("parts that are components of their own", () => {
 		expect(r.rules.join(" ")).toMatch(/Leave no gap note for it: the audit rejects one\./);
 	});
 
+	it("points a part that could not be checked only to a component named exactly for it", async () => {
+		// A library card, layers not read: its "title" is most likely a layer of the card, so a
+		// synonym (Heading) is not offered for it. An avatar is still pointed to Avatar.
+		const t = setup({ catalog: [comp("Card", { source: "LIBKEY" }), comp("Heading"), comp("Avatar")], anatomy: {} });
+		const r = json(await t.figma_resolve_components({ needs: ["card"], askUser: false, parts: [{ need: "card", parts: ["title", "avatar"] }] }));
+		expect(r.items[0].parts).toEqual([
+			{ part: "title", status: "unverified" },
+			{ part: "avatar", status: "unverified", separateComponent: { name: "Avatar", key: "k-Avatar", nodeId: "n-Avatar" } },
+		]);
+		expect(r.items[0].missingParts).toBeUndefined();
+	});
+
 	it("a part that names the component itself is what the component is: present, no note", async () => {
 		// "navigation" on a navigation bar resolves to NavigationMenu. A note for it would be
 		// flagged by the audit ("the system has NavigationMenu").
