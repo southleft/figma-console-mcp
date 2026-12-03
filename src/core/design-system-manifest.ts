@@ -5,6 +5,8 @@
  * high-fidelity AI-assisted design generation.
  */
 
+import { pickDefaultVariant } from "./adherence/matching.js";
+
 // ============================================================================
 // TOKEN TYPES
 // ============================================================================
@@ -523,6 +525,32 @@ export function findManifestComponent(
 		}
 	}
 	return null;
+}
+
+/**
+ * What figma_get_component_details tells the caller to place: the component,
+ * or for a set one of its variants. A set's own key cannot be placed
+ * (figma_instantiate_component takes a variant's), and the example used to
+ * hand over exactly that key, with no node id, against what the resolve rules
+ * and the generation skill say.
+ *
+ * The variant is the one the lookup key pointed at, else the default the
+ * resolve catalog built from this manifest names (manifestCatalog uses the
+ * same pick), so the two tools send the caller to one variant.
+ */
+export function componentInstantiation(match: ManifestComponentMatch): { key: string; nodeId: string; variant?: string; example: string } {
+	const set = match.isComponentSet ? (match.component as ComponentSet) : null;
+	const variant = set ? match.matchedVariant ?? pickDefaultVariant(set.variants ?? []) : undefined;
+	const target = variant ?? match.component;
+	// A component that isn't published can only be placed by node id
+	const call = `Use figma_instantiate_component with componentKey: "${target.key}" and nodeId: "${target.nodeId}"`;
+	if (!variant) return { key: target.key, nodeId: target.nodeId, example: call };
+	return {
+		key: variant.key,
+		nodeId: variant.nodeId,
+		variant: variant.name,
+		example: `${call}: ${match.matchedVariant ? "the variant that key belongs to" : "the default variant"}. For another, use its key and nodeId from component.variants, never the set's.`,
+	};
 }
 
 export function componentSearchLoadFailure(

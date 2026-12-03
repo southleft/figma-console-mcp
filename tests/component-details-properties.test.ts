@@ -18,7 +18,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { manifestCatalog } from "../src/core/adherence-tools";
 import { checkParts } from "../src/core/adherence/parts";
-import { addComponentsToManifest, createEmptyManifest, findManifestComponent } from "../src/core/design-system-manifest";
+import { addComponentsToManifest, componentInstantiation, createEmptyManifest, findManifestComponent } from "../src/core/design-system-manifest";
 
 const src = readFileSync(join(__dirname, "..", "figma-desktop-bridge", "code.js"), "utf8");
 const cut = (from: string, to: string) => {
@@ -190,6 +190,65 @@ describe("findManifestComponent", () => {
 		const manifest = await manifestOf(nodes());
 		expect(findManifestComponent(manifest, { componentName: "Tooltip" })).toBeNull();
 		expect(findManifestComponent(manifest, { componentKey: "nope" })).toBeNull();
+	});
+});
+
+/**
+ * The tool ended with "Use figma_instantiate_component with componentKey: <key>"
+ * and for a set that was the SET's key, which cannot be placed, with no node id.
+ * The resolve rules and the generation skill say the opposite: a variant's key
+ * and node id, never the set's. Three recorded calls got the set key.
+ */
+describe("component details: what it tells the caller to place", () => {
+	const text = () =>
+		componentSet("1618:4400", "Text", [variant("1618:4499", "Size=sm, State=Hover"), variant("1618:4535", "Size=md, State=Default"), variant("1618:4560", "Size=lg, State=Default")], {
+			Size: { type: "VARIANT", defaultValue: "sm", variantOptions: ["sm", "md", "lg"] },
+			State: { type: "VARIANT", defaultValue: "Hover", variantOptions: ["Hover", "Default"] },
+		});
+	const nodes = () => [card(), text(), component("21:1", "Button", {})];
+
+	it("for a set: its default variant's key and node id, never the set's", async () => {
+		const manifest = await manifestOf(nodes());
+		const out = componentInstantiation(findManifestComponent(manifest, { componentName: "Card" })!);
+		expect(out).toEqual({
+			key: "key-1602:9108",
+			nodeId: "1602:9108",
+			variant: "Layout=default",
+			example: 'Use figma_instantiate_component with componentKey: "key-1602:9108" and nodeId: "1602:9108": the default variant. For another, use its key and nodeId from component.variants, never the set\'s.',
+		});
+		expect(JSON.stringify(out)).not.toContain("set-1602:9100");
+		// the same by the set's key
+		expect(componentInstantiation(findManifestComponent(manifest, { componentKey: "set-1602:9100" })!).key).toBe("key-1602:9108");
+	});
+
+	it("names the variant the resolve catalog names for the same file", async () => {
+		const manifest = await manifestOf(nodes());
+		for (const name of ["Card", "Text"]) {
+			const entry = manifestCatalog(manifest).find((e) => e.name === name)!;
+			const out = componentInstantiation(findManifestComponent(manifest, { componentName: name })!);
+			expect({ name: out.variant, key: out.key, nodeId: out.nodeId }).toEqual(entry.defaultVariant);
+		}
+		// Not the first variant in the set: the one the catalog picks.
+		expect(componentInstantiation(findManifestComponent(manifest, { componentName: "Text" })!).nodeId).toBe("1618:4535");
+	});
+
+	it("for a variant's key: that variant", async () => {
+		const out = componentInstantiation(findManifestComponent(await manifestOf(nodes()), { componentKey: "key-1602:9140" })!);
+		expect(out.key).toBe("key-1602:9140");
+		expect(out.nodeId).toBe("1602:9140");
+		expect(out.variant).toBe("Layout=inline");
+		expect(out.example).toContain("the variant that key belongs to");
+	});
+
+	it("for a component that is not a set: itself, with its node id", async () => {
+		const out = componentInstantiation(findManifestComponent(await manifestOf(nodes()), { componentName: "Button" })!);
+		expect(out).toEqual({ key: "key-21:1", nodeId: "21:1", example: 'Use figma_instantiate_component with componentKey: "key-21:1" and nodeId: "21:1"' });
+	});
+
+	it("is what figma_get_component_details returns", () => {
+		const local = readFileSync(join(__dirname, "..", "src", "local.ts"), "utf8");
+		expect(local).toMatch(/instantiation: componentInstantiation\(found!\),/);
+		expect(local).not.toMatch(/example: `Use figma_instantiate_component with componentKey: "\$\{component\.key\}"/);
 	});
 });
 

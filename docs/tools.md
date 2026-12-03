@@ -2208,7 +2208,7 @@ figma_get_component_details({ componentName: "Card" })
 - `component`: key, node id, name and description. For a component set: `variants` (name, key, node id) and `variantAxes`. For a standalone component: `defaultSize`.
 - `component.properties`: the BOOLEAN, TEXT, INSTANCE_SWAP and SLOT properties, each with its full name (`"Image#1602:126"`), type and default. Variant properties are in `variantAxes`.
 - `component.slots`: native slots, each with its layer name, property name and preferred components.
-- `instantiation`: the key and node id to place it with.
+- `instantiation`: the key and node id to place it with. For a component set these are a variant's, never the set's (a set's key cannot be placed): the variant the key you passed belongs to, else the default variant, the one `figma_resolve_components` names for the open file. `variant` is that variant's name.
 
 It reads the open file's own components only, and does not return a component's layers or nested instances. Controls that sit on a nested instance (a Button whose options belong to the private component inside it) are not listed here; read the layers with `figma_get_component_for_development_deep`.
 

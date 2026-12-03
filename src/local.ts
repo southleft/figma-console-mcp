@@ -2756,7 +2756,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					}
 
 					// Search for the component: by key first, then by name
-					const { findManifestComponent } = await import("./core/design-system-manifest.js");
+					const { componentInstantiation, findManifestComponent } = await import("./core/design-system-manifest.js");
 					const found = findManifestComponent(cacheEntry.manifest, { componentKey, componentName });
 					const component: any = found?.component ?? null;
 					const isComponentSet = found?.isComponentSet ?? false;
@@ -2791,12 +2791,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 												note: `${found.sameName.length + 1} components are named "${component.name}"; this is the first. Pass componentKey to pick another.`,
 											}
 										: {}),
-									instantiation: {
-										key: component.key,
-										nodeId: component.nodeId,
-										// A component that isn't published can only be placed by node id
-										example: `Use figma_instantiate_component with componentKey: "${component.key}" and nodeId: "${component.nodeId}"`,
-									},
+									// For a set: one of its variants. The set's own key cannot be placed.
+									instantiation: componentInstantiation(found!),
 								}),
 							},
 						],
