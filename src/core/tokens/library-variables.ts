@@ -428,10 +428,10 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 	let unresolved = 0;
 	// The value a reference into a library resolves to, or the opaque library
 	// sentinel (formatters skip it with a comment, as before) when it can't.
-	const replace = (reference: string, mode: string): TokenValue => {
+	const replace = (reference: string, mode: string, fromSet: string): TokenValue => {
 		// One walk gives the value or, when it fails, the variable the chain
 		// broke at (named in the skip comment, not the first one it reached).
-		const r = lib.walk(reference, mode);
+		const r = lib.walk(reference, mode, fromSet);
 		if ("value" in r) {
 			return { literal: r.value.literal, ...(r.value.rawColor ? { rawColor: r.value.rawColor } : {}) };
 		}
@@ -455,7 +455,7 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						// Each library part becomes its value, or the opaque form
 						// naming the variable it couldn't be resolved through.
 						const resolvePart = (ref: string): { literal: unknown } | { reference: string } => {
-							const w = lib.walk(ref, mode);
+							const w = lib.walk(ref, mode, set.name);
 							if ("value" in w && w.value.literal !== undefined) return { literal: w.value.literal };
 							return { reference: "brokenAt" in w ? w.brokenAt : lib.sentinel(ref) };
 						};
@@ -487,7 +487,7 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 							// file) is resolved for that color; the parts keep it.
 							const local = <P extends { literal: unknown } | { reference: string }>(p: P): P | { literal: unknown } => {
 								if (!("reference" in p)) return p;
-								const w = lib.walk(p.reference, mode);
+								const w = lib.walk(p.reference, mode, set.name);
 								return "value" in w && w.value.literal !== undefined ? { literal: w.value.literal } : p;
 							};
 							const resolvedParts = { ...parts, color: local(parts.color) as typeof parts.color, opacity: local(parts.opacity) as typeof parts.opacity };
@@ -509,7 +509,7 @@ export function inlineLibraryReferences(doc: TokenDocument): { doc: TokenDocumen
 						}
 					}
 				} else if (value.reference && lib.isLibraryRef(value.reference)) {
-					next = replace(value.reference, mode);
+					next = replace(value.reference, mode, set.name);
 				}
 				if (next !== value) changed = true;
 				values[mode] = next;
@@ -596,14 +596,18 @@ function buildLibraryContext(doc: TokenDocument) {
 	};
 	// The value a reference resolves to, or what stopped it: the opaque
 	// reference the chain ran into, else the last token it reached.
-	const walk = (reference: string, startMode: string): { value: TokenValue } | { brokenAt: string } => {
+	const walk = (reference: string, startMode: string, fromSet?: string): { value: TokenValue } | { brokenAt: string } => {
 		let ref = reference;
 		let last = reference;
 		const fail = () => ({ brokenAt: isOpaqueLibraryRef(ref) ? ref : sentinel(last) });
 		// Each hop continues in the mode chosen for the previous one, as the
 		// converter resolves composed colors (figma-converter.ts), so a plain
-		// alias and a composed color over the same chain agree.
+		// alias and a composed color over the same chain agree. A set the chain
+		// has been through keeps its mode (the converter's ChainModes): a chain
+		// that leaves a set and comes back returns in the mode it left in.
 		let mode = startMode;
+		const kept = new Map<string, string>();
+		if (fromSet !== undefined) kept.set(fromSet, startMode);
 		const seen = new Set<string>();
 		for (let hop = 0; hop < 64; hop++) {
 			const key = bareReference(ref);
@@ -615,12 +619,15 @@ function buildLibraryContext(doc: TokenDocument) {
 			const modes = setModes.get(e.setName) ?? [];
 			// The converter's rule (pickAliasMode): same name, ignoring case in a
 			// library set, else the set's first mode.
+			const before = kept.get(e.setName);
 			const picked =
+				(before !== undefined && e.token.values[before] !== undefined ? before : undefined) ??
 				pickAliasMode(modes, mode, librarySetNames.has(e.setName), (m) => e.token.values[m] !== undefined) ??
 				Object.keys(e.token.values)[0];
 			const v = picked !== undefined ? e.token.values[picked] : undefined;
 			if (!v) return fail();
 			mode = picked!;
+			if (!kept.has(e.setName)) kept.set(e.setName, mode);
 			// A composed color (color at an opacity) renders as its literal; one
 			// the converter couldn't resolve carries no literal and a reference
 			// to just its color part, which would drop the opacity.
