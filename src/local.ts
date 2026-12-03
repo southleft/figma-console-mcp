@@ -2845,7 +2845,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			},
 			async ({ type, filter, limit }) => {
 				try {
-					const { getTokenValues } = await import("./core/design-system-manifest.js");
+					const { getTokenValues, tokenValuesHint } = await import("./core/design-system-manifest.js");
 					// Auto-load design system cache if needed
 					const { cacheEntry } = await ensureDesignSystemCache();
 					if (!cacheEntry) {
@@ -2874,7 +2874,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									type,
 									filter: filter || "(none)",
 									tokens: result,
-									hint: "Use these exact token names and values when generating designs.",
+									hint: tokenValuesHint(result),
 								}),
 							},
 						],

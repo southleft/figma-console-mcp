@@ -21,6 +21,7 @@ import {
 	getComponentInventory,
 	getTokenSummary,
 	getTokenValues,
+	tokenValuesHint,
 	isTypographyVariable,
 	loadStyleTokens,
 	numberKind,
@@ -239,6 +240,18 @@ describe("variables that share a name across collections", () => {
 		expect(m.collections.map((c) => c.name)).toEqual(["Color Scheme", "Contrast", "Spacing", "Radius"]);
 	});
 
+	it("returns both for a filter on the bare name (live at 24c7504: one entry, #FAFAFA)", () => {
+		const m = createEmptyManifest("FILE");
+		addVariablesToManifest(m, data());
+		// figma_get_token_values({ type: "colors", filter: "semantic/color/background/weak" })
+		expect(getTokenValues(m, { type: "colors", filter: "semantic/color/background/weak" })).toEqual({
+			colors: {
+				"Color Scheme/semantic/color/background/weak": { value: "#FFFFFF", scopes: ["FRAME_FILL"] },
+				"Contrast/semantic/color/background/weak": { value: "#FF0000", scopes: ["FRAME_FILL"] },
+			},
+		});
+	});
+
 	it("tells apart two variables when their collections share a name too", () => {
 		const d = data();
 		d.variableCollections[1].name = "Color Scheme";
@@ -381,6 +394,8 @@ describe("number variables: what they are for, and their values", () => {
 				"semantic/size/breakpoint/lg": { value: 1024, kind: "size" },
 			},
 		});
+		// figma_get_token_values({ type: "spacing", filter: "semantic/space/md" }): live at 24c7504 this was { value: 0 }.
+		expect(getTokenValues(m, { type: "spacing", filter: "semantic/space/md" })).toEqual({ spacing: { "semantic/space/md": { value: 16 } } });
 		// A radius is still found where it was looked for.
 		expect(getTokenValues(m, { type: "spacing", filter: "radius" })).toEqual({ spacing: {}, numbers: { "semantic/border/radius/md": { value: 8, kind: "radius" } } });
 		expect(getTokenValues(m, { type: "typography" })).toEqual({ typography: { "semantic/font/size/md": { value: 16 } } });
@@ -392,6 +407,19 @@ describe("number variables: what they are for, and their values", () => {
 	it("is what figma_get_token_values returns", () => {
 		const src = readFileSync(join(__dirname, "..", "src", "local.ts"), "utf-8");
 		expect(src).toMatch(/const result = getTokenValues\(cacheEntry\.manifest, \{ type, filter, limit \}\);/);
+		expect(src).toMatch(/hint: tokenValuesHint\(result\),/);
+	});
+
+	it("tells the caller what a null is, in the hint that says to use the values", () => {
+		const m = manifest();
+		const use = "Use these exact token names and values when generating designs.";
+		// Nothing unknown among these: the hint is as it was.
+		expect(tokenValuesHint(getTokenValues(m, { type: "spacing", filter: "semantic/space/md" }))).toBe(use);
+		expect(tokenValuesHint(getTokenValues(m, { type: "typography" }))).toBe(use);
+		// semantic/space/library and semantic/color/brand alias a library's variable.
+		for (const type of ["spacing", "colors", "all"] as const) {
+			expect(tokenValuesHint(getTokenValues(m, { type }))).toBe(`${use} A null value is an alias to a variable this file doesn't hold (a library's): bind that token by name, don't type a value for it.`);
+		}
 	});
 });
 

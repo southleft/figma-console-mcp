@@ -804,6 +804,16 @@ export function getTokenValues(
 	return result;
 }
 
+/**
+ * The hint sent with figma_get_token_values. It tells the caller to use the
+ * values, so it also says what a null is: not a value to type.
+ */
+export function tokenValuesHint(tokens: Record<string, Record<string, unknown>>): string {
+	const unknown = Object.values(tokens).some((group) => Object.values(group).some((t: any) => t && t.value === null));
+	return 'Use these exact token names and values when generating designs.'
+		+ (unknown ? " A null value is an alias to a variable this file doesn't hold (a library's): bind that token by name, don't type a value for it." : '');
+}
+
 // ============================================================================
 // SUMMARY BUILDING (figma_get_design_system_summary)
 // ============================================================================
