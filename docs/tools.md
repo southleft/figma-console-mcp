@@ -1922,7 +1922,7 @@ figma_setup_design_tokens({
   - `description` (optional): Token description
   - `values` (required): Object mapping **mode names** (not IDs) to values. A value can be a literal **or a DTCG brace reference** (`"{color.blue.600}"`, set-qualified forms like `"{primitives.color.blue.600}"` too) — resolved via `createVariableAlias` against both variables created in the same call and variables that already exist in the file.
 
-**Alias resolution:** creation runs in two passes — all variables are created first, then values are applied — so **forward references within one call resolve** (a semantic token can reference a primitive defined later in the same `tokens` array). Unresolvable references warn per-item without failing the batch. So does a name that exists in more than one collection: no alias is created, and the warning lists each match as `Collection/name (id)`. Write the collection first (`"{Color Scheme.color.background}"`) or pass the variable id as the value. Semantic collections no longer require raw `figma_execute` scripting.
+**Alias resolution:** creation runs in two passes — all variables are created first, then values are applied — so **forward references within one call resolve** (a semantic token can reference a primitive defined later in the same `tokens` array). Unresolvable references warn per-item without failing the batch. A name that exists in more than one collection resolves to the first of them, and `warnings[]` says which that was and gives the reference that selects each of the others: the collection first (`"{Contrast.color.background}"`), or the variable id where that form cannot name it. Semantic collections no longer require raw `figma_execute` scripting.
 
 **Returns:**
 ```json

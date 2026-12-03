@@ -1300,7 +1300,7 @@ return {
 									z.union([z.string(), z.number(), z.boolean()]),
 								)
 								.describe(
-									"Values keyed by mode NAME (not ID). Example: { 'Light': '#FFFFFF', 'Dark': '#000000' }. A string value wrapped in braces is an ALIAS reference resolved to another variable: '{color.blue.600}' matches variable name 'color/blue/600' — first among variables created in THIS call, then existing local variables (exact match, then case-insensitive). Set-qualified references ('{primitives.color.blue.600}') strip the leading collection name. Unresolvable references, and a name that exists in several collections, skip that value and surface in the response's warnings[].",
+									"Values keyed by mode NAME (not ID). Example: { 'Light': '#FFFFFF', 'Dark': '#000000' }. A string value wrapped in braces is an ALIAS reference resolved to another variable: '{color.blue.600}' matches variable name 'color/blue/600' — first among variables created in THIS call, then existing local variables (exact match, then case-insensitive). Set-qualified references ('{primitives.color.blue.600}') strip the leading collection name. Unresolvable references skip that value and surface in the response's warnings[]. A name that exists in several collections resolves to the first of them, and warnings[] names each with the reference that selects it.",
 								),
 						}),
 					)
@@ -1403,28 +1403,19 @@ async function resolveReference(raw) {
     if (match) return match;
   }
 
-  // 2. Existing local variables. One name can exist in several collections:
-  // the first was taken silently, so the alias could point at the wrong
-  // collection's variable. Several matches now resolve to none of them.
+  // 2. Existing local variables: exact name, then ignoring case. One name can
+  // exist in several collections. The first is taken, as documented, and the
+  // caller is told which that was and how to name each of the others: it used
+  // to be taken silently, so the alias could sit on the wrong collection's
+  // variable with nothing to show for it.
   await ensureExistingLoaded();
-  function several(hits) {
-    const names = {};
-    for (const c of existingCollections) names[c.id] = c.name;
-    return {
-      ambiguous: hits.slice(0, 5).map(function (v) { return (names[v.variableCollectionId] || '?') + '/' + v.name + ' (' + v.id + ')'; }),
-      count: hits.length,
-      qualified: names[hits[0].variableCollectionId] ? '{' + names[hits[0].variableCollectionId] + '.' + hits[0].name.split('/').join('.') + '}' : null
-    };
-  }
   let hits = existingVars.filter(function (v) { return v.name === fullName; });
   if (hits.length === 0) {
     const lowerName = fullName.toLowerCase();
     hits = existingVars.filter(function (v) { return v.name.toLowerCase() === lowerName; });
   }
-  if (hits.length === 1) return hits[0];
-  if (hits.length > 1) return several(hits);
   // 2b. Set-qualified: first segment names an existing collection.
-  if (segments.length > 1) {
+  if (hits.length === 0 && segments.length > 1) {
     const restName = segments.slice(1).join('/');
     const restLower = restName.toLowerCase();
     const setLower = segments[0].toLowerCase();
@@ -1434,11 +1425,32 @@ async function resolveReference(raw) {
       if (m.length === 0) m = existingVars.filter(function (v) { return v.variableCollectionId === c.id && v.name.toLowerCase() === restLower; });
       hits = hits.concat(m);
     }
-    if (hits.length === 1) return hits[0];
-    // Two collections with one name: only the id tells their variables apart.
-    if (hits.length > 1) { const s = several(hits); s.qualified = null; return s; }
   }
-  return null;
+  if (hits.length > 1) noteSeveral(raw.trim(), hits);
+  return hits.length > 0 ? hits[0] : null;
+}
+// The reference that selects exactly this variable: the collection first, or
+// the variable's id where that form cannot name it (two collections with one
+// name, a "." in the collection's name, or a variable that is itself named
+// "Collection/name").
+function selectingForm(v) {
+  let collection = null;
+  for (const c of existingCollections) if (c.id === v.variableCollectionId) collection = c;
+  if (!collection || !collection.name || /[.{}]/.test(collection.name)) return v.id;
+  const lower = collection.name.toLowerCase();
+  if (existingCollections.filter(function (c) { return c.name.toLowerCase() === lower; }).length !== 1) return v.id;
+  const qualified = collection.name + '/' + v.name;
+  const shadowed = findCreated(qualified) || (lower === collectionName.toLowerCase() && findCreated(v.name))
+    || existingVars.some(function (x) { return x.name.toLowerCase() === qualified.toLowerCase(); });
+  return shadowed ? v.id : '{' + collection.name + '.' + v.name.split('/').join('.') + '}';
+}
+const severalByReference = {};
+function noteSeveral(reference, hits) {
+  if (severalByReference[reference]) return;
+  severalByReference[reference] = true;
+  const others = hits.slice(1, 6).map(selectingForm);
+  warnings.push('Reference ' + reference + ' matches ' + hits.length + ' variables. The alias points at the first, ' + selectingForm(hits[0])
+    + '. To point it at another, use ' + others.join(' or ') + (hits.length > 6 ? ' (' + (hits.length - 6) + ' more not listed)' : '') + ' as the value.');
 }
 
 // Step 4: Apply values — literals directly, brace references as aliases.
@@ -1463,10 +1475,6 @@ for (const entry of createdDefs) {
         const target = await resolveReference(value);
         if (!target) {
           warnings.push('Unresolvable reference ' + value + ' for token "' + t.name + '" (mode "' + modeName + '") — no matching variable in this call or the local file. Value skipped.');
-          continue;
-        }
-        if (target.ambiguous) {
-          noteValueProblem(t.name, 'mode "' + modeName + '": reference ' + value + ' matches ' + target.count + ' variables: ' + target.ambiguous.join(', ') + '. No alias was created. ' + (target.qualified ? 'Put the collection first (' + target.qualified + ') or pass' : 'Pass') + ' the variable id as the value.');
           continue;
         }
         variable.setValueForMode(modeId, figma.variables.createVariableAlias(target));

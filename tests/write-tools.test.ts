@@ -737,9 +737,11 @@ describe("Write Tools", () => {
 			});
 		});
 
-		it("creates no alias for a name that exists in two collections, and names both", async () => {
-			// The first variable with that name was taken, whichever collection it was in.
-			const sandbox = makeSandbox({
+		// One name in two collections. The first is taken, as the tool's description
+		// says, and until now nothing said so: the alias could sit on the wrong
+		// collection's variable. The warning names each with the reference that selects it.
+		const twoCollections = () =>
+			makeSandbox({
 				existingVars: [
 					{ id: "VariableID:53:1370", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:scheme" },
 					{ id: "VariableID:1834:2757", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:contrast" },
@@ -750,31 +752,83 @@ describe("Write Tools", () => {
 					{ id: "VC:contrast", name: "Contrast" },
 				],
 			});
+
+		it("takes the first of a name that exists in two collections, and says how to pick the other", async () => {
+			const sandbox = twoCollections();
 			const { tool } = setupWithSandbox(sandbox);
 			const result = await tool.handler({
 				collectionName: "Components",
-				modes: ["Default"],
+				modes: ["Default", "Dense"],
 				tokens: [
-					{ name: "card/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}" } },
-					// The collection first: one variable.
-					{ name: "card/background-hc", resolvedType: "COLOR", values: { Default: "{Contrast.semantic.color.background.weak}" } },
-					// A name in one collection only is still found without it.
+					{ name: "card/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}", Dense: "{semantic.color.background.weak}" } },
+					{ name: "panel/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}" } },
+					// A name in one collection only: nothing to say.
 					{ name: "card/border", resolvedType: "COLOR", values: { Default: "{semantic.color.border}" } },
 				],
 			});
 
 			const parsed = parseResult(result);
 			expect(parsed.created).toBe(3);
-			expect(findVar(sandbox, "card/background").valuesByMode).toEqual({});
-			expect(findVar(sandbox, "card/background-hc").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1834:2757" });
+			const first = { type: "VARIABLE_ALIAS", id: "VariableID:53:1370" };
+			expect(findVar(sandbox, "card/background").valuesByMode).toEqual({ m0: first, m1: first });
+			expect(findVar(sandbox, "panel/background").valuesByMode.m0).toEqual(first);
 			expect(findVar(sandbox, "card/border").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:9:1" });
+			// Once per reference, however many values use it.
 			expect(parsed.warnings).toEqual([
-				'Token "card/background": mode "Default": reference {semantic.color.background.weak} matches 2 variables: Color Scheme/semantic/color/background/weak (VariableID:53:1370), Contrast/semantic/color/background/weak (VariableID:1834:2757). No alias was created. Put the collection first ({Color Scheme.semantic.color.background.weak}) or pass the variable id as the value.',
+				"Reference {semantic.color.background.weak} matches 2 variables. The alias points at the first, {Color Scheme.semantic.color.background.weak}. To point it at another, use {Contrast.semantic.color.background.weak} as the value.",
 			]);
-			expect(parsed.results.find((r: any) => r.name === "card/background").valueErrors).toHaveLength(1);
+			// The alias was created: not an error on the token.
+			expect(parsed.results.every((r: any) => r.valueErrors === undefined)).toBe(true);
 		});
 
-		it("says so when two collections share the name a reference starts with", async () => {
+		it("resolves each reference the warning names to that variable, with no warning", async () => {
+			const sandbox = twoCollections();
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({
+					collectionName: "Components",
+					modes: ["Default"],
+					tokens: [
+						{ name: "a", resolvedType: "COLOR", values: { Default: "{Color Scheme.semantic.color.background.weak}" } },
+						{ name: "b", resolvedType: "COLOR", values: { Default: "{Contrast.semantic.color.background.weak}" } },
+					],
+				}),
+			);
+			expect(parsed.warnings).toEqual([]);
+			expect(findVar(sandbox, "a").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:53:1370" });
+			expect(findVar(sandbox, "b").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1834:2757" });
+		});
+
+		it("still takes an exact name ahead of ones that differ in case", async () => {
+			const sandbox = makeSandbox({
+				existingVars: [
+					{ id: "VariableID:1:1", name: "Color/Base", resolvedType: "COLOR", variableCollectionId: "VC:a" },
+					{ id: "VariableID:2:1", name: "color/base", resolvedType: "COLOR", variableCollectionId: "VC:b" },
+					{ id: "VariableID:3:1", name: "COLOR/BASE", resolvedType: "COLOR", variableCollectionId: "VC:c" },
+				],
+				existingCollections: [{ id: "VC:a", name: "Old" }, { id: "VC:b", name: "New" }, { id: "VC:c", name: "v1.2 Tokens" }],
+			});
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({
+					collectionName: "Semantic",
+					modes: ["Default"],
+					tokens: [
+						{ name: "exact", resolvedType: "COLOR", values: { Default: "{color.base}" } },
+						// No exact match: the three that differ only in case, the first taken.
+						{ name: "loose", resolvedType: "COLOR", values: { Default: "{Color.base}" } },
+					],
+				}),
+			);
+			expect(findVar(sandbox, "exact").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:2:1" });
+			expect(findVar(sandbox, "loose").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1:1" });
+			// A collection name with a "." in it cannot lead a reference: its variable is named by id.
+			expect(parsed.warnings).toEqual([
+				"Reference {Color.base} matches 3 variables. The alias points at the first, {Old.Color.Base}. To point it at another, use {New.color.base} or VariableID:3:1 as the value.",
+			]);
+		});
+
+		it("names the variables by id when two collections share the name a reference starts with", async () => {
 			const sandbox = makeSandbox({
 				existingVars: [
 					{ id: "VariableID:1:1", name: "color/base", resolvedType: "COLOR", variableCollectionId: "VC:a" },
@@ -787,10 +841,43 @@ describe("Write Tools", () => {
 			});
 			const { tool } = setupWithSandbox(sandbox);
 			const parsed = parseResult(
-				await tool.handler({ collectionName: "Semantic", modes: ["Default"], tokens: [{ name: "color/bg", resolvedType: "COLOR", values: { Default: "{primitives.color.base}" } }] }),
+				await tool.handler({
+					collectionName: "Semantic",
+					modes: ["Default"],
+					tokens: [
+						{ name: "color/bg", resolvedType: "COLOR", values: { Default: "{primitives.color.base}" } },
+						// The id the warning gives is a value the tool takes.
+						{ name: "color/bg2", resolvedType: "COLOR", values: { Default: "VariableID:2:1" } },
+					],
+				}),
 			);
-			expect(findVar(sandbox, "color/bg").valuesByMode).toEqual({});
-			expect(parsed.warnings[0]).toMatch(/matches 2 variables: Primitives\/color\/base \(VariableID:1:1\), Primitives\/color\/base \(VariableID:2:1\)\. No alias was created\. Pass the variable id as the value\./);
+			expect(findVar(sandbox, "color/bg").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1:1" });
+			expect(findVar(sandbox, "color/bg2").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:2:1" });
+			expect(parsed.warnings).toEqual([
+				"Reference {primitives.color.base} matches 2 variables. The alias points at the first, VariableID:1:1. To point it at another, use VariableID:2:1 as the value.",
+			]);
+		});
+
+		it("names a variable by id when the collection-first reference would find another variable", async () => {
+			// "Contrast/semantic/color/background/weak" is also the name of a variable:
+			// {Contrast.semantic.color.background.weak} would resolve to that one.
+			const sandbox = twoCollections();
+			const env = await sandbox.figma.variables.getLocalVariablesAsync();
+			env.push({ id: "VariableID:7:7", name: "Contrast/semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:scheme", description: "", valuesByMode: {}, setValueForMode() {} });
+			sandbox.figma.variables.getLocalVariablesAsync = async () => env;
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({ collectionName: "Components", modes: ["Default"], tokens: [{ name: "card/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}" } }] }),
+			);
+			expect(parsed.warnings).toEqual([
+				"Reference {semantic.color.background.weak} matches 2 variables. The alias points at the first, {Color Scheme.semantic.color.background.weak}. To point it at another, use VariableID:1834:2757 as the value.",
+			]);
+		});
+
+		it("says in its description that the first is taken and named in warnings", () => {
+			const text = readFileSync(join(__dirname, "..", "src", "core", "write-tools.ts"), "utf-8");
+			expect(text).toContain("A name that exists in several collections resolves to the first of them, and warnings[] names each with the reference that selects it.");
+			expect(text).not.toContain("and a name that exists in several collections, skip that value");
 		});
 
 		it("skips unresolvable references with a per-item warning without failing the batch", async () => {
