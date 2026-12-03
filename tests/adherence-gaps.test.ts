@@ -36,6 +36,7 @@ describe("in-place gap notes", () => {
 		const gap = r.items.find((i: any) => i.need === "pagination");
 		expect(gap).toMatchObject({ status: "gap", action: "placeholder", placeholderName: "GAP: pagination", decidedBy: "default" });
 		expect(gap.placeholderNote).toMatch(/no component/);
+		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: pagination"]);
 		expect(r.ai_instruction).toBeUndefined();
 	});
 
@@ -75,6 +76,9 @@ describe("counts and notices that match the lists", () => {
 		const notes = r.items.flatMap((i: any) => [...(i.action === "placeholder" ? [i.placeholderName] : []), ...(i.missingParts ?? []).map((m: any) => m.placeholderName)]);
 		expect(notes).toEqual(["GAP: card — image", "GAP: card — chart", "GAP: pagination"]);
 		expect(notes).toHaveLength(r.summary.gaps + r.summary.partGaps);
+		// The top-level list holds the same notes: the placeholders, then the missing parts.
+		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: pagination", "GAP: card — image", "GAP: card — chart"]);
+		expect(r.gapNotes[1].note).toBe(r.items[0].missingParts[0].placeholderNote);
 		// No part gaps: no key.
 		const plain = json(await t.figma_resolve_components({ needs: ["card"], askUser: false }));
 		expect(plain.summary).toEqual({ needs: 1, matched: 1, possible: 0, gaps: 0 });
@@ -82,7 +86,7 @@ describe("counts and notices that match the lists", () => {
 
 	it("sends each fact once", async () => {
 		// A set went out with its own key (the one never to instantiate) beside its default
-		// variant's, every component repeated type and source, and each gap note was sent twice.
+		// variant's, and every component repeated type and source.
 		const set = comp("Card", { variantAxes: [{ name: "Size", values: ["sm", "md"] }], defaultVariant: { name: "Size=md", key: "kv-Card", nodeId: "nv-Card" } });
 		const single = { name: "Divider", key: "k-Divider", nodeId: "n-Divider", type: "COMPONENT", source: "local" };
 		const t = setup({ catalog: [set, single, comp("Marketing/Gizmo"), comp("Product/Gizmo")], anatomy: {} });
@@ -105,9 +109,9 @@ describe("counts and notices that match the lists", () => {
 			["Product/Gizmo", "k-Product/Gizmo", "COMPONENT_SET", undefined],
 		]);
 		expect(r.sources).toEqual([{ source: "local", components: 4 }]);
-		// The note is on its item only.
+		// The note is on its item and in the list of notes to place.
 		expect(pagination).toMatchObject({ action: "placeholder", placeholderName: "GAP: pagination" });
-		expect(r.gapNotes).toBeUndefined();
+		expect(r.gapNotes).toEqual([{ name: "GAP: pagination", note: pagination.placeholderNote }]);
 		expect(r.thresholds).toBeUndefined();
 		expect(r.rules[1]).toMatch(/A component set comes with defaultVariant: instantiate that key \+ nodeId/);
 	});
@@ -186,6 +190,7 @@ describe("parts that are components of their own", () => {
 			{ part: "button", status: "missing", separateComponent: { name: "Button", key: "k-Button", nodeId: "n-Button" } },
 		]);
 		expect(item.missingParts).toBeUndefined();
+		expect(r.gapNotes).toBeUndefined();
 		expect(r.summary.partGaps).toBeUndefined();
 		expect(r.rules.join(" ")).toMatch(/separateComponent is a component of its own/);
 	});

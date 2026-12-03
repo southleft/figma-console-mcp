@@ -326,6 +326,7 @@ describe("figma_resolve_components output", () => {
 		expect(r.items.map((i: any) => i.action)).toEqual(["build-with-candidate", "build-with-candidate", "placeholder"]);
 		expect(r.items[2]).toMatchObject({ placeholderName: "GAP: dropdown field", decidedBy: "onUnclear" });
 		expect(r.items[2].placeholderNote).toMatch(/closest: "Combobox", "Select", "Combobox Item"/);
+		expect(r.gapNotes.map((g: any) => g.name)).toEqual(["GAP: dropdown field"]);
 	});
 
 	it("passes alsoConsider and the wider-reading note through", async () => {

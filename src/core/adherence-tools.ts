@@ -572,6 +572,15 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						"Never hand-build a look-alike, and never create a new component, for anything not matched.",
 						"Bind every color, spacing, radius and text style to the system's variables/styles; run figma_audit_adherence on the result.",
 					],
+					// Every note to place, in one list: the placeholders, then the missing parts.
+					...(out.some((o: any) => o.action === "placeholder" || o.missingParts)
+						? {
+								gapNotes: [
+									...out.filter((o: any) => o.action === "placeholder").map((o: any) => ({ name: o.placeholderName, note: o.placeholderNote })),
+									...out.flatMap((o: any) => (o.missingParts ?? []).map((m: any) => ({ name: m.placeholderName, note: m.placeholderNote }))),
+								],
+							}
+						: {}),
 					...(awaitingUser.length
 						? {
 								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, build with it and say which and why. Where several fit equally or none clearly does, ask the user (list the candidates); if nobody can be asked, put the item's fallbackNote there as a gap note. Never hand-build them, and don't leave a gap note for something a candidate can do.`,
