@@ -219,6 +219,13 @@ describe("wcag-heading-hierarchy", () => {
 		expect(by["wcag-heading-hierarchy"][0]).toMatchObject({ level: 5, previousLevel: 3, levelFrom: 'layer name of its instance "H5 / Fine print"', definedBy: "Heading" });
 	});
 
+	it("doesn't read a Level property as a heading level on a component that is not a heading", async () => {
+		const TreeItem = component("Tree Item", "Tree Item");
+		const item = instance("Tree Item", TreeItem, { componentProperties: { Level: { type: "VARIANT", value: "3" } } }, [text("Billing")]);
+		const { by } = await lint(frame("Screen", {}, [text("H1 Settings"), item]), { rules });
+		expect(by["wcag-heading-hierarchy"]).toBeUndefined();
+	});
+
 	it("doesn't read a size token as a level (\"heading/2xl\", \"H2O\")", async () => {
 		const { by } = await lint(frame("Screen", {}, [text("H1 Title"), text("Body", { textStyleId: "S:x" }), text("H2O levels")]), {
 			rules,

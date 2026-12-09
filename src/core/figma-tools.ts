@@ -2505,12 +2505,17 @@ export function registerFigmaAPITools(
 									collectionsMap.set(c.id, c);
 								}
 
-								responseData.variables = resolveVariableAliases(
-									responseData.variables,
-									allVariablesMap,
-									collectionsMap,
-									aliasOptionsFor(verbosity, format, mode),
-								);
+								// A copy: without paging responseData is the cached object itself,
+								// and resolved rows must not be written back into the cache.
+								responseData = {
+									...responseData,
+									variables: resolveVariableAliases(
+										responseData.variables,
+										allVariablesMap,
+										collectionsMap,
+										aliasOptionsFor(verbosity, format, mode),
+									),
+								};
 
 								logger.info(
 									{ fileKey, resolvedCount: responseData.variables.length },

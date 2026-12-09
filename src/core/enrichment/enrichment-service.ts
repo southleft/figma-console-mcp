@@ -240,7 +240,7 @@ export class EnrichmentService {
 				enriched.styles_used = stylesUsed;
 			}
 
-			const { varsUsed, hardcodedValues } = this.collectTokenUsage(
+			const { varsUsed, hardcodedValues, styledProps } = this.collectTokenUsage(
 				component,
 				this.extractVariablesMap(data),
 			);
@@ -248,7 +248,7 @@ export class EnrichmentService {
 			enriched.hardcoded_values = hardcodedValues;
 			enriched.token_coverage = this.tokenCoverage(
 				varsUsed.length,
-				enriched.styles_used?.length || 0,
+				this.styleBackedCount(enriched.styles_used, styledProps),
 				hardcodedValues.length,
 			);
 
@@ -298,13 +298,13 @@ export class EnrichmentService {
 			let coverageSum = 0;
 			let hardcodedTotal = 0;
 			for (const node of componentNodes) {
-				const { varsUsed, hardcodedValues } = this.collectTokenUsage(
+				const { varsUsed, hardcodedValues, styledProps } = this.collectTokenUsage(
 					node,
 					variablesMap,
 				);
 				coverageSum += this.tokenCoverage(
 					varsUsed.length,
-					this.collectStylesUsed(node, fileData)?.length || 0,
+					this.styleBackedCount(this.collectStylesUsed(node, fileData), styledProps),
 					hardcodedValues.length,
 				);
 				hardcodedTotal += hardcodedValues.length;
@@ -369,18 +369,25 @@ export class EnrichmentService {
 	private collectTokenUsage(
 		root: any,
 		variables: Map<string, any>,
-	): { varsUsed: any[]; hardcodedValues: any[] } {
+	): { varsUsed: any[]; hardcodedValues: any[]; styledProps: number } {
 		const varsUsed: any[] = [];
 		const hardcodedValues: any[] = [];
+		// Fills and strokes that use a color style, on any layer: tokenised, not hardcoded.
+		let styledProps = 0;
 
 		const walkForTokens = (node: any, path: string = "") => {
 			if (!node) return;
 			const nodePath = path ? `${path} > ${node.name || node.id}` : (node.name || node.id);
 
 			const bv = node.boundVariables || {};
+			const nodeStyles = node.styles || {};
+			const fillStyled = Boolean(nodeStyles.fill || nodeStyles.fills);
+			const strokeStyled = Boolean(nodeStyles.stroke || nodeStyles.strokes);
 
 			// Check fills
-			if (node.fills && Array.isArray(node.fills)) {
+			if (fillStyled) {
+				styledProps++;
+			} else if (node.fills && Array.isArray(node.fills)) {
 				for (let i = 0; i < node.fills.length; i++) {
 					const fill = node.fills[i];
 					if (fill.type === "SOLID" && fill.visible !== false) {
@@ -412,7 +419,9 @@ export class EnrichmentService {
 			}
 
 			// Check strokes
-			if (node.strokes && Array.isArray(node.strokes)) {
+			if (strokeStyled) {
+				styledProps++;
+			} else if (node.strokes && Array.isArray(node.strokes)) {
 				for (let i = 0; i < node.strokes.length; i++) {
 					const stroke = node.strokes[i];
 					if (stroke.type === "SOLID" && stroke.visible !== false) {
@@ -473,7 +482,17 @@ export class EnrichmentService {
 		};
 
 		walkForTokens(root);
-		return { varsUsed, hardcodedValues };
+		return { varsUsed, hardcodedValues, styledProps };
+	}
+
+	/**
+	 * Style-backed properties of a component: color styles on any layer (from the
+	 * walk) plus the root's other styles (text, effect, grid), counted once each
+	 */
+	private styleBackedCount(stylesUsed: any[] | undefined, styledProps: number): number {
+		const colorProps = new Set(["fill", "fills", "stroke", "strokes"]);
+		const otherRootStyles = (stylesUsed || []).filter((u) => !colorProps.has(u.property)).length;
+		return styledProps + otherRootStyles;
 	}
 
 	private tokenCoverage(

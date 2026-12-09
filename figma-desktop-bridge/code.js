@@ -5558,7 +5558,9 @@ figma.ui.onmessage = async (msg) => {
               try { nearName = ctx.near.node.name; } catch (e) { /* skip */ }
               hLevel = lintLevelFromName(nearName);
               if (hLevel) hFrom = 'layer name of its instance "' + nearName + '"';
-              if (!hLevel) {
+              // A "Level" property means a heading level only on a heading:
+              // a Tree Item's Level=3 is its depth.
+              if (!hLevel && (headingLikeRegex.test(String(ctx.near.component)) || headingLikeRegex.test(String(nodeName)) || headingLikeRegex.test(nearName))) {
                 hLevel = lintLevelFromInstance(ctx.near.node);
                 if (hLevel) hFrom = 'Level property of "' + ctx.near.component + '"';
               }
@@ -5923,10 +5925,14 @@ figma.ui.onmessage = async (msg) => {
           if (depth + 1 > maxDepth) {
             depthCutSubtrees++;
           } else {
+            // What sits in a slot was put there in the design, so it is not the
+            // enclosing component's: findings on it stay in the main list, and
+            // an instance placed in a slot counts as placed.
+            var inSlot = nodeType === 'SLOT';
             var childCtx = {
               parentPath: myPath,
-              inst: ctx.inst || placedInst,
-              near: nodeType === 'INSTANCE' ? { component: compInfo ? compInfo.name : nodeName, node: node } : ctx.near,
+              inst: inSlot ? null : (ctx.inst || placedInst),
+              near: inSlot ? null : (nodeType === 'INSTANCE' ? { component: compInfo ? compInfo.name : nodeName, node: node } : ctx.near),
               def: ctx.def || nodeType === 'COMPONENT' || nodeType === 'COMPONENT_SET'
             };
             for (var kci = 0; kci < kids.length; kci++) {
@@ -6205,7 +6211,7 @@ figma.ui.onmessage = async (msg) => {
       }
 
       if (truncated) {
-        responseData.warning = 'Showing first ' + maxFindings + ' findings...';
+        responseData.warning = 'Stopped at ' + maxFindings + ' findings, so the rest of the tree was not checked. Findings listed under designSystemIssues count toward that limit. Raise maxFindings or lint a smaller frame.';
       }
 
       console.log('🌉 [Desktop Bridge] Lint complete: ' + summaryObj.total + ' findings across ' + nodesScanned + ' nodes');

@@ -285,4 +285,27 @@ describe("figma_get_file_data with enrich", () => {
 			total_hardcoded_values: 1,
 		});
 	});
+
+	it("counts a color style on a child layer as tokenised, not hardcoded", async () => {
+		const service = new EnrichmentService(stubLogger);
+		const red = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
+		const fileData = {
+			styles: { "S:1": { name: "Brand/Red", style_type: "FILL" } },
+			components: { "1:1": { name: "Card" } },
+			document: {
+				id: "0:0", type: "DOCUMENT", children: [{
+					id: "0:1", type: "CANVAS", children: [{
+						id: "1:1", type: "COMPONENT", name: "Card", fills: [],
+						children: [
+							{ id: "1:2", type: "RECTANGLE", name: "Styled", fills: [red], styles: { fill: "S:1" } },
+							{ id: "1:3", type: "RECTANGLE", name: "Raw", fills: [red] },
+						],
+					}],
+				}],
+			},
+		};
+		const out: any = await service.enrichFileData(fileData, { enrich: true } as any);
+		expect(out.statistics.total_hardcoded_values).toBe(1);
+		expect(out.statistics.average_token_coverage).toBe(50);
+	});
 });

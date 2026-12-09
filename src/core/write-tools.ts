@@ -129,7 +129,9 @@ ${code}
   throw e;
 }
 const __fcPlaced = __fcPlace();
-return { __figmaConsolePlacement: { parentId: __fcTarget.id, parentName: __fcTarget.name, parentType: __fcTarget.type, fromPage: __fcPage.name, moved: __fcPlaced.moved, notMoved: __fcPlaced.notMoved }, result: __fcResult };`;
+const __fcPlacement = { parentId: __fcTarget.id, parentName: __fcTarget.name, parentType: __fcTarget.type, fromPage: __fcPage.name, moved: __fcPlaced.moved, notMoved: __fcPlaced.notMoved };
+if (figma.currentPage.id !== __fcPage.id) __fcPlacement.note = 'The script changed the open page to "' + figma.currentPage.name + '". Only nodes left at the top level of "' + __fcPage.name + '" were moved; move anything created after the change yourself.';
+return { __figmaConsolePlacement: __fcPlacement, result: __fcResult };`;
 }
 
 /** The plugin's own check for results that usually mean "nothing found", for a result the wrapper returned inside an envelope. */
