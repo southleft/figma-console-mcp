@@ -5,6 +5,13 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`figma_resize_node` no longer silently breaks Hug and Fill** ([#200](https://github.com/southleft/figma-console-mcp/issues/200)). In auto layout, resizing an axis set to Hug or Fill switched it to Fixed with the default `withConstraints: true`, so a button stopped growing with its label and an input stopped stretching with its card. With `withConstraints: false` it kept the sizing but ignored the new size, while the message still said "Node resized to WxH". Both now refuse, change nothing, and say which axis is Hug or Fill. `allowSizingChange: true` switches it to Fixed on purpose and reports the switch in `sizingChanged`. An axis whose size doesn't change (within 0.01px) is left exactly as it is. The message now reports the node's actual size, with a `warning` when it differs from the request. Needs a plugin re-import.
+
+
 ## [2.5.1] - 2026-11-30
 
 ### Fixed

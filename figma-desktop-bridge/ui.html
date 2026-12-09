@@ -847,12 +847,13 @@
     // ============================================================================
 
     // Resize any node
-    window.resizeNode = (nodeId, width, height, withConstraints) => {
+    window.resizeNode = (nodeId, width, height, withConstraints, allowSizingChange) => {
       return window.sendPluginCommand('RESIZE_NODE', {
         nodeId: nodeId,
         width: width,
         height: height,
-        withConstraints: withConstraints !== false
+        withConstraints: withConstraints !== false,
+        allowSizingChange: allowSizingChange === true
       }).catch(function(err) { return { success: false, error: err.message || String(err) }; });
     };
 
@@ -1099,7 +1100,7 @@
         'GET_SLOTS': function(params) { return window.getSlots(params.nodeId); },
         'APPEND_TO_SLOT': function(params) { return window.appendToSlot(params); },
         'RESET_SLOT': function(params) { return window.resetSlot(params); },
-        'RESIZE_NODE': function(params) { return window.resizeNode(params.nodeId, params.width, params.height, params.withConstraints); },
+        'RESIZE_NODE': function(params) { return window.resizeNode(params.nodeId, params.width, params.height, params.withConstraints, params.allowSizingChange); },
         'MOVE_NODE': function(params) { return window.moveNode(params.nodeId, params.x, params.y); },
         'SET_NODE_FILLS': function(params) { return window.setNodeFills(params.nodeId, params.fills); },
         'SET_NODE_STROKES': function(params) { return window.setNodeStrokes(params.nodeId, params.strokes, params.strokeWeight); },
@@ -2433,6 +2434,8 @@
             if (msg.warnings !== undefined) result.warnings = msg.warnings;
             if (msg.updatedCount !== undefined) result.updatedCount = msg.updatedCount;
             if (msg.nodes !== undefined) result.nodes = msg.nodes;
+            // RESIZE_NODE reports which axes allowSizingChange switched to FIXED.
+            if (msg.sizingChanged !== undefined) result.sizingChanged = msg.sizingChanged;
             // EXECUTE_CODE reports these two: resultAnalysis (silent-failure
             // hints, which figma_execute's own description tells callers to
             // check) and fileContext (the file the code actually ran in, which

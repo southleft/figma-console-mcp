@@ -2641,6 +2641,17 @@ figma_resize_node({
 })
 ```
 
+**Hug and Fill:** in auto layout, a width or height set to Hug or Fill is not resized. Resizing it would switch that axis to Fixed, so the call fails, changes nothing, and says which axis and why. Pass `allowSizingChange: true` to switch it to Fixed on purpose; the response lists the switch in `sizingChanged`. An axis whose size doesn't change is left as it is. To set Hug, Fill or Fixed sizing itself, use [`figma_set_layout`](#figma_set_layout).
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `nodeId` | string | — | Node to resize |
+| `width`, `height` | number | — | New size in pixels |
+| `withConstraints` | boolean | `true` | Apply child constraints while resizing |
+| `allowSizingChange` | boolean | `false` | Switch a Hug or Fill axis to Fixed so the new size applies |
+
+The message reports the node's actual size after the call. If it differs from the request, the response carries a `warning`.
+
 ---
 
 ### `figma_move_node`

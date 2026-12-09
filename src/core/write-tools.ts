@@ -1996,7 +1996,7 @@ return {
 		"figma_resize_node",
 		{
 			description:
-				"Resize a node to specific dimensions. By default respects child constraints; use withConstraints=false to ignore them.",
+				"Resize a node to specific dimensions. By default respects child constraints; use withConstraints=false to ignore them. In auto layout, a width or height set to Hug or Fill is not resized: the call fails and changes nothing, because resizing would switch that axis to Fixed. Pass allowSizingChange=true to switch it to Fixed on purpose. For Hug/Fill/Fixed sizing itself, use figma_set_layout.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The node ID to resize"),
 				width: z.number().describe("New width in pixels"),
@@ -2008,9 +2008,16 @@ return {
 					.describe(
 						"Whether to apply child constraints during resize (default: true)",
 					),
+				allowSizingChange: z
+					.boolean()
+					.optional()
+					.default(false)
+					.describe(
+						"Switch a Hug or Fill axis to Fixed so the new size applies (default: false, which refuses instead)",
+					),
 			}),
 		},
-		async ({ nodeId, width, height, withConstraints }) => {
+		async ({ nodeId, width, height, withConstraints, allowSizingChange }) => {
 			try {
 				const connector = await getDesktopConnector();
 				const result = await connector.resizeNode(
@@ -2018,21 +2025,36 @@ return {
 					width,
 					height,
 					withConstraints,
+					allowSizingChange,
 				);
 
 				if (!result.success) {
 					throw new Error(result.error || "Failed to resize node");
 				}
 
+				// Report what the node is, not what was asked: an older plugin (or a
+				// min/max size) can leave it at a different size than requested.
+				const round = (n: number) => Math.round(n * 100) / 100;
+				const node = result.node ?? {};
+				const actualW = typeof node.width === "number" ? node.width : width;
+				const actualH = typeof node.height === "number" ? node.height : height;
+				const response: Record<string, unknown> = {
+					success: true,
+					message: `Node resized to ${round(actualW)}x${round(actualH)}`,
+					node: result.node,
+				};
+				if (Array.isArray(result.sizingChanged) && result.sizingChanged.length) {
+					response.sizingChanged = result.sizingChanged;
+				}
+				if (Math.abs(actualW - width) > 0.5 || Math.abs(actualH - height) > 0.5) {
+					response.warning = `Requested ${round(width)}x${round(height)}, but the node is ${round(actualW)}x${round(actualH)}. An axis set to Hug or Fill, or a min/max size, kept it from changing. Re-import the Desktop Bridge plugin if this version doesn't refuse Hug/Fill resizes.`;
+				}
+
 				return {
 					content: [
 						{
 							type: "text" as const,
-							text: JSON.stringify({
-								success: true,
-								message: `Node resized to ${width}x${height}`,
-								node: result.node,
-							}),
+							text: JSON.stringify(response),
 						},
 					],
 				};

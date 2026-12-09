@@ -217,14 +217,46 @@ describe("Write Tools", () => {
 	// ========================================================================
 
 	describe("response shapes", () => {
-		it("figma_resize_node includes dimensions in success message", async () => {
+		it("figma_resize_node reports the node's actual dimensions", async () => {
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 300, height: 150 },
+			});
 			const tool = server._getTool("figma_resize_node");
 			const result = await tool.handler({ nodeId: "1:1", width: 300, height: 150 });
 			const parsed = parseResult(result);
 
 			expect(parsed.success).toBe(true);
-			expect(parsed.message).toContain("300");
-			expect(parsed.message).toContain("150");
+			expect(parsed.message).toBe("Node resized to 300x150");
+			expect(parsed.warning).toBeUndefined();
+		});
+
+		it("figma_resize_node warns when the node didn't take the requested size", async () => {
+			// What an older plugin returns for withConstraints:false on a Hug axis.
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 65, height: 38 },
+			});
+			const tool = server._getTool("figma_resize_node");
+			const result = await tool.handler({ nodeId: "1:1", width: 240, height: 38, withConstraints: false });
+			const parsed = parseResult(result);
+
+			expect(parsed.message).toBe("Node resized to 65x38");
+			expect(parsed.warning).toContain("Requested 240x38, but the node is 65x38");
+		});
+
+		it("figma_resize_node passes through sizingChanged", async () => {
+			const sizingChanged = [{ axis: "width", from: "HUG", to: "FIXED" }];
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 240, height: 38 },
+				sizingChanged,
+			});
+			const tool = server._getTool("figma_resize_node");
+			const result = await tool.handler({ nodeId: "1:1", width: 240, height: 38, allowSizingChange: true });
+			const parsed = parseResult(result);
+
+			expect(parsed.sizingChanged).toEqual(sizingChanged);
 		});
 
 		it("figma_move_node includes coordinates in success message", async () => {
@@ -279,9 +311,16 @@ describe("Write Tools", () => {
 
 		it("figma_resize_node passes withConstraints default", async () => {
 			const tool = server._getTool("figma_resize_node");
-			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true });
+			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true, allowSizingChange: false });
 
-			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true);
+			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true, false);
+		});
+
+		it("figma_resize_node forwards allowSizingChange", async () => {
+			const tool = server._getTool("figma_resize_node");
+			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true, allowSizingChange: true });
+
+			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true, true);
 		});
 
 		it("figma_set_fills passes fill array to connector", async () => {
