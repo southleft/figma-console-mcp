@@ -5,11 +5,51 @@ All notable changes to Figma Console MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.5.2] - 2026-12-09
+
+Bug fixes only. No tools were added or removed. **Re-import the Desktop Bridge plugin after updating** (Plugins → Development → Import plugin from manifest): several fixes are in the plugin, and the plugin window shows "update available" until you do.
 
 ### Fixed
 
-- **`figma_resize_node` no longer silently breaks Hug and Fill** ([#200](https://github.com/southleft/figma-console-mcp/issues/200)). In auto layout, resizing an axis set to Hug or Fill switched it to Fixed with the default `withConstraints: true`, so a button stopped growing with its label and an input stopped stretching with its card. With `withConstraints: false` it kept the sizing but ignored the new size, while the message still said "Node resized to WxH". Both now refuse, change nothing, and say which axis is Hug or Fill. `allowSizingChange: true` switches it to Fixed on purpose and reports the switch in `sizingChanged`. An axis whose size doesn't change (within 0.01px) is left exactly as it is. The message now reports the node's actual size, with a `warning` when it differs from the request. Needs a plugin re-import.
+**Variables and tokens**
+
+- **`figma_get_variables` reads the file live.** A read that missed the server's cache used to return the snapshot the plugin took when it opened, so a variable created or edited afterwards was missing or old. The snapshot is now only the fallback.
+- **`resolveAliases` resolves in the mode being asked for.** Alias targets were read in their collection's default mode, so the "Dark" entry of a variable could carry its target's "Light" value. With `verbosity: "inventory"` it returned no values at all; it does now.
+- **One answer shape from cache and from a fresh read.** An answer served from the five-minute cache dropped fields a fresh one carried (`definedInCollectionId`, `overriddenModeIds`, `extendedCollectionOverrides`).
+- **The same variable name in two collections** is no longer resolved to whichever came first without saying so. `aliasTo` names the collection when the target's name isn't unique, and a bare `{a.b.c}` reference in `figma_setup_design_tokens` still takes the first match, as documented, and now says which one it took.
+- **`figma_export_tokens`**: an alias chain that leaves a collection and comes back keeps the mode it left in (composed colors and library values written in place were read in the default mode).
+- **`figma_get_design_system_summary`** lists every component rather than 15 categories, counts typography tokens, names the modes of multi-mode collections, and no longer counts every non-typography number (rotation angles, multipliers) as spacing. A number whose value is an alias is its resolved value, not 0. `figma_get_token_values` says what a `null` value means.
+
+**Components, resolve and audit**
+
+- **`figma_get_component_details`** returns the component's properties and slots (the plugin sent them; the server dropped them), and for a component set it points to a variant's key to place, not the set's, which can't be placed.
+- **`figma_get_component_for_development_deep`** returns `mainComponent` on instances. The plugin read a synchronous getter that throws under `documentAccess: dynamic-page`, inside a try/catch, so the field was silently missing. Four more calls of the same kind are fixed.
+- **`figma_resolve_components`** matches plain-language needs the library covers ("text area field", "caption", "statistic") instead of returning `ask-user` or a gap, no longer reports slot content as a missing part, proposes a gap note only where the audit would accept one, and gives one instruction per item when `askUser` is false.
+- **`figma_audit_adherence`** looks inside placed instances, so components swapped into slots are counted and checked. `style-override` fires only for layers that were really restyled, and names them. "Looks hand-built" warns only when the library has that component.
+- **`figma_lint_design`** stops several false positives (instances named after their component, frames with "/" in the name) and says what and where each finding is.
+- **Library names can't break a script.** Figma's sandbox refuses a script whose text looks like an import or eval call, even inside a string, so a component named "Import (CSV)" would have stopped every audit of that file.
+
+**Creating and editing**
+
+- **`figma_resize_node` no longer silently breaks Hug and Fill** ([#200](https://github.com/southleft/figma-console-mcp/issues/200), [#201](https://github.com/southleft/figma-console-mcp/pull/201), thanks @cris-achiardi). In auto layout, resizing an axis set to Hug or Fill switched it to Fixed with the default `withConstraints: true`, and with `withConstraints: false` kept the sizing but ignored the new size while the message still said "Node resized to WxH". Both now refuse, change nothing, and say which axis is Hug or Fill. `allowSizingChange: true` switches it to Fixed on purpose and reports the switch in `sizingChanged`. An axis whose size doesn't change (within 0.01px) is left as it is. The message reports the node's actual size, with a `warning` when it differs from the request.
+- **New nodes can be given a parent.** The Plugin API creates every node on the page open in Figma, which may not be the page you're working on. `figma_execute`, `figma_instantiate_component` and `figma_clone_node` take `parentId` and say where the nodes landed.
+- **Text inside instances.** The tool descriptions and the generate-with-design-system skill said edits to text inside an instance fail silently. They work once the font is loaded, and the guidance says so.
+- **`figma_capture_screenshot`**: a capture that was scaled down to the 1568 px cap says how to get more detail, and a page capture returns its bounds.
+
+**Server, ports and plugin files**
+
+- **Two servers can no longer share a port number.** The bridge claimed its port on one loopback address, and a second server could take the same number on the other; the plugin reached only one of them. A server now claims both.
+- **One port-file folder for every server** (`~/.figma-console-mcp/ports/`). Port files followed each process's `TMPDIR`, so servers started by different clients couldn't see each other, and a server could remove another's file. A server now removes only its own.
+- **`figma_get_status` and `figma_diagnose` say which server process answered** (version, pid, start time, and which build it runs), and `figma_diagnose` reports the version the process loaded, not the one on disk.
+- **The shared plugin folder** (`~/.figma-console-mcp/plugin`) is written only when its files differ, and status says when the folder holds another build's plugin.
+
+**File data**
+
+- **`figma_get_file_data` with `enrich: true` computes its statistics** ([#199](https://github.com/southleft/figma-console-mcp/pull/199)). `average_token_coverage` and `total_hardcoded_values` were a constant 0. They are now worked out from the components in the fetched document, with `components_analyzed` saying how many that was. When the fetched depth holds no components, coverage is `null` instead of a misleading 0.
+
+### Security
+
+- **`ws` 8.23.2 and `cross-spawn` 7.1.2** ([#202](https://github.com/southleft/figma-console-mcp/issues/202), thanks @s-klein). `ws` 8.21.0 was affected by GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong replies) and `cross-spawn` 7.0.6 by command-injection advisories that apply on Windows. `npm audit --omit=dev` reports 0 vulnerabilities.
 
 
 ## [2.5.1] - 2026-11-30
@@ -2038,6 +2078,7 @@ Connection health protocol — agents no longer need custom health-check logic t
 - Real-time Figma Desktop Bridge plugin
 - Support for both local (stdio) and Cloudflare Workers deployment
 
+[2.5.2]: https://github.com/southleft/figma-console-mcp/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/southleft/figma-console-mcp/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/southleft/figma-console-mcp/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/southleft/figma-console-mcp/compare/v2.4.0...v2.4.1
