@@ -486,6 +486,15 @@ export class FigmaWebSocketServer extends EventEmitter {
     this._loopbackFallback = null;
     const host = this.options.host;
     if (host && host !== 'localhost') {
+      // A loopback address given by name claims only that address. If another
+      // server already answers on the other loopback address with this number
+      // (a server from before 2.5.2 holds ::1 only), the plugin, which dials
+      // `localhost`, would reach that one and never this one: treat the number
+      // as taken so the caller moves to the next port.
+      const sibling = host === '127.0.0.1' ? '::1' : host === '::1' ? '127.0.0.1' : null;
+      if (sibling && this.options.port !== 0 && (await canConnect(sibling, this.options.port, 500))) {
+        throw Object.assign(new Error(`Port ${this.options.port} is in use on ${sibling} by another server`), { code: 'EADDRINUSE' });
+      }
       this.httpServers = [await this.listenOn(host, this.options.port)];
       this._acceptingUpgrades = true;
       return;

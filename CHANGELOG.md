@@ -38,7 +38,7 @@ Bug fixes only. No tools were added or removed. **Re-import the Desktop Bridge p
 
 **Server, ports and plugin files**
 
-- **Two servers can no longer share a port number.** The bridge claimed its port on one loopback address, and a second server could take the same number on the other; the plugin reached only one of them. A server now claims both.
+- **Two servers can no longer share a port number.** The bridge claimed its port on one loopback address, and a second server could take the same number on the other; the plugin reached only one of them. A server now claims both. A server started with `FIGMA_WS_HOST=127.0.0.1` (or `::1`) skips a number that another server already holds on the other address.
 - **One port-file folder for every server** (`~/.figma-console-mcp/ports/`). Port files followed each process's `TMPDIR`, so servers started by different clients couldn't see each other, and a server could remove another's file. A server now removes only its own.
 - **`figma_get_status` and `figma_diagnose` say which server process answered** (version, pid, start time, and which build it runs), and `figma_diagnose` reports the version the process loaded, not the one on disk.
 - **The shared plugin folder** (`~/.figma-console-mcp/plugin`) is written only when its files differ, and status says when the folder holds another build's plugin.

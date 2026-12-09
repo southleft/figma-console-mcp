@@ -412,3 +412,22 @@ describe('before the port is fully claimed', () => {
     expect((await health(V4, port)).status).toBe('ok');
   });
 });
+
+describe("an explicit loopback host next to a server on the other loopback address", () => {
+	it("treats the number as taken when another server answers on the other address", async () => {
+		const { createServer } = await import("net");
+		const other = createServer();
+		const port: number = await new Promise((resolve, reject) => {
+			other.once("error", reject);
+			other.listen(0, "::1", () => resolve((other.address() as any).port));
+		}).catch(() => 0 as number);
+		if (!port) return; // no IPv6 loopback on this machine
+		const server = new FigmaWebSocketServer({ port, host: "127.0.0.1" });
+		try {
+			await expect(server.start()).rejects.toMatchObject({ code: "EADDRINUSE" });
+		} finally {
+			await server.stop().catch(() => {});
+			await new Promise((r) => other.close(() => r(null)));
+		}
+	});
+});
