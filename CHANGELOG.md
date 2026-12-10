@@ -50,6 +50,7 @@ Bug fixes only. No tools were added or removed. **Re-import the Desktop Bridge p
 ### Security
 
 - **`ws` 8.23.2 and `cross-spawn` 7.1.2** ([#202](https://github.com/southleft/figma-console-mcp/issues/202), thanks @s-klein). `ws` 8.21.0 was affected by GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong replies) and `cross-spawn` 7.0.6 by command-injection advisories that apply on Windows. `npm audit --omit=dev` reports 0 vulnerabilities.
+- **Cloud Mode `figma_navigate` only opens Figma URLs.** It passed any URL to the hosted browser; it now refuses anything that is not `https://figma.com` or `https://www.figma.com`. Reported privately.
 
 
 ## [2.5.1] - 2026-11-30

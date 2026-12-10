@@ -7,6 +7,28 @@ import puppeteer, { type Browser, type Page } from '@cloudflare/puppeteer';
 import { createChildLogger } from './core/logger.js';
 import type { BrowserConfig } from './core/types/index.js';
 
+/** Hosts the Browser Rendering session may be pointed at. */
+const FIGMA_HOSTS = new Set(['figma.com', 'www.figma.com']);
+
+/**
+ * Refuse anything that is not an https figma.com URL. The cloud browser runs on
+ * our infrastructure, so it must not be usable as a general-purpose fetcher.
+ * Returns the normalized URL.
+ */
+export function assertFigmaUrl(raw: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		throw new Error('figma_navigate needs a full Figma URL, e.g. https://www.figma.com/design/<fileKey>/...');
+	}
+	const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+	if (parsed.protocol !== 'https:' || !FIGMA_HOSTS.has(host) || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) {
+		throw new Error('figma_navigate only opens https://www.figma.com URLs.');
+	}
+	return parsed.toString();
+}
+
 /**
  * Result of a navigateToFigma call indicating what action was taken.
  * Inlined from the deleted browser/base.ts (Phase 3 CDP cleanup) — only
@@ -109,7 +131,7 @@ export class BrowserManager {
 		const page = await this.getPage();
 
 		// Default to Figma homepage if no URL provided
-		const url = figmaUrl || 'https://www.figma.com';
+		const url = assertFigmaUrl(figmaUrl || 'https://www.figma.com');
 
 		logger.info({ url }, 'Navigating to Figma');
 
