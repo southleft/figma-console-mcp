@@ -1,10 +1,10 @@
 /**
- * The bridge binds `localhost`, which Node can resolve to the IPv6 loopback
- * only. When ::1 doesn't accept connections on a machine, the server must
- * re-bind on 127.0.0.1 instead of sitting unreachable.
+ * The bridge used to bind `localhost`, which Node can resolve to the IPv6
+ * loopback only. When ::1 doesn't accept connections on a machine, the server
+ * must still be reachable on 127.0.0.1 instead of sitting unreachable, and say
+ * so. (It now binds both addresses: see websocket-loopback-claim.test.ts.)
  */
 import { createServer, type Server } from 'net';
-import { lookup } from 'dns/promises';
 import { FigmaWebSocketServer, canConnect } from '../src/core/websocket-server';
 
 const realProbe = FigmaWebSocketServer.loopbackProbe;
@@ -17,10 +17,13 @@ afterEach(async () => {
   for (const b of blockers.splice(0)) await new Promise((r) => b.close(() => r(null)));
 });
 
-/** Whether `localhost` binds to ::1 here (macOS usually; many Linux CI boxes don't). */
-async function localhostIsIPv6(): Promise<boolean> {
-  const first = await lookup('localhost');
-  return first.family === 6;
+/** Whether this machine has an IPv6 loopback to fall back from (many Linux CI boxes don't). */
+function localhostIsIPv6(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createServer();
+    s.once('error', () => resolve(false));
+    s.listen(0, '::1', () => s.close(() => resolve(true)));
+  });
 }
 
 function freePort(): Promise<number> {
@@ -45,7 +48,7 @@ describe('canConnect', () => {
 });
 
 describe('loopback fallback', () => {
-  it('re-binds on 127.0.0.1 when ::1 is unreachable', async () => {
+  it('is reached on 127.0.0.1 when ::1 is unreachable', async () => {
     if (!(await localhostIsIPv6())) return; // nothing to fall back from on this host
     FigmaWebSocketServer.loopbackProbe = async () => false;
     const port = await freePort();
@@ -63,7 +66,7 @@ describe('loopback fallback', () => {
     const server = new FigmaWebSocketServer({ port: await freePort() });
     servers.push(server);
     await server.start();
-    expect(server.address()?.address).toBe('::1');
+    expect(server.addresses().map((a) => a.address)).toEqual(['127.0.0.1', '::1']);
     expect(server.loopbackFallback).toBeNull();
   });
 

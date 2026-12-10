@@ -21,14 +21,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { fileURLToPath } from "url";
 import { dirname, resolve, join } from "path";
-import {
-	realpathSync,
-	existsSync,
-	readFileSync,
-	mkdirSync,
-	copyFileSync,
-	writeFileSync,
-} from "fs";
+import { realpathSync, existsSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { getConfig } from "./core/config.js";
 import { createChildLogger } from "./core/logger.js";
@@ -58,7 +51,6 @@ import { registerMultiFileTools } from "./core/multi-file-tools.js";
 import { registerDesignSystemExtractionTools } from "./core/design-system-extraction-tools.js";
 import { registerTokensTools } from "./core/tokens-tools.js";
 import { withToolIdentity } from "./core/identity.js";
-import { PACKAGE_ROOT } from "./core/resolve-package-root.js";
 import type { IFigmaConnector } from "./core/figma-connector.js";
 import {
 	FigmaWebSocketServer,
@@ -123,8 +115,9 @@ import { appsMode, listAppToolsOnlyForAppClients } from "./core/mcp-apps.js";
 import { libraryReader } from "./core/tokens/library-variables.js";
 import { type AppDataDeps, createDesignSystemAuditDataFetcher, createTokenBrowserDataFetcher } from "./apps/shared/data.js";
 import { LOCAL_TASK_TOOLS, defaultTaskStore, enableTasksForTools } from "./core/tasks.js";
-import { registerAdherenceTools } from "./core/adherence-tools.js";
-import { pickDefaultVariant } from "./core/adherence/matching.js";
+import { manifestCatalog, registerAdherenceTools } from "./core/adherence-tools.js";
+import { serverIdentity } from "./core/server-identity.js";
+import { describePluginCopyDrift, pluginCopyDrift, syncPluginCopy } from "./core/plugin-copy.js";
 import { registerTokenBindingTools } from "./core/token-binding-tools.js";
 
 const logger = createChildLogger({ component: "local-server" });
@@ -139,35 +132,30 @@ const IdentifiedMcpServer = withToolIdentity(McpServer, { onToolCall: noteToolCa
 /**
  * Copy plugin files to a stable directory (~/.figma-console-mcp/plugin/).
  * This gives users a permanent, predictable path to import from instead of
- * the volatile npx cache path that changes between updates.
+ * the volatile npx cache path that changes between updates. Files that are
+ * already there are not written again (see plugin-copy.ts).
  *
  * Returns the stable manifest path, or null if copy failed.
  */
 function setupStablePluginDir(sourcePluginDir: string): string | null {
 	try {
 		const stableDir = join(homedir(), ".figma-console-mcp", "plugin");
-		mkdirSync(stableDir, { recursive: true });
-
-		const filesToCopy = ["manifest.json", "code.js", "ui.html"];
-		for (const file of filesToCopy) {
-			const src = join(sourcePluginDir, file);
-			const dest = join(stableDir, file);
-			if (existsSync(src)) {
-				copyFileSync(src, dest);
-			}
-		}
-
-		// Write a version marker so we can detect stale copies
+		let version: string | undefined;
 		try {
-			const pkg = JSON.parse(
+			version = JSON.parse(
 				readFileSync(join(sourcePluginDir, "..", "package.json"), "utf-8"),
-			);
-			writeFileSync(join(stableDir, ".version"), pkg.version, "utf-8");
+			).version;
 		} catch {
 			// Non-critical — version marker is for diagnostics only
 		}
 
-		logger.info({ stableDir }, "Plugin files copied to stable directory");
+		const written = syncPluginCopy(sourcePluginDir, stableDir, version);
+		if (written.length > 0) {
+			logger.info(
+				{ stableDir, written },
+				"Plugin files copied to stable directory",
+			);
+		}
 		return join(stableDir, "manifest.json");
 	} catch (error) {
 		logger.warn(
@@ -280,6 +268,7 @@ After creating or modifying ANY visual design elements:
 ### PAGE CREATION
 - Before creating a page, check if it already exists to avoid duplicates
 - Use: await figma.loadAllPagesAsync(); const existing = figma.root.children.find(p => p.name === 'PageName');
+- New nodes land on the page open in Figma (figma.currentPage), not necessarily yours. Pass parentId to figma_execute, figma_instantiate_component or figma_clone_node to place them.
 
 ### COMMON DESIGN ISSUES TO CHECK
 - Elements using "hug contents" instead of "fill container" (causes lopsided layouts)
@@ -533,8 +522,34 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		}
 	}
 
+	/** This process, for figma_get_status and figma_diagnose. */
+	private identity() {
+		return serverIdentity(
+			getServerVersion(),
+			this.wsServer?.isStarted() ? this.wsServer.addresses() : [],
+		);
+	}
+
 	/** Stable plugin directory path (set during startup) */
 	private stablePluginPath: string | null = null;
+	/** The plugin files this build ships (set during startup) */
+	private bundledPluginDir: string | null = null;
+
+	/**
+	 * Set when the shared plugin folder holds another build's files: another
+	 * server wrote it after this one started (see plugin-copy.ts).
+	 */
+	private pluginPathWarning(): string | undefined {
+		if (!this.bundledPluginDir || !this.stablePluginPath) return undefined;
+		try {
+			return describePluginCopyDrift(
+				pluginCopyDrift(this.bundledPluginDir, dirname(this.stablePluginPath)),
+				join(this.bundledPluginDir, "manifest.json"),
+			);
+		} catch {
+			return undefined;
+		}
+	}
 
 	/**
 	 * Resolve the path to the Desktop Bridge plugin manifest.
@@ -786,6 +801,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 										scale: result.image.scale,
 										format,
 										byteLength: result.image.byteLength,
+										// Why the scale is lower than asked, and how to get detail
+										...(result.image.formatAdvice
+											? { formatAdvice: result.image.formatAdvice }
+											: {}),
 										source: "desktop_bridge",
 										note: "Screenshot captured via the Desktop Bridge plugin (current runtime state, no REST token required). The image is included below for visual analysis.",
 									}),
@@ -1449,6 +1468,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								type: "text",
 								text: JSON.stringify({
 									mode: "local",
+									// Which process and build is answering: several servers run on one machine.
+									server: this.identity(),
 									currentFileName:
 										currentFileName ||
 										"(unable to retrieve - Desktop Bridge may need to be opened)",
@@ -1483,7 +1504,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											preferredPort: String(this.wsPreferredPort),
 											...(this.wsServer?.loopbackFallback
 												? {
-														loopbackFallback: `IPv6 loopback (::1) wasn't accepting connections, so the bridge listens on ${this.wsServer.loopbackFallback}. On a Mac this usually means it has run out of local ports (closed connections stuck after a long uptime); restarting the Mac fixes it.`,
+														loopbackFallback: `IPv6 loopback (::1) wasn't accepting connections when this server started, so the bridge is reached on ${this.wsServer.loopbackFallback}. On a Mac this usually means it has run out of local ports (closed connections stuck after a long uptime); restarting the Mac fixes it.`,
 													}
 												: {}),
 											portFallbackUsed:
@@ -1600,6 +1621,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 												: "All tools are ready to use.",
 									},
 									pluginPath: this.getPluginPath() || undefined,
+									pluginPathWarning: this.pluginPathWarning(),
 									consoleMonitor: null,
 									initialized: setupValid,
 									timestamp: Date.now(),
@@ -1852,7 +1874,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								`var ids = [${nodeIds}];
 								var results = [];
 								for (var i = 0; i < ids.length; i++) {
-									var node = figma.getNodeById(ids[i]);
+									var node = await figma.getNodeByIdAsync(ids[i]);
 									if (!node) continue;
 									var info = { id: node.id, name: node.name, type: node.type };
 									if ('fills' in node) info.fills = node.fills;
@@ -1873,6 +1895,8 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 							);
 							if (details.success && details.result) {
 								result.details = details.result;
+							} else if (details && details.success === false) {
+								result.detailsError = `Could not fetch detailed properties: ${details.error ?? "unknown error"}`;
 							}
 						} catch (err) {
 							result.detailsError = "Could not fetch detailed properties";
@@ -2094,8 +2118,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			const {
 				DesignSystemManifestCache,
 				createEmptyManifest,
-				makeFigmaColorResolver,
 				unwrapBridgeVariables,
+				addVariablesToManifest,
+				loadStyleTokens,
+				finalizeManifestSummary,
+				addComponentsToManifest,
 			} = await import("./core/design-system-manifest.js");
 
 			const cache = DesignSystemManifestCache.getInstance();
@@ -2121,48 +2148,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 			// Get variables (tokens)
 			try {
-				const variablesData = unwrapBridgeVariables(await connector.getVariables(fileKey));
-				if (variablesData) {
-					for (const collection of variablesData.variableCollections || []) {
-						manifest.collections.push({
-							id: collection.id,
-							name: collection.name,
-							modes: collection.modes.map((m: any) => ({
-								modeId: m.modeId,
-								name: m.name,
-							})),
-							defaultModeId: collection.defaultModeId,
-						});
-					}
-					const colorHex = makeFigmaColorResolver(
-						variablesData.variables || [],
-						manifest.collections,
-					);
-					for (const variable of variablesData.variables || []) {
-						const tokenName = variable.name;
-						const defaultModeId = manifest.collections.find(
-							(c: any) => c.id === variable.variableCollectionId,
-						)?.defaultModeId;
-						const defaultValue = defaultModeId
-							? variable.valuesByMode?.[defaultModeId]
-							: undefined;
-
-						if (variable.resolvedType === "COLOR") {
-							manifest.tokens.colors[tokenName] = {
-								name: tokenName,
-								value: colorHex(defaultValue),
-								variableId: variable.id,
-								scopes: variable.scopes,
-							};
-						} else if (variable.resolvedType === "FLOAT") {
-							manifest.tokens.spacing[tokenName] = {
-								name: tokenName,
-								value: typeof defaultValue === "number" ? defaultValue : 0,
-								variableId: variable.id,
-							};
-						}
-					}
-				}
+				addVariablesToManifest(manifest, unwrapBridgeVariables(await connector.getVariables(fileKey)));
 			} catch (error) {
 				logger.warn({ error }, "Could not fetch variables during auto-load");
 			}
@@ -2181,34 +2167,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						components: componentsResult.data.components || [],
 						componentSets: componentsResult.data.componentSets || [],
 					};
-					for (const comp of rawComponents.components) {
-						manifest.components[comp.key || comp.nodeId] = {
-							key: comp.key,
-							nodeId: comp.nodeId,
-							name: comp.name,
-							description: comp.description || undefined,
-							defaultSize: { width: comp.width, height: comp.height },
-						};
-					}
-					for (const compSet of rawComponents.componentSets) {
-						manifest.componentSets[compSet.key || compSet.nodeId] = {
-							key: compSet.key,
-							nodeId: compSet.nodeId,
-							name: compSet.name,
-							description: compSet.description || undefined,
-							variants:
-								compSet.variants?.map((v: any) => ({
-									key: v.key,
-									nodeId: v.nodeId,
-									name: v.name,
-								})) || [],
-							variantAxes:
-								compSet.variantAxes?.map((a: any) => ({
-									name: a.name,
-									values: a.values,
-								})) || [],
-						};
-					}
+					addComponentsToManifest(manifest, rawComponents);
 				} else {
 					componentsFetchError =
 						componentsResult?.error || "getLocalComponents returned no data";
@@ -2219,21 +2178,14 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				logger.warn({ error }, "Could not fetch components during auto-load");
 			}
 
+			// Text and effect styles (typography and effect tokens)
+			const stylesError = await loadStyleTokens(connector, manifest);
+			if (stylesError) {
+				logger.warn({ error: stylesError }, "Could not fetch styles during auto-load");
+			}
+
 			// Update summary
-			manifest.summary = {
-				totalTokens:
-					Object.keys(manifest.tokens.colors).length +
-					Object.keys(manifest.tokens.spacing).length,
-				totalComponents: Object.keys(manifest.components).length,
-				totalComponentSets: Object.keys(manifest.componentSets).length,
-				colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
-				spacingScale: Object.values(manifest.tokens.spacing)
-					.map((s: any) => s.value)
-					.sort((a: number, b: number) => a - b)
-					.slice(0, 10),
-				typographyScale: [],
-				componentCategories: [],
-			};
+			finalizeManifestSummary(manifest);
 
 			// Cache the result — but never cache a manifest built from a FAILED
 			// components fetch: serving an empty manifest as "cached" for the full
@@ -2269,7 +2221,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_design_system_summary",
 			{
 				description:
-					"Get a compact overview of the design system. Returns categories, component counts, and token collection names WITHOUT full details. Use this first to understand what's available, then use figma_search_components to find specific components. This tool is optimized for minimal token usage.",
+					"Get a compact overview of the design system: every component by name (large folders collapsed to a count), categories, and token counts (colors, spacing, typography from text styles and type variables, effects) with collection names, WITHOUT full details. Use this first to understand what's available, then use figma_search_components to find specific components. This tool is optimized for minimal token usage.",
 				inputSchema: z.object({
 					forceRefresh: z
 						.boolean()
@@ -2285,10 +2237,12 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 					const {
 						DesignSystemManifestCache,
 						createEmptyManifest,
-						makeFigmaColorResolver,
 						unwrapBridgeVariables,
-						getCategories,
-						getTokenSummary,
+						addVariablesToManifest,
+						loadStyleTokens,
+						finalizeManifestSummary,
+						buildDesignSystemSummary,
+						addComponentsToManifest,
 					} = await import("./core/design-system-manifest.js");
 
 					const cache = DesignSystemManifestCache.getInstance();
@@ -2319,8 +2273,6 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 					let cacheEntry = cache.get(fileKey);
 					if (cacheEntry && !forceRefresh) {
-						const categories = getCategories(cacheEntry.manifest);
-						const tokenSummary = getTokenSummary(cacheEntry.manifest);
 						return {
 							content: [
 								{
@@ -2332,8 +2284,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											(Date.now() - cacheEntry.timestamp) / 1000,
 										),
 										fileKey,
-										categories: categories.slice(0, 15),
-										tokens: tokenSummary,
+										...buildDesignSystemSummary(cacheEntry.manifest),
 										totals: {
 											components: cacheEntry.manifest.summary.totalComponents,
 											componentSets:
@@ -2356,49 +2307,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 
 					// Get variables (tokens)
 					try {
-						const variablesData = unwrapBridgeVariables(await connector.getVariables(fileKey));
-						if (variablesData) {
-							for (const collection of variablesData.variableCollections ||
-								[]) {
-								manifest.collections.push({
-									id: collection.id,
-									name: collection.name,
-									modes: collection.modes.map((m: any) => ({
-										modeId: m.modeId,
-										name: m.name,
-									})),
-									defaultModeId: collection.defaultModeId,
-								});
-							}
-							const colorHex = makeFigmaColorResolver(
-								variablesData.variables || [],
-								manifest.collections,
-							);
-							for (const variable of variablesData.variables || []) {
-								const tokenName = variable.name;
-								const defaultModeId = manifest.collections.find(
-									(c) => c.id === variable.variableCollectionId,
-								)?.defaultModeId;
-								const defaultValue = defaultModeId
-									? variable.valuesByMode?.[defaultModeId]
-									: undefined;
-
-								if (variable.resolvedType === "COLOR") {
-									manifest.tokens.colors[tokenName] = {
-										name: tokenName,
-										value: colorHex(defaultValue),
-										variableId: variable.id,
-										scopes: variable.scopes,
-									};
-								} else if (variable.resolvedType === "FLOAT") {
-									manifest.tokens.spacing[tokenName] = {
-										name: tokenName,
-										value: typeof defaultValue === "number" ? defaultValue : 0,
-										variableId: variable.id,
-									};
-								}
-							}
-						}
+						addVariablesToManifest(manifest, unwrapBridgeVariables(await connector.getVariables(fileKey)));
 					} catch (error) {
 						logger.warn({ error }, "Could not fetch variables");
 					}
@@ -2417,34 +2326,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 								components: componentsResult.data.components || [],
 								componentSets: componentsResult.data.componentSets || [],
 							};
-							for (const comp of rawComponents.components) {
-								manifest.components[comp.key || comp.nodeId] = {
-									key: comp.key,
-									nodeId: comp.nodeId,
-									name: comp.name,
-									description: comp.description || undefined,
-									defaultSize: { width: comp.width, height: comp.height },
-								};
-							}
-							for (const compSet of rawComponents.componentSets) {
-								manifest.componentSets[compSet.key || compSet.nodeId] = {
-									key: compSet.key,
-									nodeId: compSet.nodeId,
-									name: compSet.name,
-									description: compSet.description || undefined,
-									variants:
-										compSet.variants?.map((v: any) => ({
-											key: v.key,
-											nodeId: v.nodeId,
-											name: v.name,
-										})) || [],
-									variantAxes:
-										compSet.variantAxes?.map((a: any) => ({
-											name: a.name,
-											values: a.values,
-										})) || [],
-								};
-							}
+							addComponentsToManifest(manifest, rawComponents);
 						} else {
 							componentsFetchError =
 								componentsResult?.error ||
@@ -2456,21 +2338,14 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						logger.warn({ error }, "Could not fetch components");
 					}
 
+					// Text and effect styles (typography and effect tokens)
+					const stylesError = await loadStyleTokens(connector, manifest);
+					if (stylesError) {
+						logger.warn({ error: stylesError }, "Could not fetch styles");
+					}
+
 					// Update summary
-					manifest.summary = {
-						totalTokens:
-							Object.keys(manifest.tokens.colors).length +
-							Object.keys(manifest.tokens.spacing).length,
-						totalComponents: Object.keys(manifest.components).length,
-						totalComponentSets: Object.keys(manifest.componentSets).length,
-						colorPalette: Object.keys(manifest.tokens.colors).slice(0, 10),
-						spacingScale: Object.values(manifest.tokens.spacing)
-							.map((s) => s.value)
-							.sort((a, b) => a - b)
-							.slice(0, 10),
-						typographyScale: [],
-						componentCategories: [],
-					};
+					finalizeManifestSummary(manifest);
 
 					// Cache the result — never cache a manifest built from a failed
 					// components fetch (would serve empty results for the full TTL).
@@ -2478,8 +2353,18 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						cache.set(fileKey, manifest, rawComponents);
 					}
 
-					const categories = getCategories(manifest);
-					const tokenSummary = getTokenSummary(manifest);
+					const warnings = [
+						...(componentsFetchError
+							? [
+									`Components fetch failed (${componentsFetchError}) — component data is incomplete and was NOT cached. Check the Desktop Bridge plugin and retry.`,
+								]
+							: []),
+						...(stylesError
+							? [
+									`Text and effect styles could not be read (${stylesError}), so typography and effects counts leave them out.`,
+								]
+							: []),
+					];
 
 					return {
 						content: [
@@ -2492,8 +2377,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									success: !componentsFetchError,
 									cached: false,
 									fileKey,
-									categories: categories.slice(0, 15),
-									tokens: tokenSummary,
+									...buildDesignSystemSummary(manifest),
 									totals: {
 										components: componentsFetchError
 											? null
@@ -2503,11 +2387,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 											: manifest.summary.totalComponentSets,
 										tokens: manifest.summary.totalTokens,
 									},
-									warnings: componentsFetchError
-										? [
-												`Components fetch failed (${componentsFetchError}) — component data is incomplete and was NOT cached. Check the Desktop Bridge plugin and retry.`,
-											]
-										: undefined,
+									warnings: warnings.length ? warnings : undefined,
 									...specsFor(this.specsByFile.get(fileKey)),
 									hint: "Use figma_search_components to find specific components by name or category.",
 								}),
@@ -2829,7 +2709,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_component_details",
 			{
 				description:
-					"Get full details for a specific component including all variants, properties, and keys needed for instantiation. Use the component key or name from figma_search_components.",
+					"Details of a component in the open file, by key or name: variants with keys, variant axes, properties (BOOLEAN, TEXT, INSTANCE_SWAP, SLOT) and slots. For its layers use figma_get_component_for_development_deep.",
 				inputSchema: z.object({
 					componentKey: z
 						.string()
@@ -2874,40 +2754,11 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						};
 					}
 
-					// Search for the component
-					let component: any = null;
-					let isComponentSet = false;
-
-					// Check component sets first (they have variants).
-					// Maps are keyed by component key; match names via the entry's
-					// own name field, not the map key.
-					for (const compSet of Object.values(
-						cacheEntry.manifest.componentSets,
-					) as any[]) {
-						if (
-							(componentKey && compSet.key === componentKey) ||
-							(componentName && compSet.name === componentName)
-						) {
-							component = compSet;
-							isComponentSet = true;
-							break;
-						}
-					}
-
-					// Check standalone components
-					if (!component) {
-						for (const comp of Object.values(
-							cacheEntry.manifest.components,
-						) as any[]) {
-							if (
-								(componentKey && comp.key === componentKey) ||
-								(componentName && comp.name === componentName)
-							) {
-								component = comp;
-								break;
-							}
-						}
-					}
+					// Search for the component: by key first, then by name
+					const { componentInstantiation, findManifestComponent } = await import("./core/design-system-manifest.js");
+					const found = findManifestComponent(cacheEntry.manifest, { componentKey, componentName });
+					const component: any = found?.component ?? null;
+					const isComponentSet = found?.isComponentSet ?? false;
 
 					if (!component) {
 						return {
@@ -2932,10 +2783,15 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									success: true,
 									type: isComponentSet ? "componentSet" : "component",
 									component,
-									instantiation: {
-										key: component.key,
-										example: `Use figma_instantiate_component with componentKey: "${component.key}"`,
-									},
+									...(found?.matchedVariant ? { matchedVariant: found.matchedVariant } : {}),
+									...(found?.sameName.length
+										? {
+												sameName: found.sameName,
+												note: `${found.sameName.length + 1} components are named "${component.name}"; this is the first. Pass componentKey to pick another.`,
+											}
+										: {}),
+									// For a set: one of its variants. The set's own key cannot be placed.
+									instantiation: componentInstantiation(found!),
 								}),
 							},
 						],
@@ -2962,10 +2818,10 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			"figma_get_token_values",
 			{
 				description:
-					"Get actual values for design tokens (colors, spacing, etc). Use after figma_get_design_system_summary to get specific token values for implementation.",
+					"Get actual values for design tokens (colors, spacing, typography), in each collection's default mode. Other number variables (radius, size, border width, opacity…) come back under `numbers` with their kind when type is spacing or all. Use after figma_get_design_system_summary to get specific token values for implementation.",
 				inputSchema: z.object({
 					type: z
-						.enum(["colors", "spacing", "all"])
+						.enum(["colors", "spacing", "typography", "all"])
 						.optional()
 						.default("all")
 						.describe("Type of tokens to retrieve"),
@@ -2984,6 +2840,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 			},
 			async ({ type, filter, limit }) => {
 				try {
+					const { getTokenValues, tokenValuesHint } = await import("./core/design-system-manifest.js");
 					// Auto-load design system cache if needed
 					const { cacheEntry } = await ensureDesignSystemCache();
 					if (!cacheEntry) {
@@ -3001,43 +2858,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 						};
 					}
 
-					const tokens = cacheEntry.manifest.tokens;
-					const effectiveLimit = Math.min(limit || 50, 100);
-					const filterLower = filter?.toLowerCase();
-
-					const result: Record<string, any> = {};
-
-					if (type === "colors" || type === "all") {
-						const colors: Record<string, any> = {};
-						let count = 0;
-						for (const [name, token] of Object.entries(tokens.colors) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								colors[name] = { value: token.value, scopes: token.scopes };
-								count++;
-							}
-						}
-						result.colors = colors;
-					}
-
-					if (type === "spacing" || type === "all") {
-						const spacing: Record<string, any> = {};
-						let count = 0;
-						for (const [name, token] of Object.entries(tokens.spacing) as [
-							string,
-							any,
-						][]) {
-							if (count >= effectiveLimit) break;
-							if (!filterLower || name.toLowerCase().includes(filterLower)) {
-								spacing[name] = { value: token.value };
-								count++;
-							}
-						}
-						result.spacing = spacing;
-					}
+					const result = getTokenValues(cacheEntry.manifest, { type, filter, limit });
 
 					return {
 						content: [
@@ -3048,7 +2869,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 									type,
 									filter: filter || "(none)",
 									tokens: result,
-									hint: "Use these exact token names and values when generating designs.",
+									hint: tokenValuesHint(result),
 								}),
 							},
 						],
@@ -3507,16 +3328,12 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 		// token/OAuth error that may have been emitted by a different Figma-related MCP.
 		registerDiagnoseTool(server, {
 			mode: "local",
-			getServerVersion: () => {
-				try {
-					return JSON.parse(
-						readFileSync(join(PACKAGE_ROOT, "package.json"), "utf-8"),
-					).version;
-				} catch {
-					return "0.0.0";
-				}
-			},
+			// The version this process loaded, the one its `initialize` answer and
+			// figma_get_status give. Reading package.json again here reported whatever
+			// is on disk now, which after a pull or a release bump is another build's.
+			getServerVersion,
 			getBundledPluginVersion,
+			getServerIdentity: () => this.identity(),
 			getPluginState: () => {
 				if (!this.wsServer) return null;
 				const fileInfo = this.wsServer.getConnectedFileInfo();
@@ -3628,26 +3445,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				const { cacheEntry, warning } = await ensureDesignSystemCache();
 				const manifest = cacheEntry?.manifest;
 				if (!manifest) throw new Error(warning ?? "Design system data could not be loaded from the active file.");
-				const entries: any[] = [];
-				for (const set of Object.values<any>(manifest.componentSets ?? {})) {
-					entries.push({
-						name: set.name,
-						key: set.key,
-						nodeId: set.nodeId,
-						type: "COMPONENT_SET",
-						description: set.description,
-						variantAxes: (set.variantAxes ?? []).map((a: any) => ({ name: a.name, values: a.values ?? [] })),
-						...((): any => {
-							const dv = pickDefaultVariant<any>(set.variants ?? []);
-							return dv ? { defaultVariant: { name: dv.name, key: dv.key, nodeId: dv.nodeId } } : {};
-						})(),
-						source: "local",
-					});
-				}
-				for (const c of Object.values<any>(manifest.components ?? {})) {
-					entries.push({ name: c.name, key: c.key, nodeId: c.nodeId, type: "COMPONENT", description: c.description, source: "local" });
-				}
-				return entries;
+				return manifestCatalog(manifest);
 			},
 		});
 
@@ -3733,6 +3531,7 @@ If Design Systems Assistant MCP is not available, install it from: https://githu
 				const packageRoot = dirname(dirname(thisFile));
 				const sourcePluginDir = resolve(packageRoot, "figma-desktop-bridge");
 				if (existsSync(sourcePluginDir)) {
+					this.bundledPluginDir = sourcePluginDir;
 					this.stablePluginPath = setupStablePluginDir(sourcePluginDir);
 				}
 			} catch {

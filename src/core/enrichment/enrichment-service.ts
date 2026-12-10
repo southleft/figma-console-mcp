@@ -235,137 +235,22 @@ export class EnrichmentService {
 			// Build relationships
 			await this.relationshipMapper.buildRelationships(data);
 
-			// Extract styles used
-			if (component.styles) {
-				const stylesUsed: any[] = [];
-				for (const [prop, styleId] of Object.entries(component.styles)) {
-					const style = data.styles?.[styleId as string];
-					if (style) {
-						stylesUsed.push({
-							style_id: styleId,
-							style_name: style.name,
-							style_type: style.style_type,
-							property: prop,
-						});
-					}
-				}
+			const stylesUsed = this.collectStylesUsed(component, data);
+			if (stylesUsed) {
 				enriched.styles_used = stylesUsed;
 			}
 
-			// Extract variables used and detect hardcoded values by walking the node tree
-			const varsUsed: any[] = [];
-			const hardcodedValues: any[] = [];
-			const variables = this.extractVariablesMap(data);
-
-			// Walk node tree to find boundVariables and hardcoded values
-			const walkForTokens = (node: any, path: string = "") => {
-				if (!node) return;
-				const nodePath = path ? `${path} > ${node.name || node.id}` : (node.name || node.id);
-
-				const bv = node.boundVariables || {};
-
-				// Check fills
-				if (node.fills && Array.isArray(node.fills)) {
-					for (let i = 0; i < node.fills.length; i++) {
-						const fill = node.fills[i];
-						if (fill.type === "SOLID" && fill.visible !== false) {
-							const fillBv = bv.fills;
-							if (fillBv && (Array.isArray(fillBv) ? fillBv[i] : fillBv)) {
-								const varRef = Array.isArray(fillBv) ? fillBv[i] : fillBv;
-								if (varRef?.id) {
-									const varInfo = variables.get(varRef.id);
-									varsUsed.push({
-										variableId: varRef.id,
-										variableName: varInfo?.name || varRef.id,
-										property: "fill",
-										nodePath,
-									});
-								}
-							} else {
-								// Hardcoded fill
-								const c = fill.color;
-								if (c) {
-									hardcodedValues.push({
-										property: "fill",
-										value: `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`,
-										nodePath,
-									});
-								}
-							}
-						}
-					}
-				}
-
-				// Check strokes
-				if (node.strokes && Array.isArray(node.strokes)) {
-					for (let i = 0; i < node.strokes.length; i++) {
-						const stroke = node.strokes[i];
-						if (stroke.type === "SOLID" && stroke.visible !== false) {
-							const strokeBv = bv.strokes;
-							if (strokeBv && (Array.isArray(strokeBv) ? strokeBv[i] : strokeBv)) {
-								const varRef = Array.isArray(strokeBv) ? strokeBv[i] : strokeBv;
-								if (varRef?.id) {
-									const varInfo = variables.get(varRef.id);
-									varsUsed.push({
-										variableId: varRef.id,
-										variableName: varInfo?.name || varRef.id,
-										property: "stroke",
-										nodePath,
-									});
-								}
-							} else {
-								const c = stroke.color;
-								if (c) {
-									hardcodedValues.push({
-										property: "stroke",
-										value: `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`,
-										nodePath,
-									});
-								}
-							}
-						}
-					}
-				}
-
-				// Check spacing/sizing tokens
-				const spacingProps = ["itemSpacing", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "cornerRadius"];
-				for (const prop of spacingProps) {
-					if (node[prop] !== undefined && node[prop] !== 0) {
-						if (bv[prop]?.id) {
-							const varInfo = variables.get(bv[prop].id);
-							varsUsed.push({
-								variableId: bv[prop].id,
-								variableName: varInfo?.name || bv[prop].id,
-								property: prop,
-								nodePath,
-							});
-						} else {
-							hardcodedValues.push({
-								property: prop,
-								value: node[prop],
-								nodePath,
-							});
-						}
-					}
-				}
-
-				// Recurse into children
-				if (node.children && Array.isArray(node.children)) {
-					for (const child of node.children) {
-						walkForTokens(child, nodePath);
-					}
-				}
-			};
-
-			walkForTokens(component);
+			const { varsUsed, hardcodedValues, styledProps } = this.collectTokenUsage(
+				component,
+				this.extractVariablesMap(data),
+			);
 			enriched.variables_used = varsUsed;
 			enriched.hardcoded_values = hardcodedValues;
-
-			// Calculate token coverage
-			const totalProps = varsUsed.length + (enriched.styles_used?.length || 0) + hardcodedValues.length;
-			const tokenProps = varsUsed.length + (enriched.styles_used?.length || 0);
-			enriched.token_coverage =
-				totalProps > 0 ? Math.round((tokenProps / totalProps) * 100) : 100;
+			enriched.token_coverage = this.tokenCoverage(
+				varsUsed.length,
+				this.styleBackedCount(enriched.styles_used, styledProps),
+				hardcodedValues.length,
+			);
 
 			this.logger.info(
 				{ componentId: component.id, coverage: enriched.token_coverage },
@@ -401,12 +286,29 @@ export class EnrichmentService {
 
 			// Calculate statistics
 			const styles = Object.values(fileData.styles || {});
-			const variables = Array.from(
-				this.extractVariablesMap(fileData).values(),
-			);
+			const variablesMap = this.extractVariablesMap(fileData);
+			const variables = Array.from(variablesMap.values());
 
 			const unusedStyles = this.relationshipMapper.getUnusedStyles(styles as any[]);
 			const unusedVars = this.relationshipMapper.getUnusedVariables(variables);
+
+			// Only components inside the fetched depth can be scored; a depth-1
+			// document is pages only, so coverage is null rather than a false 0.
+			const componentNodes = this.findComponentNodes(fileData.document);
+			let coverageSum = 0;
+			let hardcodedTotal = 0;
+			for (const node of componentNodes) {
+				const { varsUsed, hardcodedValues, styledProps } = this.collectTokenUsage(
+					node,
+					variablesMap,
+				);
+				coverageSum += this.tokenCoverage(
+					varsUsed.length,
+					this.styleBackedCount(this.collectStylesUsed(node, fileData), styledProps),
+					hardcodedValues.length,
+				);
+				hardcodedTotal += hardcodedValues.length;
+			}
 
 			enriched.statistics = {
 				total_variables: variables.length,
@@ -414,8 +316,12 @@ export class EnrichmentService {
 				total_components: Object.keys(fileData.components || {}).length,
 				unused_variables: unusedVars.length,
 				unused_styles: unusedStyles.length,
-				average_token_coverage: 0, // TODO: Calculate from components
-				total_hardcoded_values: 0, // TODO: Calculate from components
+				components_analyzed: componentNodes.length,
+				average_token_coverage:
+					componentNodes.length > 0
+						? Math.round(coverageSum / componentNodes.length)
+						: null,
+				total_hardcoded_values: hardcodedTotal,
 				audit_issues_count: 0, // TODO: Calculate from audit
 			};
 
@@ -435,6 +341,184 @@ export class EnrichmentService {
 			this.logger.error({ error }, "Failed to enrich file data");
 			return fileData;
 		}
+	}
+
+	/**
+	 * Resolve a node's own style references against the file's style map
+	 */
+	private collectStylesUsed(node: any, data: any): any[] | undefined {
+		if (!node.styles) return undefined;
+		const stylesUsed: any[] = [];
+		for (const [prop, styleId] of Object.entries(node.styles)) {
+			const style = data.styles?.[styleId as string];
+			if (style) {
+				stylesUsed.push({
+					style_id: styleId,
+					style_name: style.name,
+					style_type: style.style_type,
+					property: prop,
+				});
+			}
+		}
+		return stylesUsed;
+	}
+
+	/**
+	 * Walk a node tree for variable-bound vs hardcoded fills, strokes and spacing
+	 */
+	private collectTokenUsage(
+		root: any,
+		variables: Map<string, any>,
+	): { varsUsed: any[]; hardcodedValues: any[]; styledProps: number } {
+		const varsUsed: any[] = [];
+		const hardcodedValues: any[] = [];
+		// Fills and strokes that use a color style, on any layer: tokenised, not hardcoded.
+		let styledProps = 0;
+
+		const walkForTokens = (node: any, path: string = "") => {
+			if (!node) return;
+			const nodePath = path ? `${path} > ${node.name || node.id}` : (node.name || node.id);
+
+			const bv = node.boundVariables || {};
+			const nodeStyles = node.styles || {};
+			const fillStyled = Boolean(nodeStyles.fill || nodeStyles.fills);
+			const strokeStyled = Boolean(nodeStyles.stroke || nodeStyles.strokes);
+
+			// Check fills
+			if (fillStyled) {
+				styledProps++;
+			} else if (node.fills && Array.isArray(node.fills)) {
+				for (let i = 0; i < node.fills.length; i++) {
+					const fill = node.fills[i];
+					if (fill.type === "SOLID" && fill.visible !== false) {
+						const fillBv = bv.fills;
+						if (fillBv && (Array.isArray(fillBv) ? fillBv[i] : fillBv)) {
+							const varRef = Array.isArray(fillBv) ? fillBv[i] : fillBv;
+							if (varRef?.id) {
+								const varInfo = variables.get(varRef.id);
+								varsUsed.push({
+									variableId: varRef.id,
+									variableName: varInfo?.name || varRef.id,
+									property: "fill",
+									nodePath,
+								});
+							}
+						} else {
+							// Hardcoded fill
+							const c = fill.color;
+							if (c) {
+								hardcodedValues.push({
+									property: "fill",
+									value: `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`,
+									nodePath,
+								});
+							}
+						}
+					}
+				}
+			}
+
+			// Check strokes
+			if (strokeStyled) {
+				styledProps++;
+			} else if (node.strokes && Array.isArray(node.strokes)) {
+				for (let i = 0; i < node.strokes.length; i++) {
+					const stroke = node.strokes[i];
+					if (stroke.type === "SOLID" && stroke.visible !== false) {
+						const strokeBv = bv.strokes;
+						if (strokeBv && (Array.isArray(strokeBv) ? strokeBv[i] : strokeBv)) {
+							const varRef = Array.isArray(strokeBv) ? strokeBv[i] : strokeBv;
+							if (varRef?.id) {
+								const varInfo = variables.get(varRef.id);
+								varsUsed.push({
+									variableId: varRef.id,
+									variableName: varInfo?.name || varRef.id,
+									property: "stroke",
+									nodePath,
+								});
+							}
+						} else {
+							const c = stroke.color;
+							if (c) {
+								hardcodedValues.push({
+									property: "stroke",
+									value: `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`,
+									nodePath,
+								});
+							}
+						}
+					}
+				}
+			}
+
+			// Check spacing/sizing tokens
+			const spacingProps = ["itemSpacing", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "cornerRadius"];
+			for (const prop of spacingProps) {
+				if (node[prop] !== undefined && node[prop] !== 0) {
+					if (bv[prop]?.id) {
+						const varInfo = variables.get(bv[prop].id);
+						varsUsed.push({
+							variableId: bv[prop].id,
+							variableName: varInfo?.name || bv[prop].id,
+							property: prop,
+							nodePath,
+						});
+					} else {
+						hardcodedValues.push({
+							property: prop,
+							value: node[prop],
+							nodePath,
+						});
+					}
+				}
+			}
+
+			// Recurse into children
+			if (node.children && Array.isArray(node.children)) {
+				for (const child of node.children) {
+					walkForTokens(child, nodePath);
+				}
+			}
+		};
+
+		walkForTokens(root);
+		return { varsUsed, hardcodedValues, styledProps };
+	}
+
+	/**
+	 * Style-backed properties of a component: color styles on any layer (from the
+	 * walk) plus the root's other styles (text, effect, grid), counted once each
+	 */
+	private styleBackedCount(stylesUsed: any[] | undefined, styledProps: number): number {
+		const colorProps = new Set(["fill", "fills", "stroke", "strokes"]);
+		const otherRootStyles = (stylesUsed || []).filter((u) => !colorProps.has(u.property)).length;
+		return styledProps + otherRootStyles;
+	}
+
+	private tokenCoverage(
+		vars: number,
+		styles: number,
+		hardcoded: number,
+	): number {
+		const total = vars + styles + hardcoded;
+		return total > 0 ? Math.round(((vars + styles) / total) * 100) : 100;
+	}
+
+	/**
+	 * COMPONENT nodes in a document tree; a component set's variants count individually
+	 */
+	private findComponentNodes(node: any, found: any[] = []): any[] {
+		if (!node) return found;
+		if (node.type === "COMPONENT") {
+			found.push(node);
+			return found;
+		}
+		if (Array.isArray(node.children)) {
+			for (const child of node.children) {
+				this.findComponentNodes(child, found);
+			}
+		}
+		return found;
 	}
 
 	/**

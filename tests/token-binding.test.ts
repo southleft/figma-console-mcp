@@ -60,6 +60,27 @@ describe("figma_bind_tokens plugin script", () => {
 		await run(mockFigma(calls));
 		expect(calls).toEqual(["style:S:1", "bind:fontSize=type/size/lg"]);
 	});
+	it("applies neither of two styles that share a name, and lists their ids", async () => {
+		// The first style with that name was applied, whichever it was.
+		const calls: string[] = [];
+		const figma: any = mockFigma(calls);
+		const twins = [
+			{ id: "S:1", name: "Body/Regular", key: "k1", fontName: { family: "Inter", style: "Regular" } },
+			{ id: "S:2", name: "Body/Regular", key: "k2", fontName: { family: "Inter", style: "Regular" } },
+		];
+		figma.getLocalTextStylesAsync = async () => twins;
+		figma.getLocalEffectStylesAsync = async () => [{ id: "E:1", name: "Shadow/sm", key: "e1" }, { id: "E:2", name: "Shadow/sm", key: "e2" }];
+		const r = await new AsyncFunction("figma", buildCode({ nodeId: "1:1", fields: {}, textStyle: "Body/Regular", effectStyle: "Shadow/sm" }))(figma);
+		expect(r.results).toEqual([
+			{ field: "textStyle", ok: false, token: "Body/Regular", error: "Several text styles have this name — use the style id.", options: ["S:1", "S:2"] },
+			{ field: "effectStyle", ok: false, token: "Shadow/sm", error: "Several effect styles have this name — use the style id.", options: ["E:1", "E:2"] },
+		]);
+		expect(calls).toEqual([]);
+		// The id picks one.
+		const byId = await new AsyncFunction("figma", buildCode({ nodeId: "1:1", fields: {}, textStyle: "S:2" }))(figma);
+		expect(byId.results).toEqual([{ field: "textStyle", ok: true, token: "Body/Regular" }]);
+		expect(calls).toEqual(["style:S:2"]);
+	});
 	it("reports a missing node safely even with quotes in the id", async () => {
 		const run = new AsyncFunction("figma", buildCode({ nodeId: 'x" + 1 + "', fields: { fontSize: "type/size/lg" } }));
 		const r = await run(mockFigma([]));

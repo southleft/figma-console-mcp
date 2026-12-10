@@ -68,7 +68,7 @@ describe("figma_audit_adherence", () => {
 		registerAdherenceTools(f as any, { getDesktopConnector: async () => conn, getLocalCatalog });
 		await f.tools.figma_audit_adherence({ nodeId: "1:1", fileKey: "PROD" });
 		expect(getLocalCatalog).not.toHaveBeenCalled();
-		const catalogCall = conn.calls.find((c) => c.code.includes("findAllWithCriteria"));
+		const catalogCall = conn.calls.find((c) => c.code.includes('findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })'));
 		expect(catalogCall?.fileKey).toBe("PROD");
 		const auditCall = conn.calls.find((c) => c.code.includes("DS_NAMES"));
 		expect(auditCall?.code).toContain('"product card"');

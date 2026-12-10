@@ -2807,12 +2807,12 @@ function generateActionItems(
 					} else if (d.property === "borderRadius" && d.codeValue) {
 						item.figmaTool = "figma_execute";
 						item.figmaToolParams = {
-							code: `const node = figma.getNodeById("${nodeId}"); if (node && "cornerRadius" in node) { node.cornerRadius = ${d.codeValue}; }`,
+							code: `const node = await figma.getNodeByIdAsync("${nodeId}"); if (node && "cornerRadius" in node) { node.cornerRadius = ${d.codeValue}; }`,
 						};
 					} else if (d.property === "borderWidth" && d.codeValue) {
 						item.figmaTool = "figma_execute";
 						item.figmaToolParams = {
-							code: `const node = figma.getNodeById("${nodeId}"); if (node && "strokeWeight" in node) { node.strokeWeight = ${d.codeValue}; }`,
+							code: `const node = await figma.getNodeByIdAsync("${nodeId}"); if (node && "strokeWeight" in node) { node.strokeWeight = ${d.codeValue}; }`,
 						};
 					}
 					break;
@@ -2832,7 +2832,7 @@ function generateActionItems(
 							const figmaProp = prop === "gap" ? "itemSpacing" : prop;
 							item.figmaTool = "figma_execute";
 							item.figmaToolParams = {
-								code: `const node = figma.getNodeById("${nodeId}"); if (node && "${figmaProp}" in node) { node.${figmaProp} = ${d.codeValue}; }`,
+								code: `const node = await figma.getNodeByIdAsync("${nodeId}"); if (node && "${figmaProp}" in node) { node.${figmaProp} = ${d.codeValue}; }`,
 							};
 						} else if (prop === "width" || prop === "height") {
 							item.figmaTool = "figma_resize_node";

@@ -6,6 +6,8 @@
  * and new WCAG 2.2 accessibility rules (Phase 1).
  */
 
+import { runLintHandler } from './helpers/lint-handler';
+
 describe('figma_lint_design', () => {
 	// ========================================================================
 	// WCAG contrast calculations (matching code.js implementation)
@@ -380,32 +382,9 @@ describe('figma_lint_design', () => {
 	// ========================================================================
 	// Detached component detection
 	// ========================================================================
-
-	describe('detached component detection', () => {
-		it('should flag frames with component naming convention', () => {
-			const node = { type: 'FRAME', name: 'Button/Primary' };
-			const isDetached = node.type === 'FRAME' && node.name.includes('/');
-			expect(isDetached).toBe(true);
-		});
-
-		it('should not flag actual components', () => {
-			const node = { type: 'COMPONENT', name: 'Button/Primary' };
-			const isDetached = node.type === 'FRAME' && node.name.includes('/');
-			expect(isDetached).toBe(false);
-		});
-
-		it('should not flag instances', () => {
-			const node = { type: 'INSTANCE', name: 'Button/Primary' };
-			const isDetached = node.type === 'FRAME' && node.name.includes('/');
-			expect(isDetached).toBe(false);
-		});
-
-		it('should not flag frames without slash naming', () => {
-			const node = { type: 'FRAME', name: 'Header' };
-			const isDetached = node.type === 'FRAME' && node.name.includes('/');
-			expect(isDetached).toBe(false);
-		});
-	});
+	// The rule no longer goes by a "/" in the frame's name ("Section / Profile" is
+	// an ordinary layout-frame name): it reads Figma's own detachedInfo. Covered
+	// against the real handler in tests/lint-design-findings.test.ts.
 
 	// ========================================================================
 	// Large text classification (WCAG)
@@ -853,7 +832,7 @@ describe('figma_lint_design', () => {
 
 	describe('wcag-heading-hierarchy (WCAG 1.3.1)', () => {
 		it('should detect heading level from node name', () => {
-			const headingRegex = /\bh(\d)\b|heading[\s-]*(\d)/i;
+			const headingRegex = /\bh([1-6])\b|\bheading[\s\-_\/]*([1-6])\b/i;
 
 			const h1Match = headingRegex.exec('H1 Title');
 			expect(h1Match).not.toBeNull();
@@ -921,140 +900,158 @@ describe('figma_lint_design', () => {
 			expect(violations).toHaveLength(0);
 		});
 
-		it('should infer heading level from font size', () => {
-			function inferHeadingLevel(fontSize: number): number {
-				if (fontSize >= 40) return 1;
-				if (fontSize >= 32) return 2;
-				if (fontSize >= 24) return 3;
-				if (fontSize >= 20) return 4;
-				if (fontSize >= 18) return 5;
-				return 0; // Not a heading
-			}
-
-			expect(inferHeadingLevel(48)).toBe(1);
-			expect(inferHeadingLevel(36)).toBe(2);
-			expect(inferHeadingLevel(24)).toBe(3);
-			expect(inferHeadingLevel(20)).toBe(4);
-			expect(inferHeadingLevel(14)).toBe(0);
+		it('should NOT infer a heading level from font size', () => {
+			// A large page title next to a small section title is not a skipped
+			// level, and an 18px standfirst is not a heading. Levels come only from
+			// what the design states (layer, text style or component name, or a
+			// Level property); the real handler is exercised in
+			// tests/lint-design-findings.test.ts.
+			const headingRegex = /\bh([1-6])\b|\bheading[\s\-_\/]*([1-6])\b/i;
+			expect(headingRegex.exec('typography/heading/2xl')).toBeNull();
+			expect(headingRegex.exec('dek')).toBeNull();
+			expect(headingRegex.exec('Heading/H2')![1]).toBe('2');
 		});
 	});
 
+	// ========================================================================
+	// Reflow and reading order
+	// ========================================================================
+	// These two groups run the plugin's real LINT_DESIGN handler (see
+	// tests/helpers/lint-handler.ts) on layers laid out the way each case
+	// describes, instead of repeating the rule's arithmetic in the test.
+
+	type Layer = any;
+	let layerSeq = 0;
+	/** A layer at (x, y). A frame is free-form (no auto-layout) unless `layoutMode` says otherwise. */
+	const layer = (type: string, name: string, x: number, y: number, extra: Record<string, any> = {}, children: Layer[] = []): Layer => {
+		const n: Layer = {
+			id: `layout${++layerSeq}:1`,
+			type,
+			name,
+			visible: true,
+			x,
+			y,
+			width: 100,
+			height: 40,
+			absoluteBoundingBox: { x, y, width: 100, height: 40 },
+			fills: [],
+			strokes: [],
+			...(type === 'FRAME' ? { layoutMode: 'NONE' } : {}),
+			...extra,
+		};
+		if (type === 'FRAME') {
+			n.children = children;
+			for (const c of children) c.parent = n;
+		}
+		return n;
+	};
+	const rect = (name: string, x: number, y: number) => layer('RECTANGLE', name, x, y);
+	const text = (name: string, x: number, y: number) => layer('TEXT', name, x, y, { characters: name, fontSize: 14 });
+	/** Findings of one rule for a frame that sits in an auto-layout screen. */
+	const lintFrame = async (rule: string, frame: Layer): Promise<any[]> => {
+		const screen = layer('FRAME', 'Screen', 0, 0, { layoutMode: 'VERTICAL' }, [frame]);
+		return (await runLintHandler(screen, { rules: [rule] })).by[rule] ?? [];
+	};
+
 	describe('wcag-reflow (WCAG 1.4.10)', () => {
-		it('should flag frames with absolute-positioned children', () => {
-			const children = [
-				{ x: 0, y: 0 },
-				{ x: 200, y: 50 },
-				{ x: 50, y: 300 },
-			];
+		// Spread across both axes: the mark of absolute positioning.
+		const spread = () => [rect('A', 0, 0), rect('B', 200, 50), rect('C', 50, 300)];
 
-			// Spread across both axes indicates absolute positioning
-			const uniqueXs = [...new Set(children.map(c => c.x))];
-			const uniqueYs = [...new Set(children.map(c => c.y))];
-
-			expect(uniqueXs.length).toBeGreaterThan(2);
-			expect(uniqueYs.length).toBeGreaterThan(2);
+		it('should flag frames with absolute-positioned children', async () => {
+			const canvas = layer('FRAME', 'Canvas', 0, 0, {}, spread());
+			expect(await lintFrame('wcag-reflow', canvas)).toEqual([
+				{
+					id: canvas.id,
+					name: 'Canvas',
+					childCount: 3,
+					suggestion: 'Convert to auto-layout so content can reflow at different viewport sizes',
+					type: 'FRAME',
+					path: 'Canvas',
+				},
+			]);
 		});
 
-		it('should NOT flag frames with auto-layout', () => {
-			const frame = { layoutMode: 'VERTICAL', children: [{ x: 0, y: 0 }, { x: 0, y: 100 }] };
-			expect(frame.layoutMode).not.toBe('NONE');
-			// Auto-layout frames are skipped entirely
+		it('should NOT flag frames with auto-layout', async () => {
+			for (const layoutMode of ['VERTICAL', 'HORIZONTAL']) {
+				expect(await lintFrame('wcag-reflow', layer('FRAME', 'Stack', 0, 0, { layoutMode }, spread()))).toEqual([]);
+			}
 		});
 
-		it('should NOT flag frames with fewer than 3 children', () => {
-			const children = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
-			expect(children.length).toBeLessThan(3);
+		it('should NOT flag frames with fewer than 3 children', async () => {
+			const pair = layer('FRAME', 'Pair', 0, 0, {}, [rect('A', 0, 0), rect('B', 200, 50)]);
+			expect(await lintFrame('wcag-reflow', pair)).toEqual([]);
 		});
 
-		it('should NOT flag aligned children (same column/row)', () => {
-			// All children in same column = not absolute positioning
-			const children = [
-				{ x: 0, y: 0 },
-				{ x: 0, y: 50 },
-				{ x: 0, y: 100 },
-			];
-			const uniqueXs = [...new Set(children.map(c => c.x))];
-			expect(uniqueXs.length).toBe(1); // All same X = NOT flagged
+		it('should NOT flag aligned children (same column/row)', async () => {
+			const column = [rect('A', 0, 0), rect('B', 0, 50), rect('C', 0, 100)];
+			const row = [rect('A', 0, 0), rect('B', 120, 0), rect('C', 240, 0)];
+			// Three different y positions but only two x positions: two columns, still aligned.
+			const twoColumns = [rect('A', 0, 0), rect('B', 120, 50), rect('C', 0, 100)];
+			for (const children of [column, row, twoColumns]) {
+				expect(await lintFrame('wcag-reflow', layer('FRAME', 'Aligned', 0, 0, {}, children))).toEqual([]);
+			}
 		});
 	});
 
 	describe('wcag-reading-order (WCAG 1.3.2)', () => {
-		it('should detect visual vs layer order mismatch', () => {
-			// Layer order: 0, 1, 2 — but visually reversed (bottom element first in layers)
-			const children = [
-				{ index: 0, y: 300, x: 0 }, // visually at bottom
-				{ index: 1, y: 0, x: 0 },   // visually at top
-				{ index: 2, y: 150, x: 0 },  // visually in middle
-			];
+		const lintOrder = (children: Layer[], extra: Record<string, any> = {}) =>
+			lintFrame('wcag-reading-order', layer('FRAME', 'Card', 0, 0, extra, children));
+		// Layer order Footer, Title, Body: the layer drawn at the bottom comes first.
+		const bottomFirst = () => [text('Footer', 0, 300), text('Title', 0, 0), text('Body', 0, 150)];
 
-			const visualOrder = children.slice().sort((a, b) => {
-				if (Math.abs(a.y - b.y) > 10) return a.y - b.y;
-				return a.x - b.x;
-			});
+		it('should detect visual vs layer order mismatch', async () => {
+			const card = layer('FRAME', 'Card', 0, 0, {}, bottomFirst());
+			expect(await lintFrame('wcag-reading-order', card)).toEqual([
+				{
+					id: card.id,
+					name: 'Card',
+					childCount: 3,
+					mismatches: 3,
+					suggestion: 'Reorder layers to match visual top-to-bottom, left-to-right reading order',
+					type: 'FRAME',
+					path: 'Card',
+				},
+			]);
+		});
 
-			let mismatches = 0;
-			for (let i = 0; i < visualOrder.length; i++) {
-				if (visualOrder[i].index !== i) mismatches++;
+		it('should NOT flag matching visual and layer order', async () => {
+			expect(await lintOrder([text('Title', 0, 0), text('Body', 0, 50), text('Footer', 0, 100)])).toEqual([]);
+		});
+
+		it('should use 10px threshold for same-row detection', async () => {
+			// 5px apart is one row, read left to right. The layer on the right comes first: wrong order.
+			expect(await lintOrder([text('Right', 100, 5), text('Left', 0, 0)])).toHaveLength(1);
+			// Exactly 10px apart is still one row…
+			expect(await lintOrder([text('Right', 100, 0), text('Left', 0, 10)])).toHaveLength(1);
+			// …and 11px apart is two rows, read top to bottom, so the same layer order is right.
+			expect(await lintOrder([text('Upper', 100, 0), text('Lower', 0, 11)])).toEqual([]);
+		});
+
+		it('should skip auto-layout frames (order is enforced)', async () => {
+			expect(await lintOrder(bottomFirst())).toHaveLength(1);
+			for (const layoutMode of ['VERTICAL', 'HORIZONTAL']) {
+				expect(await lintOrder(bottomFirst(), { layoutMode })).toEqual([]);
 			}
-
-			expect(mismatches).toBeGreaterThan(0);
-			expect(mismatches / children.length).toBeGreaterThan(0.3);
 		});
 
-		it('should NOT flag matching visual and layer order', () => {
-			const children = [
-				{ index: 0, y: 0, x: 0 },
-				{ index: 1, y: 50, x: 0 },
-				{ index: 2, y: 100, x: 0 },
-			];
-
-			const visualOrder = children.slice().sort((a, b) => {
-				if (Math.abs(a.y - b.y) > 10) return a.y - b.y;
-				return a.x - b.x;
-			});
-
-			let mismatches = 0;
-			for (let i = 0; i < visualOrder.length; i++) {
-				if (visualOrder[i].index !== i) mismatches++;
-			}
-
-			expect(mismatches).toBe(0);
-		});
-
-		it('should use 10px threshold for same-row detection', () => {
-			// Elements within 10px Y difference should be treated as same row
-			const children = [
-				{ index: 0, y: 5, x: 100 },  // Same row as index 1 (within 10px)
-				{ index: 1, y: 0, x: 0 },
-			];
-
-			const visualOrder = children.slice().sort((a, b) => {
-				if (Math.abs(a.y - b.y) > 10) return a.y - b.y;
-				return a.x - b.x;
-			});
-
-			// Within 10px, so sorted by X: index 1 (x=0) before index 0 (x=100)
-			expect(visualOrder[0].index).toBe(1);
-			expect(visualOrder[1].index).toBe(0);
-		});
-
-		it('should skip auto-layout frames (order is enforced)', () => {
-			const frame = { layoutMode: 'HORIZONTAL' };
-			const isAutoLayout = frame.layoutMode && frame.layoutMode !== 'NONE';
-			expect(isAutoLayout).toBe(true);
-			// Auto-layout frames should not be checked for reading order
-		});
-
-		it('should require >30% mismatches AND at least 2 to trigger', () => {
-			// 1 out of 5 is 20% — below threshold
-			const childCount = 5;
-			const mismatches = 1;
-			const triggered = mismatches > childCount * 0.3 && mismatches >= 2;
-			expect(triggered).toBe(false);
-
-			// 2 out of 3 is 67% — above threshold
-			const triggered2 = 2 > 3 * 0.3 && 2 >= 2;
-			expect(triggered2).toBe(true);
+		it('should require >30% mismatches AND at least 2 to trigger', async () => {
+			// A stack whose last two layers are swapped has exactly 2 layers out of place.
+			const lastTwoSwapped = (count: number) => {
+				const layers = Array.from({ length: count }, (_, i) => text(`Line ${i + 1}`, 0, i * 50));
+				const last = layers[count - 1];
+				layers[count - 1] = layers[count - 2];
+				layers[count - 2] = last;
+				return layers;
+			};
+			// 2 of 7 is 29%: under the threshold.
+			expect(await lintOrder(lastTwoSwapped(7))).toEqual([]);
+			// 2 of 6 is 33%: over it.
+			expect(await lintOrder(lastTwoSwapped(6))).toEqual([expect.objectContaining({ childCount: 6, mismatches: 2 })]);
+			// 2 of 3 is 67%.
+			expect(await lintOrder(lastTwoSwapped(3))).toEqual([expect.objectContaining({ childCount: 3, mismatches: 2 })]);
+			// "At least 2" can't be tested from below: reordering layers never leaves
+			// exactly one of them out of place. The 2-layer cases above pin it from
+			// above (requiring 3 would stop flagging them).
 		});
 	});
 

@@ -11,6 +11,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { MCP_NAME, withIdentity } from "./identity.js";
+import { type ServerIdentity, describeServerIdentity } from "./server-identity.js";
 
 export interface DiagnoseToolOptions {
 	/** Server build version (e.g. from package.json) */
@@ -21,6 +22,8 @@ export interface DiagnoseToolOptions {
 	 * Falls back to getServerVersion when absent.
 	 */
 	getBundledPluginVersion?: () => string;
+	/** The process that answers (Local Mode): several servers can run on one machine. */
+	getServerIdentity?: () => ServerIdentity;
 	/** "local" for NPX/stdio mode, "cloud" for Cloudflare Workers mode */
 	mode: "local" | "cloud";
 	/** Snapshot of plugin connection state (or null if no WS server) */
@@ -47,6 +50,8 @@ function buildReport(opts: DiagnoseToolOptions): string {
 	lines.push(`# ${MCP_NAME} diagnostic`);
 	lines.push("");
 	lines.push(`Server version: ${opts.getServerVersion()}`);
+	const identity = opts.getServerIdentity?.();
+	if (identity) lines.push(describeServerIdentity(identity));
 	lines.push(
 		`Mode: ${opts.mode === "local" ? "Local (stdio + WebSocket plugin bridge)" : "Cloud (Cloudflare Workers)"}`,
 	);

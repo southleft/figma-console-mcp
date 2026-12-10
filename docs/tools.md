@@ -261,11 +261,16 @@ figma_get_status()
   - `setup.transport` - Transport status (`websocket` or `none`)
   - `setup.setupInstructions` - Step-by-step setup guide (if no transport available)
   - `setup.ai_instruction` - Guidance for AI assistants
+- **Server** (local mode):
+  - `server` - The process that answered: `{ version, pid, startedAt, entry, builtAt, address }`. `entry` is the script it runs (links resolved), `builtAt` when that file was written (the build time of a checkout, the install time of a package) and `address` where the plugin bridge listens (both loopback addresses, as in `127.0.0.1:9224, [::1]:9224`, unless `FIGMA_WS_HOST` names one). Several servers can run on one machine, from different builds: this says which one a result came from. `figma_diagnose` prints the same on its `Process:` line
 - **Transport** (local mode):
   - `transport.websocket.connectedFiles` - Every file with the Desktop Bridge open, with plugin version and whether an update is available
   - `transport.websocket.port` / `preferredPort` / `portFallbackUsed` - Which bridge port this server bound
   - `transport.websocket.otherInstances` - Other running servers (port, PID, start time, and `mcpHttpUrl` if they serve HTTP)
   - `transport.mcpHttp` - The optional HTTP endpoint: `{ url, sessions, auth }` when `FIGMA_MCP_HTTP_PORT` is set, or `{ error }` if it couldn't start
+- **Plugin files** (local mode):
+  - `pluginPath` - The manifest to import in Figma (the shared folder `~/.figma-console-mcp/plugin/`)
+  - `pluginPathWarning` - Only when that folder holds another build's plugin files. Every server on the machine writes the folder when it starts, so with two builds running it holds the files of the one that started last. Names the files that differ and this server's own manifest
 - Browser connection status
 - Console monitoring active/inactive
 - Current URL (if navigated)
@@ -485,6 +490,8 @@ figma_capture_screenshot({
 })
 ```
 
+**Returns:** The image, with `image.scale` (the scale used) and `image.bounds` (the node's box on the canvas; for a page, the box of its visible top-level layers). When the cap lowered the scale, `metadata.formatAdvice` says so and, for a node with children, says to capture a child for full-size detail.
+
 ---
 
 ## 👁️ Real-Time Awareness Tools
@@ -611,7 +618,7 @@ Two limits worth knowing: protection starts once a file has been exported by v1.
 
 - **DTCG** includes the library collections as their own sets, flagged in the set's `$extensions["figma-console-mcp"].library` (with the library collection's key), and references point into them. Every export regenerates the library sets; a token added to one by hand is protected like any other hand-added token (the export refuses to overwrite it), including when this export doesn't read the libraries (`libraryTokens: "skip"`, or a failed read). Each library set's name carries a short tag from its collection key (`palette/light (a1b2c3)`, referenced as `{palette-light-a1b2c3.blue.500}`), so a token's name is the same on every export, whichever other collections were read (the tag is the key's first 6 characters, longer when those have no digit or when two libraries' collections share both a name and those characters); if a local collection already has that name, the tag gets longer.
 - **DTCG split by mode or by collection** keeps opaque `{__library:VariableID:...}` references instead, so each file stands on its own (a theme file imported alone, or a per-mode file that can't hold a library's own modes). That holds with `resolveAliases` too, since DTCG keeps every alias as a reference. Split DTCG doesn't need the library read, so it's skipped.
-- **Every other format** writes the referenced value per mode instead of skipping the token (single-file Style Dictionary, which writes one mode per token, writes that mode's), and doesn't emit the library tokens themselves. In each library collection the value comes from the mode with the same name as the mode it's reached from (the token's own, or the previous collection's along a chain of aliases), ignoring case, or else the collection's first mode. Matching mode names is a convention (a theme's Dark reads a palette's Dark): in Figma, a layer that sets a mode for the library collection, or the collection's default where none is set, decides what's shown, which a token file can't express. A value that still can't be resolved (a library variable Figma can't return, a color whose opacity can't be read, or any library reference with `libraryTokens: "skip"`) is skipped with a comment (as is an alias to a deleted variable), and so is every token whose alias chain leads to it, so no output references a token skipped this way. A color with opacity whose part can't be resolved is written as the color Figma resolved for it, where Figma could. `warnings` counts the skipped values per format.
+- **Every other format** writes the referenced value per mode instead of skipping the token (single-file Style Dictionary, which writes one mode per token, writes that mode's), and doesn't emit the library tokens themselves. In each library collection the value comes from the mode with the same name as the mode it's reached from (the token's own, or the previous collection's along a chain of aliases), ignoring case, or else the collection's first mode. A collection the chain has already been through keeps the mode it was read in, so a chain that leaves a collection and comes back returns in the mode it left in. Matching mode names is a convention (a theme's Dark reads a palette's Dark): in Figma, a layer that sets a mode for the library collection, or the collection's default where none is set, decides what's shown, which a token file can't express. A value that still can't be resolved (a library variable Figma can't return, a color whose opacity can't be read, or any library reference with `libraryTokens: "skip"`) is skipped with a comment (as is an alias to a deleted variable), and so is every token whose alias chain leads to it, so no output references a token skipped this way. A color with opacity whose part can't be resolved is written as the color Figma resolved for it, where Figma could. `warnings` counts the skipped values per format.
 - **`figma_import_tokens`** never creates or changes library collections or variables, and compares references into them by the library variable they point at. Re-importing an unchanged DTCG export plans no changes, whichever way it was written (this version, `splitByMode`, `collectionIds`, `libraryTokens: "skip"`, or an earlier release). Alias writes into a library use the library variable's own ID. Replacing a reference with a value in a DTCG file is applied as written. Tokens added inside a file's library sets, or whose value differs from the value recorded at export (`lastSyncedValue`), are listed in `warnings` and not imported; change them in their own library file. An edit that also changes the recorded value isn't detected, but it's still never applied. When a reference points into a library set the file doesn't hold (a set name ending in a key tag, like `palette-light-a1b2c3`, as in a split file imported alone), import reads the library to map it. Other references that match nothing don't trigger the read, unless their set name happens to end in a tag-like word: 6, 12 or more hexadecimal characters including a digit, optionally followed by `-<number>` (such as `-2024ab`).
 - With a `modes` filter, a collection's own values are read only for the exported modes. A variable reached through an alias is followed in every mode, since an alias can resolve through another mode (the target's default, when it has no value in the same-named mode).
 - Pass `libraryTokens: "skip"` for the previous behavior: DTCG keeps an opaque `{__library:VariableID:...}` reference and other formats skip those tokens with a comment, along with the tokens that alias them.
@@ -675,11 +682,15 @@ Generate with the design system, and never invent. These tools keep an agent to 
 
 Run before building. Pass the UI a request needs in plain words; each item comes back as:
 
-- **matched**: build with this component (key and nodeId included)
-- **possible**: something might fit; a person decides
+- **matched**: build with this component. A single component carries its `key` and `nodeId`; a component set carries `defaultVariant` (the key and nodeId to instantiate) and not its own key
+- **possible**: something might fit; the agent checks the candidates and a person settles a real tie
 - **gap**: the system has nothing for it
 
-Matching is deterministic: component names, variant values, descriptions, and a table of UI synonyms (button/CTA, select/dropdown, modal/dialog…). Archived, deprecated and private (`_`, `.`) components are never offered. When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise the result tells the agent to stop and report the gaps.
+Matching is deterministic: component names, variant values, descriptions, and a table of UI synonyms (button/CTA, select/dropdown, modal/dialog, standfirst/dek, caption/text, keyboard shortcut/kbd…). Archived, deprecated and private (`_`, `.`) components are never offered.
+
+A need is read as *what it's for* + *what it is*. In `"invite button"`, `"product name heading"` or `"storage progress bar"`, only the words that name a kind of UI (a synonym-table word or a word from the library's own component names) decide the match; the others describe content and don't count against it. `component.matchedOn` shows the words a match rests on, and `alsoConsider` names close alternatives (`"three-way toggle"` matches `Toggle` and lists `Toggle Group`). A second UI word that qualifies the kind (`"date input"`, `"icon button"`) keeps the item `possible`. Words after `with` (`"card with footer"`) are parts: check those with `parts`.
+
+Two wider readings are only ever offered as `possible`, marked with `via`: `text-content` for text that has no component of its own in most systems (a statistic, a quote, a price, a product name) lists the library's text components, and `broader-concept` lists a general component for a missing specific one (a text input for a search field). When the client supports elicitation, the **person** is asked how to handle every possible match and gap (use a candidate, add a labeled `GAP: …` placeholder, or stop). Otherwise each item's `action` says what the agent does.
 
 ```javascript
 figma_resolve_components({
@@ -688,7 +699,17 @@ figma_resolve_components({
 })
 ```
 
-Each item carries an `action`: `build-with-component`, `placeholder`, `skip`, or `ask-user`. If anything is still `ask-user`, the result includes an instruction to stop before building.
+Each item carries an `action`:
+
+| action | Meaning |
+|---|---|
+| `build-with-component` | Matched: build with `component`. |
+| `build-with-candidate` | A wider reading (`via`): no component is named for the need, so build with the listed candidate that fits and say which. |
+| `ask-user` | An unclear match or a real tie. The result's `ai_instruction` says to check the candidates, use one that clearly fits, and otherwise ask. `fallbackNote` is the gap note to place when nobody can be asked. |
+| `placeholder` | A gap (or an unclear match with `onUnclear: "placeholder"`): place the `GAP: …` note. |
+| `skip` | The person said to leave it out. |
+
+With `parts`, each part of a matched component comes back `present`, `unverified` (it may fit a slot, named in `foundIn`, or the component could not be read in full) or `missing`. A missing part gets a `GAP: … — part` note in `missingParts`, unless the system has a component for the part, by the test `figma_audit_adherence` applies to a gap note (a match by name, synonyms included): `"links"` on a navigation bar comes back with `separateComponent` (Link, with the key and node id to instantiate) and no note, and so does `"photo"` where the system has an Image. When the matched component has none of the parts, the `alsoConsider` components are checked as well and `alsoConsiderHas` says which of them has which parts. `summary.partGaps` counts the part notes (`summary.gaps` counts whole needs), `gapNotes` lists every note to place (the placeholders, then the missing parts), and `partsNotChecked` lists any `parts` entry that was not checked, with the reason: parts are checked on a matched component only.
 
 ### `figma_audit_adherence`
 
@@ -699,11 +720,19 @@ Run after building. A deterministic audit of a frame (or the selected node):
 | Hand-built layer named like a system component (`imitates-component`) | error |
 | New component created inside the composition (`new-component`) | error |
 | Instance of a component outside the allowed libraries (`off-system-component`, with `libraryFileKeys`) | error |
-| Hand-drawn vector (`hand-drawn-vector`), frame that looks like a hand-built button/card/… (`looks-hand-built`) | warning |
+| Hand-drawn vector (`hand-drawn-vector`) | warning |
+| Frame named with a UI word the system has a component for, holding no instance of it (`looks-hand-built`) | warning |
+| Frame named with a UI word the system has no component for (`looks-hand-built`, matched by name only) | info |
 | Color, spacing, radius, typography or effect not bound to a variable or style | warning |
-| Styling overridden inside an instance (`style-override`) | info |
+| A layer inside an instance restyled away from its component (`style-override`) | info |
 
 It returns `componentCoverage`, `tokenCoverage`, a 0–100 `score`, the components used (local or library), declared `GAP: …` placeholders, and `pass` (no errors, score ≥ `minScore`, default 90). It runs through the Desktop Bridge's code execution, so no plugin update is needed.
+
+**`componentsUsed`** has one entry per component. `count` is the instances placed in the frame; `swappedIn` is those put inside another instance, by swapping a nested instance (an Avatar in a List Item's slot frame) or by adding to a native slot. They are checked against `libraryFileKeys` and are not counted as instances in `componentCoverage`; a frame named after a component ("Avatar list") counts them as holding it, so it is not reported as hand-built. `nodeIds` lists up to five, and `moreNodeIds` says how many more there are. Layout (wrapping, overlap, clipping) is not checked: look at a screenshot.
+
+**`looks-hand-built`** is a guess from the layer name (`matchedBy: "name"`). It's a warning, and counts against `componentCoverage`, only when the library really has that component (`component` names it) and the frame holds no instance of it: a "Card grid" of real Card instances is left alone. When the library has no such component (a "Sidebar" frame in a system with no sidebar) it's an info note that says so and doesn't affect the score.
+
+**`style-override`** names each restyled layer in `layers` (`name`, `path` inside the instance, and `changes` such as `fill: color/text/default → color/text/danger`). A layer only counts when its styling differs from its definition: the same layer in the instance's main component or, after a nested instance was swapped, the layer's own component and each enclosing component's version of it. So setting a nested instance to another variant, or swapping an icon that keeps the colour its parent component gives it, is not reported. Variable and style bindings are compared, not resolved values, so a theme mode on an ancestor makes no difference. Overrides that can't be compared with a definition are counted in `stats.styleOverridesUnverified`.
 
 ```javascript
 figma_audit_adherence({ nodeId: "12:345", minScore: 90 })
@@ -1059,10 +1088,15 @@ figma_get_variables({ refreshCache: true })
 - `export_formats` (optional): Code formats to generate
 - `include_usage` (optional): Include usage in styles/components
 - `include_dependencies` (optional): Include dependency graph
-- `refreshCache` (optional): Force fresh data fetch, bypassing cache
+- `refreshCache` (optional): Skip the five-minute cache and read the file again. Without it a read that misses the cache is live too; if the live read fails, the answer is the snapshot the plugin took when it opened and `data.warnings` says so. With it, a failed live read is an error
+- `format` (optional): `summary` (default: counts and names), `filtered` (with `collection`, `namePattern` and `mode`; paged, 50 a page) or `full`. A filter implies `filtered`
+- `collection`, `namePattern`, `mode` (optional): narrow a filtered read. `mode` is a mode name or id, matched in each variable's own collection
+- `verbosity` (optional): `inventory` (id, name, collection), `summary` (adds the type), `standard` (adds the values by mode id, description and scopes) or `full`
+- `resolveAliases` (optional): add `resolvedValuesByMode`, the final value under each mode name with aliases followed. At `inventory` and `summary` verbosity an entry is the bare value (`{ "Light": "#FFFFFF", "Dark": "#444444" }`); at `standard` and `full` it is `{ value, aliasTo }`, where `aliasTo` names the variable the value comes from (`Collection/name` when that name is used in more than one collection). With `mode`, only that mode is listed
+- `page`, `pageSize` (optional): paging for filtered reads
 
 **Returns:**
-- Variable collections
+- Variable collections. In a filtered read each collection states its modes once; the variables do not repeat them
 - Variables with modes and values
 - Summary statistics
 - Export code (if `enrich: true`)
@@ -1195,6 +1229,8 @@ figma_get_component_for_development_deep({
 ```
 
 Unlimited depth can return a large payload. Target a child node if it gets unwieldy.
+
+Every visible `INSTANCE` node carries `mainComponent`: `{ id, name, key, isVariant }`, plus `componentSetName`, `componentSetId` and `componentSetKey` when the main component is a variant, and `remote: true` when it comes from a library. For a variant, `name` is the variant's own name (`"Tone=success, Presentation=text"`) and `componentSetName` is the component (`"Badge"`). `mainComponent: null` means the main component is missing or unavailable. Hidden layers are returned as stubs without it.
 
 ---
 
@@ -1387,6 +1423,20 @@ figma_execute({
 - `code` (required): JavaScript code to execute. Has access to `figma` global object.
 - `timeout` (optional): Execution timeout in ms (default: 5000, max: 300000)
 - `fileKey` (optional, **Local Mode only**): Run against a specific connected file instead of the active one, without changing the active file or releasing target lock. Get connected fileKeys from `figma_list_open_files`. Cloud Mode pairs with a single plugin instance and rejects this parameter rather than silently running against the paired file.
+- `parentId` (optional): The page, section or frame that new nodes belong in. See below.
+
+**Where new nodes land.** The Plugin API creates every node (`figma.createFrame()`, `component.createInstance()`, `node.clone()`) on `figma.currentPage`, which is the page open in Figma, not necessarily the one you're working on. With `parentId`, every node the script leaves at the top level of the open page is moved into that parent when the script ends (also when it throws, so partial work is where you expect it). The open page is not switched, and nodes the script placed itself are left alone. The response lists what moved in `placement.moved`, and anything that couldn't be moved in `placement.notMoved`. Don't call `figma.setCurrentPageAsync()` in the same script, and avoid running two creating scripts against one file at the same moment: a node another script puts on the open page meanwhile would be moved too.
+
+```javascript
+figma_execute({
+  parentId: "5001:8840",   // the target page, or a frame on it
+  code: `
+    const header = figma.createFrame();   // created on the open page…
+    header.name = "Header";
+    return { header: header.id };         // …and moved to 5001:8840 when the script ends
+  `
+})
+```
 
 **Returns:**
 - Whatever the code returns (use `return` statement)
@@ -1444,8 +1494,12 @@ Each file's code runs in that file's own plugin context, so one file's failure o
 figma_execute_across_files({
   fileKeys: ["abc123", "def456"],     // from figma_list_open_files
   code: `
-    const detached = figma.currentPage.findAll(n => n.type === "INSTANCE" && !n.mainComponent);
-    return { detachedCount: detached.length };
+    // n.mainComponent throws in this plugin (dynamic page loading): use the async getter.
+    let missing = 0;
+    for (const n of figma.currentPage.findAllWithCriteria({ types: ["INSTANCE"] })) {
+      if (!(await n.getMainComponentAsync())) missing++;
+    }
+    return { instancesWithoutMainComponent: missing };
   `,
   timeout: 10000
 })
@@ -1868,7 +1922,7 @@ figma_setup_design_tokens({
   - `description` (optional): Token description
   - `values` (required): Object mapping **mode names** (not IDs) to values. A value can be a literal **or a DTCG brace reference** (`"{color.blue.600}"`, set-qualified forms like `"{primitives.color.blue.600}"` too) — resolved via `createVariableAlias` against both variables created in the same call and variables that already exist in the file.
 
-**Alias resolution:** creation runs in two passes — all variables are created first, then values are applied — so **forward references within one call resolve** (a semantic token can reference a primitive defined later in the same `tokens` array). Unresolvable references warn per-item without failing the batch. Semantic collections no longer require raw `figma_execute` scripting.
+**Alias resolution:** creation runs in two passes — all variables are created first, then values are applied — so **forward references within one call resolve** (a semantic token can reference a primitive defined later in the same `tokens` array). Unresolvable references warn per-item without failing the batch. A name that exists in more than one collection resolves to the first of them, and `warnings[]` says which that was and gives the reference that selects each of the others: the collection first (`"{Contrast.color.background}"`), or the variable id where that form cannot name it. Semantic collections no longer require raw `figma_execute` scripting.
 
 **Returns:**
 ```json
@@ -2134,7 +2188,7 @@ await figma_set_fills({
 
 ### `figma_get_component_details`
 
-Get detailed information about a specific component.
+Get the details of one component in the open file.
 
 **Mode:** Local (not available in Cloud Mode)
 
@@ -2143,13 +2197,20 @@ Get detailed information about a specific component.
 figma_get_component_details({
   componentKey: "abc123def456"  // Component key from search results
 })
+figma_get_component_details({ componentName: "Card" })
 ```
 
-**Parameters:**
-- `componentKey` (required): The component's key identifier
+**Parameters:** one of the two is required.
+- `componentKey` (optional): The component's key. A component set's key, a standalone component's key, or the key of a variant (returns its set, with `matchedVariant`). Wins over `componentName` when both are passed.
+- `componentName` (optional): The component's exact name. When several components share it, the first is returned (sets before standalone components) and `sameName` lists the others.
 
 **Returns:**
-- Full component details including properties, variants, and metadata
+- `component`: key, node id, name and description. For a component set: `variants` (name, key, node id) and `variantAxes`. For a standalone component: `defaultSize`.
+- `component.properties`: the BOOLEAN, TEXT, INSTANCE_SWAP and SLOT properties, each with its full name (`"Image#1602:126"`), type and default. Variant properties are in `variantAxes`.
+- `component.slots`: native slots, each with its layer name, property name and preferred components.
+- `instantiation`: the key and node id to place it with. For a component set these are a variant's, never the set's (a set's key cannot be placed): the variant the key you passed belongs to, else the default variant, the one `figma_resolve_components` names for the open file. `variant` is that variant's name.
+
+It reads the open file's own components only, and does not return a component's layers or nested instances. Controls that sit on a nested instance (a Button whose options belong to the private component inside it) are not listed here; read the layers with `figma_get_component_for_development_deep`.
 
 ---
 
@@ -2183,7 +2244,7 @@ figma_instantiate_component({
 - `variant` (optional): Variant properties to set, such as `{ Type: "Simple", State: "Active" }`
 - `overrides` (optional): Property overrides for the instance (text, boolean, instance swap)
 - `position` (optional): `{ x, y }` on the canvas (default: 0, 0)
-- `parentId` (optional): Node to append the instance to
+- `parentId` (optional): Page, section or frame to put the instance in. Without it the instance lands on the page open in Figma, which may not be the page you're working on
 
 Node ids change between sessions, so search again before instantiating. Fonts used by the instance's text are loaded before overrides are applied, and failed overrides come back in `warnings`.
 
@@ -2194,7 +2255,7 @@ Node ids change between sessions, so search again before instantiating. Fonts us
 
 ### `figma_set_instance_properties`
 
-Set component properties on an instance. Use this instead of editing an instance's text layers directly: components expose TEXT, BOOLEAN, INSTANCE_SWAP, and VARIANT properties that control their content.
+Set component properties on an instance: the TEXT, BOOLEAN, INSTANCE_SWAP and VARIANT properties a component exposes to control its content. Use it for everything the component has a property for. Many components have no property for some of their text; set that with `figma_set_text` on the text layer inside the instance, which works once its fonts are loaded (the tool loads them).
 
 **Mode:** Local / Cloud
 
@@ -2580,6 +2641,17 @@ figma_resize_node({
 })
 ```
 
+**Hug and Fill:** in auto layout, a width or height set to Hug or Fill is not resized. Resizing it would switch that axis to Fixed, so the call fails, changes nothing, and says which axis and why. Pass `allowSizingChange: true` to switch it to Fixed on purpose; the response lists the switch in `sizingChanged`. An axis whose size doesn't change is left as it is. To set Hug, Fill or Fixed sizing itself, use [`figma_set_layout`](#figma_set_layout).
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `nodeId` | string | — | Node to resize |
+| `width`, `height` | number | — | New size in pixels |
+| `withConstraints` | boolean | `true` | Apply child constraints while resizing |
+| `allowSizingChange` | boolean | `false` | Switch a Hug or Fill axis to Fixed so the new size applies |
+
+The message reports the node's actual size after the call. If it differs from the request, the response carries a `warning`.
+
 ---
 
 ### `figma_move_node`
@@ -2599,17 +2671,18 @@ figma_move_node({
 
 ### `figma_clone_node`
 
-Create a copy of a node.
+Create a copy of a node. The copy goes right after the original in the same parent, at the same position (in an auto-layout parent it takes the next slot), or into `parentId` when given. It never lands on whatever page happens to be open.
 
 **Usage:**
 ```javascript
 figma_clone_node({
-  nodeId: "123:456"
+  nodeId: "123:456",
+  parentId: "5001:8840"   // optional: a page, section or frame to put the copy in
 })
 ```
 
 **Returns:**
-- New node ID of the clone
+- The copy's id, name and position, its `parent` and the `page` it is on
 
 ---
 
@@ -2644,7 +2717,7 @@ figma_rename_node({
 
 ### `figma_set_text`
 
-Set the text content of a text node, and optionally its font size, family and style, text wrap style, and variable-font axes.
+Set the text content of a text node, and optionally its font size, family and style, text wrap style, and variable-font axes. It works on a text layer inside a component instance too (the layer's fonts are loaded first): use it for text the component has no property for, and `figma_set_instance_properties` where it has one.
 
 **Usage:**
 ```javascript
@@ -2977,23 +3050,24 @@ figma_get_design_system_summary()
 ```
 
 **Returns:**
-- Component count and categories
-- Variable collections and counts
-- Style summary (colors, text, effects)
-- Page structure overview
+- `components`: every component a designer can use, by name (`names`). A folder with more than 12 members (an icon set) is one `Icon/… (312)` line. `hidden` counts private (`.`, `_`), archived and deprecated components; `more` counts any beyond the 150-line cap. Nothing is left out without being counted.
+- `categories`: the top-level folders of component names with their counts (the 40 largest; `categoriesTotal` is the full number). Left out, with a note, when names have no folders and each component would be its own category.
+- `tokens`: counts per kind and the collection names; `collectionModes` gives the mode names of each collection that has more than one, the default first (a component can depend on a mode). `spacing` counts the number variables that gaps and padding take, read from their scopes (`GAP`), else their name, else their collection's name; `scale` is their values. `otherNumbers` counts the remaining number variables by kind (`radius`, `size`, `borderWidth`, `opacity`, `effect`, and `number` for one nothing identifies, such as an angle). `typography` counts the file's text styles plus the variables that drive type (font size, weight, line height, family). `effects` counts effect styles.
+- `totals`: components, component sets and tokens.
+- `specs`: Figma Specs documents in the file (title and page).
 
 ---
 
 ### `figma_get_token_values`
 
-Get all variable values organized by collection and mode.
+Get token names and values by type, in each collection's default mode.
 
 **Mode:** Local (not available in Cloud Mode)
 
 **Usage:**
 ```javascript
 figma_get_token_values({
-  type: "colors",      // "colors", "spacing" or "all" (default: "all")
+  type: "colors",      // "colors", "spacing", "typography" or "all" (default: "all")
   filter: "primary",   // optional: match token names
   limit: 50            // default: 50
 })
@@ -3001,10 +3075,13 @@ figma_get_token_values({
 
 Use it after `figma_get_design_system_summary` to get the values behind specific tokens.
 
-**Returns:**
-- Variables organized by collection
-- Values for each mode
-- Variable metadata
+**Returns** `tokens`, with up to `limit` entries per group:
+- `colors`: name → `{ value, scopes }`, the value a hex.
+- `spacing`: name → `{ value }` in px, for the variables gaps and padding take.
+- `numbers` (with `type: "spacing"` or `"all"`): the other number variables, name → `{ value, kind }`, where `kind` is `radius`, `size`, `borderWidth`, `opacity`, `effect` or `number`.
+- `typography`: text styles (`textStyle: true`, family, style, size, `styleId`), then the variables that drive type.
+
+Aliases are followed to their value. `value` is `null` when the alias leads to a variable that is not in the file (a library variable). A name used in more than one collection is listed as `Collection/name`, the form `figma_bind_tokens` takes. For other modes use `figma_get_variables`.
 
 ---
 
@@ -4062,8 +4139,8 @@ figma_lint_design({
 
 **Parameters:**
 - `nodeId` (optional): Node ID to lint (defaults to current page)
-- `rules` (optional): Rule filter — `["all"]` (default), `["wcag"]` (14 rules), `["design-system"]`, `["layout"]`, or specific rule IDs
-- `maxDepth` (optional): Maximum tree depth to traverse (default: 10)
+- `rules` (optional): Rule filter — default `["wcag", "design-system", "layout"]`; also `["best-practice"]`, `["all"]`, or specific rule IDs
+- `maxDepth` (optional): Maximum tree depth to traverse (default: 10). When it stops the walk, the result says so in `skipped`
 - `maxFindings` (optional): Maximum findings before stopping (default: 100)
 
 **Rule Groups:**
@@ -4081,7 +4158,7 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | Rule | Severity | Level | Description |
 |------|----------|-------|-------------|
 | `wcag-contrast` | critical | AA | Text contrast below 4.5:1 (3:1 for large text ≥24px or ≥18.5px bold) |
-| `wcag-non-text-contrast` | critical | AA | UI component/graphical object below 3:1 against background |
+| `wcag-non-text-contrast` | critical | AA | UI component/graphical object below 3:1 against background. A placed instance is checked as the component it is, whatever its layer was renamed to |
 | `wcag-color-only` | critical | A | Information conveyed only through color (no icon/border indicator) |
 | `wcag-target-size` | critical | AA | Interactive elements smaller than 24x24px |
 | `wcag-focus-indicator` | critical | AA | Interactive component missing a focus variant, or a focus variant with no ring, outline or shadow (on the variant or its layers) that its non-focus state doesn't already have — blocker for keyboard users |
@@ -4089,7 +4166,7 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | `wcag-text-size` | warning | best-practice | Text below 12px (readability best practice — WCAG 1.4.4 is about zoom support, not minimum size) |
 | `wcag-letter-spacing` | warning | best-practice | Negative letter spacing harms readability |
 | `wcag-image-alt` | warning | A | Image fills without description annotation |
-| `wcag-heading-hierarchy` | warning | A | Heading levels skip (e.g., H1 → H3) |
+| `wcag-heading-hierarchy` | warning | A | Heading levels skip (e.g., H1 → H3). Levels are read only where the design states them: `H2` / `Heading 3` in a layer, text style or component name, or a `Level` property. Never guessed from font size |
 | `wcag-reflow` | warning | AA | Fixed-position frames; content must support 320px min width (400% zoom on 1280px) |
 | `wcag-reading-order` | warning | A | Layer order doesn't match visual reading order |
 | `wcag-line-height` | info | best-practice | Line height below 1.5x (WCAG 1.4.12 requires supporting user overrides, not specific defaults) |
@@ -4097,8 +4174,8 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
 | `token-misuse` | warning | — | Variable name prefix doesn't match usage (e.g., bg/* token as text fill) |
 | `hardcoded-color` | warning | — | Solid fills not bound to a variable or style |
 | `no-text-style` | warning | — | Text nodes without an applied text style |
-| `default-name` | warning | — | Nodes with generic Figma names |
-| `detached-component` | warning | — | Frames with component naming but not a component |
+| `default-name` | warning | — | Layers with generic Figma names (`Frame 12`). Instances are exempt: one named after its component is correctly named |
+| `detached-component` | warning | — | Frames Figma records as detached from an instance (`detachedFrom` names the component). A `/` in a frame's name is not a signal |
 | `no-autolayout` | warning | — | Frames with 2+ children without auto-layout |
 | `empty-container` | info | — | Frames with zero children |
 
@@ -4115,7 +4192,8 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
       "count": 3,
       "description": "Text does not meet WCAG AA contrast ratio",
       "nodes": [
-        { "id": "1:2", "name": "Label", "ratio": "2.3:1", "required": "4.5:1", "fg": "#AAAAAA", "bg": "#FFFFFF" }
+        { "id": "I5:1;1:2", "name": "label", "type": "TEXT", "path": "Toolbar > Button > label", "definedBy": "Button",
+          "ratio": "2.3:1", "required": "4.5:1", "fg": "#AAAAAA", "bg": "#FFFFFF" }
       ]
     }
   ],
@@ -4124,9 +4202,23 @@ Each finding includes a `wcagLevel` field (`a`, `aa`, or `best-practice`) so tea
     "warning": 8,
     "info": 1,
     "total": 12
-  }
+  },
+  "designSystemIssues": {
+    "note": "Layers inside component instances…",
+    "total": 2,
+    "items": [
+      { "component": "Kbd", "rule": "no-text-style", "severity": "warning", "layer": "⌘", "type": "TEXT", "count": 2, "nodeIds": ["I8:1;16:6", "I8:2;16:6"] }
+    ]
+  },
+  "skipped": { "hiddenLayers": 4 }
 }
 ```
+
+**Reading the result:**
+- Every finding carries the node's `type` and its `path` from the linted root. `definedBy` names the component that defines the node: the instance's own component, or the nearest enclosing instance's for a layer inside one. A finding with `definedBy` is fixed in that component (or by picking another variant), not by overriding the instance.
+- `designSystemIssues` holds the naming, style and layout findings (`design-system` and `layout` rules) on layers **inside** component instances, once per component layer with a `count`. They can't be fixed from the instance, so they aren't in `categories` or `summary`. A value that was overridden on the instance stays in `categories` with `overriddenOnInstance: true`. WCAG findings always stay in `categories`.
+- Hidden layers aren't rendered and aren't linted (`skipped.hiddenLayers`), except layers hidden inside a component definition you lint directly. `skipped.belowMaxDepth` counts layers whose children weren't visited because of `maxDepth`.
+- `notes` says when a rule couldn't check something, e.g. headings that state no level.
 
 **Natural language triggers:**
 - "Check my design for accessibility issues"

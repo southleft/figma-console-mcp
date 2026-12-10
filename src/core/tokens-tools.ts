@@ -46,6 +46,7 @@ import {
 import type { McpServer } from "@modelcontextprotocol/server";
 import { extractFigmaUrlInfo } from "./figma-api.js";
 import { createChildLogger } from "./logger.js";
+import { readVariablesLive } from "./variables-read.js";
 import { confirmStep, fingerprint, notConfirmedResult } from "./confirm.js";
 import type { ComposedColor } from "./tokens/types.js";
 import {
@@ -93,7 +94,7 @@ const logger = createChildLogger({ component: "tokens-tools" });
  * on every exported token document. Kept in sync with package.json by
  * scripts/release.sh — see step 3 of the release flow.
  */
-const MCP_VERSION = "2.5.1";
+const MCP_VERSION = "2.5.2";
 
 const EXPORT_TOOL_DESCRIPTION = `Export Figma variables to design token files in your codebase. Bidirectional with figma_import_tokens — together they replace Style Dictionary and Tokens Studio's export pipeline for the popular styling methods.
 
@@ -1177,23 +1178,6 @@ async function handleImport(
 // ============================================================================
 // HELPERS
 // ============================================================================
-
-/**
- * Read local variables live through the Plugin API (EXECUTE_CODE), unwrapped
- * to the same shape as the plugin's VARIABLES_DATA snapshot.
- */
-async function readVariablesLive(
-	connector: any,
-	fileKey?: string,
-): Promise<any> {
-	const raw = await connector.getVariables(fileKey);
-	const data = raw?.result?.variables ? raw.result : raw;
-	if (!data || data.success === false || !Array.isArray(data.variables)) {
-		const reason = data?.error || raw?.error || "no variable data returned";
-		throw new Error(`live variable read failed: ${reason}`);
-	}
-	return data;
-}
 
 /**
  * Extract a Figma file key from a URL or return the string as-is if it's

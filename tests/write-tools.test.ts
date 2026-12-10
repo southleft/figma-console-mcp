@@ -186,8 +186,9 @@ describe("Write Tools", () => {
 			expect(parsed.error).toContain("Node is locked");
 		});
 
-		it("figma_clone_node throws when connector returns success:false", async () => {
-			mockConnector.cloneNode.mockResolvedValue({
+		it("figma_clone_node throws when the plugin reports a failure", async () => {
+			// The clone runs as a script (so the copy can be placed), not the plugin's CLONE_NODE command.
+			mockConnector.executeCodeViaUI.mockResolvedValue({
 				success: false,
 				error: "Cannot clone page node",
 			});
@@ -216,14 +217,46 @@ describe("Write Tools", () => {
 	// ========================================================================
 
 	describe("response shapes", () => {
-		it("figma_resize_node includes dimensions in success message", async () => {
+		it("figma_resize_node reports the node's actual dimensions", async () => {
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 300, height: 150 },
+			});
 			const tool = server._getTool("figma_resize_node");
 			const result = await tool.handler({ nodeId: "1:1", width: 300, height: 150 });
 			const parsed = parseResult(result);
 
 			expect(parsed.success).toBe(true);
-			expect(parsed.message).toContain("300");
-			expect(parsed.message).toContain("150");
+			expect(parsed.message).toBe("Node resized to 300x150");
+			expect(parsed.warning).toBeUndefined();
+		});
+
+		it("figma_resize_node warns when the node didn't take the requested size", async () => {
+			// What an older plugin returns for withConstraints:false on a Hug axis.
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 65, height: 38 },
+			});
+			const tool = server._getTool("figma_resize_node");
+			const result = await tool.handler({ nodeId: "1:1", width: 240, height: 38, withConstraints: false });
+			const parsed = parseResult(result);
+
+			expect(parsed.message).toBe("Node resized to 65x38");
+			expect(parsed.warning).toContain("Requested 240x38, but the node is 65x38");
+		});
+
+		it("figma_resize_node passes through sizingChanged", async () => {
+			const sizingChanged = [{ axis: "width", from: "HUG", to: "FIXED" }];
+			mockConnector.resizeNode.mockResolvedValueOnce({
+				success: true,
+				node: { id: "1:1", width: 240, height: 38 },
+				sizingChanged,
+			});
+			const tool = server._getTool("figma_resize_node");
+			const result = await tool.handler({ nodeId: "1:1", width: 240, height: 38, allowSizingChange: true });
+			const parsed = parseResult(result);
+
+			expect(parsed.sizingChanged).toEqual(sizingChanged);
 		});
 
 		it("figma_move_node includes coordinates in success message", async () => {
@@ -278,9 +311,16 @@ describe("Write Tools", () => {
 
 		it("figma_resize_node passes withConstraints default", async () => {
 			const tool = server._getTool("figma_resize_node");
-			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true });
+			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true, allowSizingChange: false });
 
-			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true);
+			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true, false);
+		});
+
+		it("figma_resize_node forwards allowSizingChange", async () => {
+			const tool = server._getTool("figma_resize_node");
+			await tool.handler({ nodeId: "1:1", width: 100, height: 50, withConstraints: true, allowSizingChange: true });
+
+			expect(mockConnector.resizeNode).toHaveBeenCalledWith("1:1", 100, 50, true, true);
 		});
 
 		it("figma_set_fills passes fill array to connector", async () => {
@@ -734,6 +774,149 @@ describe("Write Tools", () => {
 				type: "VARIABLE_ALIAS",
 				id: "VariableID:existing:1",
 			});
+		});
+
+		// One name in two collections. The first is taken, as the tool's description
+		// says, and until now nothing said so: the alias could sit on the wrong
+		// collection's variable. The warning names each with the reference that selects it.
+		const twoCollections = () =>
+			makeSandbox({
+				existingVars: [
+					{ id: "VariableID:53:1370", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:scheme" },
+					{ id: "VariableID:1834:2757", name: "semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:contrast" },
+					{ id: "VariableID:9:1", name: "semantic/color/border", resolvedType: "COLOR", variableCollectionId: "VC:scheme" },
+				],
+				existingCollections: [
+					{ id: "VC:scheme", name: "Color Scheme" },
+					{ id: "VC:contrast", name: "Contrast" },
+				],
+			});
+
+		it("takes the first of a name that exists in two collections, and says how to pick the other", async () => {
+			const sandbox = twoCollections();
+			const { tool } = setupWithSandbox(sandbox);
+			const result = await tool.handler({
+				collectionName: "Components",
+				modes: ["Default", "Dense"],
+				tokens: [
+					{ name: "card/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}", Dense: "{semantic.color.background.weak}" } },
+					{ name: "panel/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}" } },
+					// A name in one collection only: nothing to say.
+					{ name: "card/border", resolvedType: "COLOR", values: { Default: "{semantic.color.border}" } },
+				],
+			});
+
+			const parsed = parseResult(result);
+			expect(parsed.created).toBe(3);
+			const first = { type: "VARIABLE_ALIAS", id: "VariableID:53:1370" };
+			expect(findVar(sandbox, "card/background").valuesByMode).toEqual({ m0: first, m1: first });
+			expect(findVar(sandbox, "panel/background").valuesByMode.m0).toEqual(first);
+			expect(findVar(sandbox, "card/border").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:9:1" });
+			// Once per reference, however many values use it.
+			expect(parsed.warnings).toEqual([
+				"Reference {semantic.color.background.weak} matches 2 variables. The alias points at the first, {Color Scheme.semantic.color.background.weak}. To point it at another, use {Contrast.semantic.color.background.weak} as the value.",
+			]);
+			// The alias was created: not an error on the token.
+			expect(parsed.results.every((r: any) => r.valueErrors === undefined)).toBe(true);
+		});
+
+		it("resolves each reference the warning names to that variable, with no warning", async () => {
+			const sandbox = twoCollections();
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({
+					collectionName: "Components",
+					modes: ["Default"],
+					tokens: [
+						{ name: "a", resolvedType: "COLOR", values: { Default: "{Color Scheme.semantic.color.background.weak}" } },
+						{ name: "b", resolvedType: "COLOR", values: { Default: "{Contrast.semantic.color.background.weak}" } },
+					],
+				}),
+			);
+			expect(parsed.warnings).toEqual([]);
+			expect(findVar(sandbox, "a").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:53:1370" });
+			expect(findVar(sandbox, "b").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1834:2757" });
+		});
+
+		it("still takes an exact name ahead of ones that differ in case", async () => {
+			const sandbox = makeSandbox({
+				existingVars: [
+					{ id: "VariableID:1:1", name: "Color/Base", resolvedType: "COLOR", variableCollectionId: "VC:a" },
+					{ id: "VariableID:2:1", name: "color/base", resolvedType: "COLOR", variableCollectionId: "VC:b" },
+					{ id: "VariableID:3:1", name: "COLOR/BASE", resolvedType: "COLOR", variableCollectionId: "VC:c" },
+				],
+				existingCollections: [{ id: "VC:a", name: "Old" }, { id: "VC:b", name: "New" }, { id: "VC:c", name: "v1.2 Tokens" }],
+			});
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({
+					collectionName: "Semantic",
+					modes: ["Default"],
+					tokens: [
+						{ name: "exact", resolvedType: "COLOR", values: { Default: "{color.base}" } },
+						// No exact match: the three that differ only in case, the first taken.
+						{ name: "loose", resolvedType: "COLOR", values: { Default: "{Color.base}" } },
+					],
+				}),
+			);
+			expect(findVar(sandbox, "exact").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:2:1" });
+			expect(findVar(sandbox, "loose").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1:1" });
+			// A collection name with a "." in it cannot lead a reference: its variable is named by id.
+			expect(parsed.warnings).toEqual([
+				"Reference {Color.base} matches 3 variables. The alias points at the first, {Old.Color.Base}. To point it at another, use {New.color.base} or VariableID:3:1 as the value.",
+			]);
+		});
+
+		it("names the variables by id when two collections share the name a reference starts with", async () => {
+			const sandbox = makeSandbox({
+				existingVars: [
+					{ id: "VariableID:1:1", name: "color/base", resolvedType: "COLOR", variableCollectionId: "VC:a" },
+					{ id: "VariableID:2:1", name: "color/base", resolvedType: "COLOR", variableCollectionId: "VC:b" },
+				],
+				existingCollections: [
+					{ id: "VC:a", name: "Primitives" },
+					{ id: "VC:b", name: "Primitives" },
+				],
+			});
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({
+					collectionName: "Semantic",
+					modes: ["Default"],
+					tokens: [
+						{ name: "color/bg", resolvedType: "COLOR", values: { Default: "{primitives.color.base}" } },
+						// The id the warning gives is a value the tool takes.
+						{ name: "color/bg2", resolvedType: "COLOR", values: { Default: "VariableID:2:1" } },
+					],
+				}),
+			);
+			expect(findVar(sandbox, "color/bg").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:1:1" });
+			expect(findVar(sandbox, "color/bg2").valuesByMode.m0).toEqual({ type: "VARIABLE_ALIAS", id: "VariableID:2:1" });
+			expect(parsed.warnings).toEqual([
+				"Reference {primitives.color.base} matches 2 variables. The alias points at the first, VariableID:1:1. To point it at another, use VariableID:2:1 as the value.",
+			]);
+		});
+
+		it("names a variable by id when the collection-first reference would find another variable", async () => {
+			// "Contrast/semantic/color/background/weak" is also the name of a variable:
+			// {Contrast.semantic.color.background.weak} would resolve to that one.
+			const sandbox = twoCollections();
+			const env = await sandbox.figma.variables.getLocalVariablesAsync();
+			env.push({ id: "VariableID:7:7", name: "Contrast/semantic/color/background/weak", resolvedType: "COLOR", variableCollectionId: "VC:scheme", description: "", valuesByMode: {}, setValueForMode() {} });
+			sandbox.figma.variables.getLocalVariablesAsync = async () => env;
+			const { tool } = setupWithSandbox(sandbox);
+			const parsed = parseResult(
+				await tool.handler({ collectionName: "Components", modes: ["Default"], tokens: [{ name: "card/background", resolvedType: "COLOR", values: { Default: "{semantic.color.background.weak}" } }] }),
+			);
+			expect(parsed.warnings).toEqual([
+				"Reference {semantic.color.background.weak} matches 2 variables. The alias points at the first, {Color Scheme.semantic.color.background.weak}. To point it at another, use VariableID:1834:2757 as the value.",
+			]);
+		});
+
+		it("says in its description that the first is taken and named in warnings", () => {
+			const text = readFileSync(join(__dirname, "..", "src", "core", "write-tools.ts"), "utf-8");
+			expect(text).toContain("A name that exists in several collections resolves to the first of them, and warnings[] names each with the reference that selects it.");
+			expect(text).not.toContain("and a name that exists in several collections, skip that value");
 		});
 
 		it("skips unresolvable references with a per-item warning without failing the batch", async () => {

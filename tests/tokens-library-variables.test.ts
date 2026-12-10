@@ -212,6 +212,34 @@ describe("review fixes", () => {
 		expect(css).not.toMatch(/var\(--gray/);
 	});
 
+	it("a library chain that leaves a collection and comes back returns in the mode it left in", () => {
+		// theme (Light, Dark) → library "scheme" (Light, Dark) → library "contrast"
+		// (one mode) → "scheme" again. The way back took its mode from the hop
+		// before and landed in the first one, so Dark was written with Light's value.
+		const A = "VariableCollectionId:aaa/1:0", B = "VariableCollectionId:bbb/1:0";
+		const chained: LibraryVariables = {
+			collections: [
+				{ id: A, name: "scheme", key: "aaaaa1111", modes: [{ modeId: "2:0", name: "Light" }, { modeId: "2:1", name: "Dark" }], variableIds: [], library: { collectionKey: "aaaaa1111" } },
+				{ id: B, name: "contrast", key: "bbbbb2222", modes: [{ modeId: "3:0", name: "Value" }], variableIds: [], library: { collectionKey: "bbbbb2222" } },
+			],
+			variables: [
+				{ id: "VariableID:aaa/1:1", name: "layer/control", key: "k1", resolvedType: "COLOR", variableCollectionId: A, valuesByMode: { "2:0": alias("VariableID:bbb/1:1"), "2:1": alias("VariableID:bbb/1:1") }, remote: true },
+				{ id: "VariableID:bbb/1:1", name: "strong", key: "k2", resolvedType: "COLOR", variableCollectionId: B, valuesByMode: { "3:0": alias("VariableID:aaa/1:2") }, remote: true },
+				{ id: "VariableID:aaa/1:2", name: "background/strong", key: "k3", resolvedType: "COLOR", variableCollectionId: A, valuesByMode: { "2:0": hex(0.9, 0.9, 0.9), "2:1": hex(0.2, 0.2, 0.2) }, remote: true },
+			],
+			missing: [],
+			truncated: false,
+		};
+		const file = {
+			collections: [{ id: "VariableCollectionId:1:0", name: "theme", modes: [{ modeId: "1:0", name: "Light" }, { modeId: "1:1", name: "Dark" }], variableIds: ["VariableID:1:1"] }],
+			variables: [{ id: "VariableID:1:1", name: "surface", resolvedType: "COLOR", variableCollectionId: "VariableCollectionId:1:0", valuesByMode: { "1:0": alias("VariableID:aaa/1:1"), "1:1": alias("VariableID:aaa/1:1") } }],
+		};
+		const d = convertFigmaVariablesToDocument(withLibraryVariables(file, chained), {}).document;
+		const { doc: inlined, unresolved } = inlineLibraryReferences(d);
+		expect(unresolved).toBe(0);
+		expect(inlined.sets[0].tokens[0].values).toMatchObject({ Light: { literal: "#E6E6E6" }, Dark: { literal: "#333333" } });
+	});
+
 	it("import compares library references by variable, however the file wrote them", () => {
 		const figmaDoc = doc();
 		// An export from before this change (or libraryTokens: "skip"): opaque references, no library sets.

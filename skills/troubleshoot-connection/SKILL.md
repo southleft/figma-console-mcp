@@ -63,7 +63,7 @@ Each MCP client window can start its own server; they take successive ports in 9
 
 ```bash
 pkill -f figma-console-mcp
-rm -f "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
+rm -f ~/.figma-console-mcp/ports/*.json "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
 ```
 
 then reload the plugin. Never kill processes on the user's machine without asking.

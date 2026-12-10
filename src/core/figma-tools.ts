@@ -29,7 +29,9 @@ import {
 	augmentWithExtendedCollections,
 	countOverrides,
 	extendedCollectionView,
+	resolveValueInCollection,
 } from "./extended-collections.js";
+import { readBridgeVariables } from "./variables-read.js";
 
 const logger = createChildLogger({ component: "figma-tools" });
 
@@ -421,6 +423,17 @@ const hasModeValue = (
 	Object.prototype.hasOwnProperty.call(valuesByMode, modeId) &&
 	valuesByMode[modeId] !== undefined;
 
+/**
+ * What the caller must know about how this data was read: it is the plugin's
+ * old snapshot, or the extended collections could not be read. Kept on the
+ * cached data, so an answer from the cache says it too.
+ */
+function readWarnings(data: any): string[] {
+	return [data?.staleSnapshotWarning, data?.extendedCollectionsWarning].filter(
+		(w): w is string => typeof w === "string" && w.length > 0,
+	);
+}
+
 function generateSummary(data: any): any {
 	const summary = {
 		fileKey: data.fileKey,
@@ -459,9 +472,7 @@ function generateSummary(data: any): any {
 			})) || [],
 		variables_by_type: {} as Record<string, number>,
 		variable_names: [] as string[],
-		...(data.extendedCollectionsWarning
-			? { warnings: [data.extendedCollectionsWarning] }
-			: {}),
+		...(readWarnings(data).length > 0 ? { warnings: readWarnings(data) } : {}),
 	};
 	const extendedCount = (data.variableCollections ?? []).filter(
 		(c: any) => c.isExtension,
@@ -482,6 +493,24 @@ function generateSummary(data: any): any {
 	summary.variable_names = names;
 
 	return summary;
+}
+
+/**
+ * The mode of ONE collection that a `mode` filter names: by id, else by name
+ * (case-insensitive), else the first mode whose name contains the text. The
+ * exact name wins, so "Dark" does not land on "Dark dimmed".
+ */
+export function matchMode(
+	collection: any,
+	filter: string,
+): { modeId: string; name: string } | null {
+	const modes: any[] = collection?.modes || [];
+	const wanted = filter.toLowerCase();
+	const hit =
+		modes.find((m: any) => (m.modeId ?? m.id) === filter) ??
+		modes.find((m: any) => m.name?.toLowerCase() === wanted) ??
+		modes.find((m: any) => m.name?.toLowerCase().includes(wanted));
+	return hit ? { modeId: hit.modeId ?? hit.id, name: hit.name } : null;
 }
 
 /**
@@ -538,57 +567,35 @@ function applyFilters(
 		}
 	}
 
-	// Find target mode ID if mode filter specified (needed for both filtering and transformation)
-	let targetModeId: string | null = null;
-	let targetModeName: string | null = null;
-	if (filters.mode) {
-		const modeFilter = filters.mode.toLowerCase();
-		// Try direct mode ID match first
-		if (data.variableCollections || filteredCollections.length > 0) {
-			for (const collection of filteredCollections) {
-				if (collection.modes) {
-					const mode = collection.modes.find(
-						(m: any) =>
-							m.modeId === filters.mode ||
-							m.name?.toLowerCase().includes(modeFilter),
-					);
-					if (mode) {
-						targetModeId = mode.modeId;
-						targetModeName = mode.name;
-						break;
-					}
-				}
-			}
+	// The mode filter is matched in each variable's OWN collection. It used to
+	// be matched once, in the first collection that had such a mode, and that
+	// one mode id was then read from every variable: with a mode called
+	// "Default" in five collections, the variables of four of them passed the
+	// filter and came back with no value.
+	const allCollections: any[] =
+		data.variableCollections || data.collections || filteredCollections;
+	const modeByCollection = new Map<string, { modeId: string; name: string } | null>();
+	const modeFor = (v: any): { modeId: string; name: string | null } | null => {
+		if (!filters.mode) return null;
+		const id = v.variableCollectionId;
+		if (!modeByCollection.has(id)) {
+			modeByCollection.set(
+				id,
+				matchMode(allCollections.find((c: any) => c.id === id), filters.mode),
+			);
 		}
-	}
+		const own = modeByCollection.get(id);
+		if (own) return own;
+		// No such mode by name in its collection: only a mode id it holds counts.
+		return hasModeValue(v.valuesByMode, filters.mode)
+			? { modeId: filters.mode, name: null }
+			: null;
+	};
 
-	// Filter by mode name or ID
 	if (filters.mode) {
 		filteredVariables = filteredVariables.filter((v: any) => {
-			// Check if variable has values for the specified mode
-			if (v.valuesByMode) {
-				// Try to match by mode ID directly
-				if (hasModeValue(v.valuesByMode, filters.mode)) {
-					return true;
-				}
-				// Try using resolved targetModeId
-				if (hasModeValue(v.valuesByMode, targetModeId)) {
-					return true;
-				}
-				// Try to match by mode name through collections
-				const collection = filteredCollections.find(
-					(c: any) => c.id === v.variableCollectionId,
-				);
-				if (collection?.modes) {
-					const mode = collection.modes.find(
-						(m: any) =>
-							m.name?.toLowerCase().includes(filters.mode!.toLowerCase()) ||
-							m.modeId === filters.mode,
-					);
-					return !!mode && hasModeValue(v.valuesByMode, mode.modeId);
-				}
-			}
-			return false;
+			const m = modeFor(v);
+			return !!m && hasModeValue(v.valuesByMode, m.modeId);
 		});
 	}
 
@@ -597,42 +604,17 @@ function applyFilters(
 	if (verbosity !== "full") {
 		filteredVariables = filteredVariables.map((v: any) => {
 			const variable = { ...v };
-			// Use original collections array for lookup, not filtered, since we need mode metadata
-			// Handle both variableCollections and collections property names
-			const collections = data.variableCollections || data.collections || [];
-			const collection = collections.find(
-				(c: any) => c.id === v.variableCollectionId,
-			);
-
-			if (verbosity === "inventory") {
-				// Inventory: Remove valuesByMode entirely, add mode count
-				delete variable.valuesByMode;
-				if (collection?.modes) {
-					variable.modeCount = collection.modes.length;
-				}
-			} else if (verbosity === "summary") {
-				// Summary: Replace valuesByMode with mode names array
-				if (variable.valuesByMode && collection?.modes) {
-					variable.modeNames = collection.modes.map((m: any) => m.name);
-					variable.modeCount = collection.modes.length;
-				}
+			// The modes of a collection are stated once, on the collection. Each
+			// variable used to repeat them (modeNames, modeCount, modeMetadata),
+			// and only on some read paths.
+			if (verbosity === "inventory" || verbosity === "summary") {
 				delete variable.valuesByMode;
 			} else if (verbosity === "standard") {
-				// Standard: If mode parameter specified, filter to that mode only
-				if (targetModeId && variable.valuesByMode) {
-					const singleModeValue = variable.valuesByMode[targetModeId];
-					variable.valuesByMode = { [targetModeId]: singleModeValue };
-					variable.selectedMode = {
-						modeId: targetModeId,
-						modeName: targetModeName,
-					};
-				}
-				// If no mode specified, keep all valuesByMode but add metadata for context
-				else if (variable.valuesByMode && collection?.modes) {
-					variable.modeMetadata = collection.modes.map((m: any) => ({
-						modeId: m.modeId,
-						modeName: m.name,
-					}));
+				// A mode filter keeps that mode's value only
+				const m = modeFor(v);
+				if (m && variable.valuesByMode) {
+					variable.valuesByMode = { [m.modeId]: variable.valuesByMode[m.modeId] };
+					variable.selectedMode = { modeId: m.modeId, modeName: m.name };
 				}
 			}
 
@@ -646,7 +628,6 @@ function applyFilters(
 				name: v.name,
 				resolvedType: v.resolvedType,
 				variableCollectionId: v.variableCollectionId,
-				...(v.modeCount && { modeCount: v.modeCount }),
 			}));
 		} else if (verbosity === "summary") {
 			filteredVariables = filteredVariables.map((v: any) => ({
@@ -654,8 +635,6 @@ function applyFilters(
 				name: v.name,
 				resolvedType: v.resolvedType,
 				variableCollectionId: v.variableCollectionId,
-				...(v.modeNames && { modeNames: v.modeNames }),
-				...(v.modeCount && { modeCount: v.modeCount }),
 				...(v.definedInCollectionId && {
 					definedInCollectionId: v.definedInCollectionId,
 				}),
@@ -674,7 +653,6 @@ function applyFilters(
 				variableCollectionId: v.variableCollectionId,
 				...(v.scopes && { scopes: v.scopes }),
 				...(v.selectedMode && { selectedMode: v.selectedMode }),
-				...(v.modeMetadata && { modeMetadata: v.modeMetadata }),
 				...(v.definedInCollectionId && {
 					definedInCollectionId: v.definedInCollectionId,
 				}),
@@ -788,16 +766,46 @@ function evictOldestCacheEntry(
 }
 
 /**
+ * The lookup maps alias resolution needs, from REST data as formatVariables
+ * returns it. Call it BEFORE the lists are filtered, stripped by verbosity or
+ * cut to a page: built afterwards, an alias whose target fell outside the
+ * filter or the page could not be followed, and a row whose values the
+ * verbosity removed had nothing to resolve.
+ *
+ * Local entries win over published ones with the same id: the published
+ * endpoint lists a variable without its values.
+ */
+export function buildAliasMaps(
+	local: { variables?: any[]; collections?: any[] } | null | undefined,
+	published?: { variables?: any[]; collections?: any[] } | null,
+): { allVariablesMap: Map<string, any>; collectionsMap: Map<string, any> } {
+	const allVariablesMap = new Map<string, any>();
+	const collectionsMap = new Map<string, any>();
+	for (const source of [published, local]) {
+		for (const v of source?.variables || []) allVariablesMap.set(v.id, v);
+		for (const c of source?.collections || []) collectionsMap.set(c.id, c);
+	}
+	return { allVariablesMap, collectionsMap };
+}
+
+/**
  * Resolve variable aliases to their final values for all modes
  * @param variables Array of variables to resolve
  * @param allVariablesMap Map of all variables by ID for lookup
  * @param collectionsMap Map of collections by ID for mode info
+ * @param opts.compact Write the bare value under each mode name instead of
+ *   { value, aliasTo }. Used at inventory and summary verbosity: where every
+ *   variable is an alias in every mode, the wrapper and the alias name were
+ *   most of the answer (up to 780 characters to state one value).
+ * @param opts.mode Keep only the mode this filter names in each variable's
+ *   own collection (see matchMode).
  * @returns Variables with added resolvedValuesByMode field
  */
 export function resolveVariableAliases(
 	variables: any[],
 	allVariablesMap: Map<string, any>,
 	collectionsMap: Map<string, any>,
+	opts: { compact?: boolean; mode?: string } = {},
 ): any[] {
 	// Helper to format color value to hex
 	const formatColorToHex = (color: any): string | null => {
@@ -843,10 +851,80 @@ export function resolveVariableAliases(
 		return modeKeys.length > 0 ? modeKeys[0] : null;
 	};
 
+	// The same data in the shape the extended-collection helpers read: an
+	// extended collection keeps its overrides on the collection, not on the variables.
+	const dataView = {
+		variables: Array.from(allVariablesMap.values()),
+		variableCollections: Array.from(collectionsMap.values()),
+	};
+
+	/** Does `collectionId` extend `ancestorId`, at any depth? */
+	const extendsCollection = (collectionId: string, ancestorId: string): boolean => {
+		let c = collectionsMap.get(collectionId);
+		for (let depth = 0; c?.isExtension && depth < 16; depth++) {
+			if (c.parentVariableCollectionId === ancestorId) return true;
+			c = collectionsMap.get(c.parentVariableCollectionId);
+		}
+		return false;
+	};
+
+	/**
+	 * The raw value an alias target holds for the mode being resolved. `ctx` is
+	 * the collection and mode whose value was asked for:
+	 *  - a target in that same collection is read in that same mode, also when
+	 *    the chain left the collection and came back to it;
+	 *  - a target that collection inherits (it is an extended collection) is
+	 *    read through it, its overrides included;
+	 *  - a target in any other collection is read in that collection's default
+	 *    mode, because nothing says which of its modes applies.
+	 * It used to be the default mode in every case, so "Dark" of a variable
+	 * aliasing another variable of its own collection reported the target's
+	 * "Light" value.
+	 */
+	const targetValueFor = (
+		targetVar: any,
+		ctx: { collectionId: string; modeId: string },
+	): unknown => {
+		const home = targetVar.variableCollectionId;
+		if (home === ctx.collectionId) return targetVar.valuesByMode?.[ctx.modeId];
+		if (extendsCollection(ctx.collectionId, home)) {
+			return resolveValueInCollection(dataView, ctx.collectionId, targetVar.id, ctx.modeId)?.value;
+		}
+		const defaultModeId = getDefaultModeId(collectionsMap.get(home), targetVar);
+		return defaultModeId ? targetVar.valuesByMode?.[defaultModeId] : undefined;
+	};
+
+	/**
+	 * The name an alias target is reported under. Figma allows one name in
+	 * several collections, and a variable often aliases its namesake in another
+	 * collection: under the bare name that read as an alias to itself. Such a
+	 * target is written "Collection/name", the form figma_bind_tokens takes; the
+	 * id is added only if two collections share that name as well.
+	 */
+	let nameUses: Map<string, number> | null = null;
+	const collectionNameOf = (v: any): string | undefined =>
+		collectionsMap.get(v.variableCollectionId)?.name;
+	const aliasLabel = (target: any): string => {
+		if (!nameUses) {
+			nameUses = new Map();
+			for (const v of allVariablesMap.values()) {
+				for (const key of [v.name, `${collectionNameOf(v)}/${v.name}`]) {
+					nameUses.set(key, (nameUses.get(key) ?? 0) + 1);
+				}
+			}
+		}
+		if ((nameUses.get(target.name) ?? 0) < 2) return target.name;
+		const collectionName = collectionNameOf(target);
+		if (!collectionName) return `${target.name} (${target.id})`;
+		const qualified = `${collectionName}/${target.name}`;
+		return (nameUses.get(qualified) ?? 0) < 2 ? qualified : `${qualified} (${target.id})`;
+	};
+
 	// Helper to resolve a single value, following alias chains
 	const resolveValue = (
 		value: any,
 		resolvedType: string,
+		ctx: { collectionId: string; modeId: string },
 		visited: Set<string> = new Set(),
 		depth = 0,
 	): { resolved: any; aliasChain?: string[] } => {
@@ -876,26 +954,14 @@ export function resolveVariableAliases(
 				return { resolved: null, aliasChain: Array.from(visited) };
 			}
 
-			// Get the target's collection to find its default mode
-			const targetCollection = collectionsMap.get(
-				targetVar.variableCollectionId,
-			);
-			const targetModeId = getDefaultModeId(targetCollection, targetVar);
-
-			if (!targetModeId) {
-				logger.debug(
-					{ targetId, collectionId: targetVar.variableCollectionId },
-					"Could not determine target mode ID",
-				);
-				return { resolved: null, aliasChain: Array.from(visited) };
-			}
-
-			const targetValue = targetVar.valuesByMode?.[targetModeId];
+			// The target's value for the mode being resolved (see targetValueFor)
+			const targetValue = targetValueFor(targetVar, ctx);
 			if (targetValue === undefined) {
 				logger.debug(
 					{
 						targetId,
-						targetModeId,
+						collectionId: targetVar.variableCollectionId,
+						forMode: ctx,
 						availableModes: Object.keys(targetVar.valuesByMode || {}),
 					},
 					"Target value not found for mode",
@@ -907,12 +973,13 @@ export function resolveVariableAliases(
 			const result = resolveValue(
 				targetValue,
 				targetVar.resolvedType,
+				ctx,
 				visited,
 				depth + 1,
 			);
 			return {
 				resolved: result.resolved,
-				aliasChain: [targetVar.name, ...(result.aliasChain || [])],
+				aliasChain: [aliasLabel(targetVar), ...(result.aliasChain || [])],
 			};
 		}
 
@@ -930,12 +997,14 @@ export function resolveVariableAliases(
 			const color = resolveValue(
 				value.color,
 				"COLOR",
+				ctx,
 				new Set(visited),
 				depth + 1,
 			);
 			const opacity = resolveValue(
 				value.opacity,
 				"FLOAT",
+				ctx,
 				new Set(visited),
 				depth + 1,
 			);
@@ -973,36 +1042,56 @@ export function resolveVariableAliases(
 
 	// Process each variable
 	return variables.map((variable) => {
-		const collection = collectionsMap.get(variable.variableCollectionId);
+		// Inventory rows name their collection `collectionId`; every other shape
+		// says `variableCollectionId`. Reading only the second left every
+		// inventory row with an empty resolvedValuesByMode.
+		const collectionId: string =
+			variable.variableCollectionId ?? variable.collectionId;
+		const collection = collectionsMap.get(collectionId);
 		const modes = collection?.modes || [];
 
-		const resolvedValuesByMode: Record<
-			string,
-			{ value: any; aliasTo?: string }
-		> = {};
+		// Per mode name: { value, aliasTo? }, or the bare value when compact
+		const resolvedValuesByMode: Record<string, any> = {};
+		const onlyMode = opts.mode ? matchMode(collection, opts.mode) : null;
 
-		// Use the full cached variable's valuesByMode if the response variable was stripped by verbosity filtering
-		const fullVariable = allVariablesMap.get(variable.id);
-		const valuesByMode = variable.valuesByMode || fullVariable?.valuesByMode;
+		// A row stripped by verbosity has no values (inventory: no type either):
+		// take them from the full variable.
+		const fullVariable =
+			allVariablesMap.get(variable.id) ??
+			collection?.libraryVariables?.find((v: any) => v.id === variable.id);
+		const resolvedType = variable.resolvedType ?? fullVariable?.resolvedType;
+		const rawValueIn = (modeId: string): unknown => {
+			if (variable.valuesByMode) return variable.valuesByMode[modeId];
+			// A row of an extended collection: the variable lives in the parent
+			// collection, keyed by the parent's modes, so read it through the chain.
+			if (collection?.isExtension) {
+				return resolveValueInCollection(dataView, collectionId, variable.id, modeId)?.value;
+			}
+			return fullVariable?.valuesByMode?.[modeId];
+		};
 
 		for (const mode of modes) {
 			const modeId = getModeId(mode);
 			if (!modeId) continue;
+			if (opts.mode && modeId !== onlyMode?.modeId) continue;
 
-			const rawValue = valuesByMode?.[modeId];
+			const rawValue = rawValueIn(modeId);
 			if (rawValue === undefined) continue;
 
 			const { resolved, aliasChain } = resolveValue(
 				rawValue,
-				variable.resolvedType,
+				resolvedType,
+				{ collectionId, modeId },
 				new Set(),
 			);
 
 			const modeName = mode.name || modeId;
-			resolvedValuesByMode[modeName] = {
-				value: resolved,
-				...(aliasChain && aliasChain.length > 0 && { aliasTo: aliasChain[0] }),
-			};
+			resolvedValuesByMode[modeName] = opts.compact
+				? resolved
+				: {
+						value: resolved,
+						...(aliasChain && aliasChain.length > 0 && { aliasTo: aliasChain[0] }),
+					};
 		}
 
 		return {
@@ -1010,6 +1099,133 @@ export function resolveVariableAliases(
 			resolvedValuesByMode,
 		};
 	});
+}
+
+type VariableVerbosity = "inventory" | "summary" | "standard" | "full";
+
+/**
+ * How resolveAliases writes its values for a call: bare values at inventory
+ * and summary verbosity, and only the asked-for mode when the call filters by
+ * one (see resolveVariableAliases).
+ */
+function aliasOptionsFor(
+	verbosity: VariableVerbosity | undefined,
+	format: string | undefined,
+	mode: string | undefined,
+): { compact: boolean; mode?: string } {
+	return {
+		compact: verbosity === "inventory" || verbosity === "summary",
+		mode: format === "filtered" ? mode : undefined,
+	};
+}
+
+/**
+ * A collection as a filtered answer states it. Its variableIds are never
+ * sent: the list is most of a collection's size and names nothing the
+ * variables beside it do not.
+ */
+function collectionRow(c: any, verbosity: VariableVerbosity): any {
+	if (verbosity === "inventory") {
+		return { id: c.id, name: c.name, modeNames: c.modes?.map((m: any) => m.name) || [] };
+	}
+	if (verbosity === "summary") return { id: c.id, name: c.name, modes: c.modes };
+	if (verbosity === "standard") {
+		return {
+			id: c.id,
+			name: c.name,
+			modes: c.modes,
+			defaultModeId: c.defaultModeId,
+			...(c.isExtension && {
+				isExtension: true,
+				parentVariableCollectionId: c.parentVariableCollectionId,
+			}),
+		};
+	}
+	const { variableIds, ...rest } = c;
+	return rest;
+}
+
+/**
+ * The `data` and `pagination` of a format:"filtered" answer built from Desktop
+ * Bridge data: filter, page, one row and one collection shape per verbosity,
+ * then the resolved values.
+ *
+ * The cached read and the fresh read each carried a copy of these steps, and
+ * the copies had drifted: modeNames and modeCount on every variable only from
+ * the cache, scopes and the collections' variableIds only when freshly read.
+ * One call returned two shapes, depending on a five-minute cache.
+ */
+export function shapeFilteredVariables(
+	source: {
+		variables?: any[];
+		variableCollections?: any[];
+		staleSnapshotWarning?: string;
+		extendedCollectionsWarning?: string;
+	},
+	args: {
+		collection?: string;
+		namePattern?: string;
+		mode?: string;
+		verbosity?: VariableVerbosity;
+		page?: number;
+		pageSize?: number;
+		resolveAliases?: boolean;
+	},
+): { data: any; pagination: ReturnType<typeof paginateVariables>["pagination"] } {
+	const verbosity = args.verbosity || "standard";
+	const filtered = applyFilters(
+		source,
+		{ collection: args.collection, namePattern: args.namePattern, mode: args.mode },
+		verbosity,
+	);
+	// Always paged: a whole library does not fit in one answer
+	const { data, pagination } = paginateVariables(
+		filtered,
+		args.page || 1,
+		args.pageSize || 50,
+	);
+	// Only the collections this page's variables belong to
+	const collections = collectionsForPage(data.variableCollections, data.variables, {
+		collectionFilter: args.collection,
+		totalVariables: pagination.totalVariables,
+	});
+
+	// applyFilters cut each row to its verbosity; inventory is names and ids only
+	let variables: any[] =
+		verbosity === "inventory"
+			? data.variables.map((v: any) => ({
+					id: v.id,
+					name: v.name,
+					collectionId: v.variableCollectionId,
+				}))
+			: data.variables;
+
+	if (args.resolveAliases && variables.length > 0) {
+		// Targets are looked up in ALL the variables, not in what the filter and
+		// the page left in the answer
+		const { allVariablesMap, collectionsMap } = buildAliasMaps({
+			variables: source.variables,
+			collections: source.variableCollections,
+		});
+		variables = resolveVariableAliases(
+			variables,
+			allVariablesMap,
+			collectionsMap,
+			aliasOptionsFor(verbosity, "filtered", args.mode),
+		);
+	}
+
+	return {
+		data: {
+			variables,
+			variableCollections: Array.isArray(collections)
+				? collections.map((c: any) => collectionRow(c, verbosity))
+				: collections,
+			// A filtered answer used to drop these: only the summary showed them
+			...(readWarnings(source).length > 0 ? { warnings: readWarnings(source) } : {}),
+		},
+		pagination,
+	};
 }
 
 /**
@@ -1376,7 +1592,7 @@ export function registerFigmaAPITools(
 					.enum(["inventory", "summary", "standard", "full"])
 					.optional()
 					.default("standard")
-					.describe("Detail per variable: inventory (names/IDs), summary (names/values), standard, full."),
+					.describe("Detail per variable: inventory (names/IDs), summary (names; values with resolveAliases), standard, full."),
 				enrich: z.boolean().optional().describe("Add resolved values, usage and dependencies."),
 				include_usage: z.boolean().optional().describe("With enrich: where each variable is used."),
 				include_dependencies: z.boolean().optional().describe("With enrich: the alias dependency graph."),
@@ -1396,7 +1612,7 @@ export function registerFigmaAPITools(
 				refreshCache: z.boolean().optional().default(false).describe("Ignore the cache and re-read from Figma."),
 				page: z.number().int().min(1).optional().describe("Page (1-based) for filtered or paginated full results."),
 				pageSize: z.number().int().min(1).max(100).optional().describe("Variables per page (default 50)."),
-				resolveAliases: z.boolean().optional().default(false).describe("Add resolvedValuesByMode with final values instead of alias references."),
+				resolveAliases: z.boolean().optional().default(false).describe("Add resolvedValuesByMode: the final value per mode, aliases followed."),
 			}),
 		},
 		async ({
@@ -1545,124 +1761,17 @@ export function registerFigmaAPITools(
 							"Generated summary from cache",
 						);
 					} else if (format === "filtered") {
-						// Apply filters with verbosity-aware valuesByMode transformation
-						responseData = applyFilters(
-							cachedData,
-							{
-								collection,
-								namePattern,
-								mode,
-							},
-							verbosity || "standard",
-						);
-
-						// ALWAYS apply pagination for filtered results to prevent 1MB limit
-						// Default to page 1, pageSize 50 if not specified
-						const paginated = paginateVariables(
-							responseData,
-							page || 1,
-							pageSize || 50,
-						);
-						responseData = paginated.data;
-						paginationInfo = paginated.pagination;
-
-						// Apply verbosity filtering to minimize payload size
-						// For filtered results, default to "inventory" for maximum size reduction
-						const effectiveVerbosity = verbosity || "inventory";
-
-						// CRITICAL FIX: Only include collections referenced by paginated variables
-						responseData.variableCollections = collectionsForPage(
-							responseData.variableCollections,
-							responseData.variables,
-							{ collectionFilter: collection, totalVariables: paginationInfo?.totalVariables },
-						);
-
-						// Filter variables to minimal needed fields
-						responseData.variables = responseData.variables.map((v: any) => {
-							if (effectiveVerbosity === "inventory") {
-								// Ultra-minimal: just names and IDs for inventory purposes
-								// If mode filter is specified, include only that mode's value
-								const result: any = {
-									id: v.id,
-									name: v.name,
-									collectionId: v.variableCollectionId,
-								};
-
-								// If mode filter specified, include just that single mode's value
-								if (mode && v.valuesByMode) {
-									// Find the mode ID from the collection
-									const collection = responseData.variableCollections.find(
-										(c: any) => c.id === v.variableCollectionId,
-									);
-									if (collection?.modes) {
-										const modeObj = collection.modes.find(
-											(m: any) =>
-												m.name?.toLowerCase().includes(mode.toLowerCase()) ||
-												m.modeId === mode,
-										);
-										if (modeObj && v.valuesByMode[modeObj.modeId]) {
-											result.value = v.valuesByMode[modeObj.modeId];
-											result.mode = modeObj.name;
-										}
-									}
-								}
-								return result;
-							}
-							if (effectiveVerbosity === "summary") {
-								return {
-									id: v.id,
-									name: v.name,
-									resolvedType: v.resolvedType,
-									valuesByMode: v.valuesByMode,
-									variableCollectionId: v.variableCollectionId,
-									// Include modeNames and modeCount added by applyFilters
-									...(v.modeNames && { modeNames: v.modeNames }),
-									...(v.modeCount && { modeCount: v.modeCount }),
-								};
-							}
-							if (effectiveVerbosity === "standard") {
-								return {
-									id: v.id,
-									name: v.name,
-									resolvedType: v.resolvedType,
-									valuesByMode: v.valuesByMode,
-									description: v.description,
-									variableCollectionId: v.variableCollectionId,
-								};
-							}
-							return v; // full
+						const shaped = shapeFilteredVariables(cachedData, {
+							collection,
+							namePattern,
+							mode,
+							verbosity,
+							page,
+							pageSize,
+							resolveAliases,
 						});
-
-						// Filter collections to remove massive variableIds arrays
-						responseData.variableCollections =
-							responseData.variableCollections.map((c: any) => {
-								if (effectiveVerbosity === "inventory") {
-									// Ultra-minimal: just ID and name, mode names only (no full mode objects)
-									return {
-										id: c.id,
-										name: c.name,
-										modeNames: c.modes?.map((m: any) => m.name) || [],
-									};
-								}
-								if (effectiveVerbosity === "summary") {
-									return {
-										id: c.id,
-										name: c.name,
-										modes: c.modes, // Keep modes for user to understand mode structure
-									};
-								}
-								if (effectiveVerbosity === "standard") {
-									return {
-										id: c.id,
-										name: c.name,
-										modes: c.modes,
-										defaultModeId: c.defaultModeId,
-									};
-								}
-								// For full, remove variableIds array to reduce size
-								const { variableIds, ...rest } = c;
-								return rest;
-							});
+						responseData = shaped.data;
+						paginationInfo = shaped.pagination;
 
 						logger.info(
 							{
@@ -1672,35 +1781,10 @@ export function registerFigmaAPITools(
 								returnedCount: responseData.variables?.length,
 								page: paginationInfo.currentPage,
 								totalPages: paginationInfo.totalPages,
-								verbosity: effectiveVerbosity,
+								verbosity,
 							},
-							"Applied filters, pagination, and verbosity filtering to cached data",
+							"Applied filters, pagination and verbosity to cached data",
 						);
-
-						// Apply alias resolution if requested
-						if (resolveAliases && responseData.variables?.length > 0) {
-							// Build maps from ALL cached variables (not just filtered) for resolution
-							const allVariablesMap = new Map<string, any>();
-							const collectionsMap = new Map<string, any>();
-
-							for (const v of cachedData.variables || []) {
-								allVariablesMap.set(v.id, v);
-							}
-							for (const c of cachedData.variableCollections || []) {
-								collectionsMap.set(c.id, c);
-							}
-
-							responseData.variables = resolveVariableAliases(
-								responseData.variables,
-								allVariablesMap,
-								collectionsMap,
-							);
-
-							logger.info(
-								{ fileKey, resolvedCount: responseData.variables.length },
-								"Applied alias resolution to filtered variables",
-							);
-						}
 					} else {
 						// format === 'full'. Honor explicit paging (#98) — it used to be
 						// silently ignored here, returning everything with no
@@ -1763,6 +1847,7 @@ export function registerFigmaAPITools(
 							responseData.variables,
 							allVariablesMap,
 							collectionsMap,
+							aliasOptionsFor(verbosity, format, mode),
 						);
 
 						logger.info(
@@ -1900,6 +1985,9 @@ export function registerFigmaAPITools(
 						let publishedFormatted = includePublished
 							? formatVariables(published)
 							: null;
+						// Everything, before any filter, verbosity or page is applied:
+						// what alias resolution looks targets up in.
+						const aliasMaps = buildAliasMaps(localFormatted, publishedFormatted);
 
 						// Cache the FULL dataset in the Desktop-connection shape BEFORE
 						// any format/verbosity/pagination mutation. The cache reader
@@ -2083,33 +2171,16 @@ export function registerFigmaAPITools(
 
 						// Apply alias resolution if requested (REST API format has local.variables)
 						if (resolveAliases && localFormatted.variables?.length > 0) {
-							// Build maps from local variables and collections
-							const allVariablesMap = new Map<string, any>();
-							const collectionsMap = new Map<string, any>();
+							// Targets are looked up in the full data (see buildAliasMaps), not
+							// in what the filter, verbosity and page left in the response.
+							const { allVariablesMap, collectionsMap } = aliasMaps;
 
-							for (const v of localFormatted.variables || []) {
-								allVariablesMap.set(v.id, v);
-							}
-							for (const c of localFormatted.collections || []) {
-								collectionsMap.set(c.id, c);
-							}
-
-							// Also include published variables if available
-							if (publishedFormatted?.variables) {
-								for (const v of publishedFormatted.variables) {
-									allVariablesMap.set(v.id, v);
-								}
-							}
-							if (publishedFormatted?.collections) {
-								for (const c of publishedFormatted.collections) {
-									collectionsMap.set(c.id, c);
-								}
-							}
-
+							const aliasOptions = aliasOptionsFor(verbosity, format, mode);
 							localFormatted.variables = resolveVariableAliases(
 								localFormatted.variables,
 								allVariablesMap,
 								collectionsMap,
+								aliasOptions,
 							);
 
 							if (publishedFormatted?.variables) {
@@ -2117,6 +2188,7 @@ export function registerFigmaAPITools(
 									publishedFormatted.variables,
 									allVariablesMap,
 									collectionsMap,
+									aliasOptions,
 								);
 							}
 
@@ -2281,21 +2353,20 @@ export function registerFigmaAPITools(
 							"Desktop connector ready",
 						);
 
-						// When refreshCache is requested, bypass the plugin UI's stale snapshot
-						// and fetch live data directly from the Figma Plugin API
-						const desktopResult = refreshCache
-							? await connector.getVariables(fileKey)
-							: await connector.getVariablesFromPluginUI(fileKey);
-
-						// EXECUTE_CODE responses come back wrapped one level deeper:
-						// `{ success: true, result: { success: true, variables, ... } }`
-						// because handleResult in ui.html nests the script return value
-						// under `result`. The plugin-UI cache path (GET_VARIABLES_DATA) does
-						// not nest. Unwrap when we detect the EXECUTE_CODE shape so both
-						// paths produce a uniform { success, variables, ... } below. See #68.
-						const variableData = desktopResult?.result?.variables
-							? desktopResult.result
-							: desktopResult;
+						// Read LIVE from the Plugin API. The plugin UI's snapshot is taken
+						// once, when the plugin opens: a variable created or changed since
+						// is missing or old in it, and this read used to return it unless
+						// refreshCache was set. It is now only the fallback, and the answer
+						// says so. refreshCache asks for a re-read: live, or an error.
+						// (readBridgeVariables also unwraps the EXECUTE_CODE envelope, #68.)
+						const read = await readBridgeVariables(connector, fileKey, {
+							snapshotFallback: !refreshCache,
+						});
+						const variableData = read.data;
+						if (read.staleWarning) {
+							variableData.staleSnapshotWarning = read.staleWarning;
+							logger.warn({ fileKey }, read.staleWarning);
+						}
 
 						if (variableData?.success && variableData?.variables) {
 							// Extended collections keep their overrides on the collection, not
@@ -2329,6 +2400,9 @@ export function registerFigmaAPITools(
 												variableData.extendedCollectionsWarning,
 										}
 									: {}),
+								...(variableData.staleSnapshotWarning
+									? { staleSnapshotWarning: variableData.staleSnapshotWarning }
+									: {}),
 							};
 
 							// Store in cache with LRU eviction
@@ -2355,96 +2429,26 @@ export function registerFigmaAPITools(
 									"Generated summary from fetched data",
 								);
 							} else if (format === "filtered") {
-								// Apply filters with verbosity-aware valuesByMode transformation
-								responseData = applyFilters(
-									dataForCache,
-									{
-										collection,
-										namePattern,
-										mode,
-									},
-									verbosity || "standard",
-								);
+								const shaped = shapeFilteredVariables(dataForCache, {
+									collection,
+									namePattern,
+									mode,
+									verbosity,
+									page,
+									pageSize,
+									resolveAliases,
+								});
+								responseData = shaped.data as any;
+								paginationInfo = shaped.pagination;
 								logger.info(
 									{
 										fileKey,
 										originalCount: dataForCache.variables?.length,
-										filteredCount: responseData.variables?.length,
+										filteredCount: paginationInfo.totalVariables,
+										returnedCount: (responseData as any).variables?.length,
 									},
-									"Applied filters to fetched data",
+									"Applied filters, pagination and verbosity to fetched data",
 								);
-
-								// Apply pagination (CRITICAL - was missing!)
-								const paginated = paginateVariables(
-									responseData,
-									page || 1,
-									pageSize || 50,
-								);
-								responseData = paginated.data;
-								paginationInfo = paginated.pagination;
-
-								// Apply verbosity filtering (CRITICAL - was missing!)
-								const effectiveVerbosity = verbosity || "inventory";
-
-								// Only include collections referenced by paginated variables
-								responseData.variableCollections = collectionsForPage(
-									responseData.variableCollections,
-									responseData.variables,
-									{ collectionFilter: collection, totalVariables: paginationInfo?.totalVariables },
-								);
-
-								// Filter variables by verbosity
-								responseData.variables = responseData.variables.map(
-									(v: any) => {
-										if (effectiveVerbosity === "inventory") {
-											return {
-												id: v.id,
-												name: v.name,
-												collectionId: v.variableCollectionId,
-											};
-										}
-										if (effectiveVerbosity === "summary") {
-											return {
-												id: v.id,
-												name: v.name,
-												resolvedType: v.resolvedType,
-												valuesByMode: v.valuesByMode,
-												variableCollectionId: v.variableCollectionId,
-												...(v.definedInCollectionId && {
-													definedInCollectionId: v.definedInCollectionId,
-												}),
-												...(v.overriddenModeIds && {
-													overriddenModeIds: v.overriddenModeIds,
-												}),
-												...(v.extendedCollectionOverrides && {
-													extendedCollectionOverrides:
-														v.extendedCollectionOverrides,
-												}),
-											};
-										}
-										return v; // standard/full
-									},
-								);
-
-								// Filter collections by verbosity
-								responseData.variableCollections =
-									responseData.variableCollections.map((c: any) => {
-										if (effectiveVerbosity === "inventory") {
-											return {
-												id: c.id,
-												name: c.name,
-												modeNames: c.modes?.map((m: any) => m.name) || [],
-											};
-										}
-										if (effectiveVerbosity === "summary") {
-											return {
-												id: c.id,
-												name: c.name,
-												modes: c.modes,
-											};
-										}
-										return c; // standard/full
-									});
 							} else {
 								// format === 'full' — honor explicit paging (#98)
 								if (page !== undefined || pageSize !== undefined) {
@@ -2484,8 +2488,12 @@ export function registerFigmaAPITools(
 								}
 							}
 
-							// Apply alias resolution if requested
-							if (resolveAliases && responseData.variables?.length > 0) {
+							// Apply alias resolution if requested (the filtered format did it above)
+							if (
+								resolveAliases &&
+								format !== "filtered" &&
+								responseData.variables?.length > 0
+							) {
 								// Build maps from ALL variables for resolution
 								const allVariablesMap = new Map<string, any>();
 								const collectionsMap = new Map<string, any>();
@@ -2497,11 +2505,17 @@ export function registerFigmaAPITools(
 									collectionsMap.set(c.id, c);
 								}
 
-								responseData.variables = resolveVariableAliases(
-									responseData.variables,
-									allVariablesMap,
-									collectionsMap,
-								);
+								// A copy: without paging responseData is the cached object itself,
+								// and resolved rows must not be written back into the cache.
+								responseData = {
+									...responseData,
+									variables: resolveVariableAliases(
+										responseData.variables,
+										allVariablesMap,
+										collectionsMap,
+										aliasOptionsFor(verbosity, format, mode),
+									),
+								};
 
 								logger.info(
 									{ fileKey, resolvedCount: responseData.variables.length },
@@ -2609,6 +2623,7 @@ export function registerFigmaAPITools(
 							let publishedFormatted = includePublished
 								? formatVariables(published)
 								: null;
+							const aliasMaps = buildAliasMaps(localFormatted, publishedFormatted);
 
 							// Cache the FULL dataset pre-mutation in the Desktop shape
 							// (same poisoning fix as the primary REST path above).
@@ -2693,18 +2708,13 @@ export function registerFigmaAPITools(
 								};
 							}
 
-							// Apply alias resolution
+							// Apply alias resolution, against the full data (see buildAliasMaps)
 							if (resolveAliases && localFormatted.variables?.length > 0) {
-								const allVariablesMap = new Map<string, any>();
-								const collectionsMap = new Map<string, any>();
-								for (const v of localFormatted.variables || [])
-									allVariablesMap.set(v.id, v);
-								for (const c of localFormatted.collections || [])
-									collectionsMap.set(c.id, c);
 								localFormatted.variables = resolveVariableAliases(
 									localFormatted.variables,
-									allVariablesMap,
-									collectionsMap,
+									aliasMaps.allVariablesMap,
+									aliasMaps.collectionsMap,
+									aliasOptionsFor(verbosity, format, mode),
 								);
 							}
 
@@ -4462,7 +4472,7 @@ export function registerFigmaAPITools(
 	server.registerTool(
 		"figma_set_instance_properties",
 		{
-			description: "Set an instance's component properties (TEXT, BOOLEAN, INSTANCE_SWAP, VARIANT) by name \u2014 the way to change content inside an instance, since editing its text layers directly fails silently. #id suffixes are handled. Slots: use figma_append_to_slot (components toolset).",
+			description: "Set an instance's component properties (TEXT, BOOLEAN, INSTANCE_SWAP, VARIANT) by name \u2014 the way to change whatever the component exposes as properties. For a text it has no property for (many components), set the text layer inside the instance with figma_set_text. #id suffixes are handled. Slots: use figma_append_to_slot (components toolset).",
 			inputSchema: z.object({
 				nodeId: z
 					.string()
@@ -4520,7 +4530,7 @@ export function registerFigmaAPITools(
 								warnings: result.warnings?.length ? result.warnings : undefined,
 								metadata: {
 									note: result.warnings?.length
-										? "Some properties were applied, but see warnings — not every requested property matched. Use figma_capture_screenshot to verify visual changes."
+										? "Some properties were applied, but see warnings — not every requested property matched. A text the component has no property for is set on the text layer inside the instance with figma_set_text. Use figma_capture_screenshot to verify visual changes."
 										: "Instance properties updated successfully. Use figma_capture_screenshot to verify visual changes.",
 								},
 							}),
@@ -4544,6 +4554,7 @@ export function registerFigmaAPITools(
 									"Ensure property names match exactly (case-sensitive)",
 									"For TEXT properties, provide string values",
 									"For BOOLEAN properties, provide true/false",
+									"If the component has no property for the text you want to change, set the text layer inside the instance with figma_set_text (its node id comes from figma_get_component_for_development_deep on the instance)",
 								],
 							}),
 						},

@@ -660,6 +660,17 @@ function isRgb(value: unknown): value is Rgba {
 }
 
 /**
+ * The mode each collection is read in along one alias chain, seeded with the
+ * collection and mode whose value is being resolved. A collection the chain
+ * has been through keeps its mode. Without it a chain that left a collection
+ * and came back ("Color Scheme" in Dark, through "Contrast", to "Color
+ * Scheme" again) returned in the mode picked from the hop before, the
+ * collection's first: a composed color's Dark value was resolved from Light.
+ */
+type ChainModes = Map<string, string>;
+const chainFrom = (owner: FigmaVariable, modeId: string): ChainModes => new Map([[owner.variableCollectionId, modeId]]);
+
+/**
  * Resolve a raw Figma value to what Figma renders, following aliases.
  * An alias into the SAME collection keeps the mode; into another collection
  * it uses that collection's default mode. A composed color applies its
@@ -668,12 +679,21 @@ function isRgb(value: unknown): value is Rgba {
  * Returns undefined when a hop leaves the file (library variable) or loops.
  */
 /**
- * The mode of `target` an alias from `owner`'s `modeId` resolves to: the same
- * mode within a collection; across collections (or with no value there), the
- * same mode name (ignoring case for a library collection) via pickAliasMode,
- * else the target collection's default mode. One rule with library-variables.ts.
+ * The mode of `target` an alias from `owner`'s `modeId` resolves to: the mode
+ * its collection already has in this chain; else the same mode within a
+ * collection; across collections (or with no value there), the same mode name
+ * (ignoring case for a library collection) via pickAliasMode, else the target
+ * collection's default mode. One rule with library-variables.ts.
  */
-function aliasTargetMode(target: FigmaVariable, owner: FigmaVariable, modeId: string, variableById: Map<string, FigmaVariable>): string {
+function aliasTargetMode(target: FigmaVariable, owner: FigmaVariable, modeId: string, variableById: Map<string, FigmaVariable>, chain: ChainModes): string {
+  const mode = pickTargetMode(target, owner, modeId, variableById, chain);
+  if (!chain.has(target.variableCollectionId)) chain.set(target.variableCollectionId, mode);
+  return mode;
+}
+
+function pickTargetMode(target: FigmaVariable, owner: FigmaVariable, modeId: string, variableById: Map<string, FigmaVariable>, chain: ChainModes): string {
+  const kept = chain.get(target.variableCollectionId);
+  if (kept !== undefined && target.valuesByMode[kept] !== undefined) return kept;
   if (target.variableCollectionId === owner.variableCollectionId && target.valuesByMode[modeId] !== undefined) return modeId;
   const ownerModeName = modeNameRegistry.get(variableById)?.get(owner.variableCollectionId)?.get(modeId);
   const lookup = modeLookupRegistry.get(variableById)?.get(target.variableCollectionId);
@@ -698,17 +718,18 @@ function resolveFigmaValue(
   modeId: string,
   variableById: Map<string, FigmaVariable>,
   depth = 0,
+  chain: ChainModes = chainFrom(owner, modeId),
 ): unknown {
   if (depth > 20) return undefined;
   if (isVariableAlias(raw)) {
     const target = variableById.get(raw.id);
     if (!target) return undefined;
-    const targetMode = aliasTargetMode(target, owner, modeId, variableById);
-    return resolveFigmaValue(target.valuesByMode[targetMode], target, targetMode, variableById, depth + 1);
+    const targetMode = aliasTargetMode(target, owner, modeId, variableById, chain);
+    return resolveFigmaValue(target.valuesByMode[targetMode], target, targetMode, variableById, depth + 1, chain);
   }
   if (isComposedColor(raw)) {
-    const color = resolveFigmaValue(raw.color, owner, modeId, variableById, depth + 1);
-    const opacity = resolveFigmaValue(raw.opacity, owner, modeId, variableById, depth + 1);
+    const color = resolveFigmaValue(raw.color, owner, modeId, variableById, depth + 1, chain);
+    const opacity = resolveFigmaValue(raw.opacity, owner, modeId, variableById, depth + 1, chain);
     if (!isRgb(color) || typeof opacity !== "number") return undefined;
     return { r: color.r, g: color.g, b: color.b, a: composedAlpha(color.a, opacity) };
   }
@@ -726,18 +747,19 @@ function pointsOutside(
   modeId: string,
   variableById: Map<string, FigmaVariable>,
   seen = new Set<string>(),
+  chain: ChainModes = chainFrom(owner, modeId),
 ): boolean {
   if (isComposedColor(raw)) {
-    return pointsOutside(raw.color, owner, modeId, variableById, seen) || pointsOutside(raw.opacity, owner, modeId, variableById, seen);
+    return pointsOutside(raw.color, owner, modeId, variableById, seen, chain) || pointsOutside(raw.opacity, owner, modeId, variableById, seen, chain);
   }
   if (!isVariableAlias(raw)) return false;
   const target = variableById.get(raw.id);
   if (!target) return true;
-  const targetMode = aliasTargetMode(target, owner, modeId, variableById);
+  const targetMode = aliasTargetMode(target, owner, modeId, variableById, chain);
   const key = `${raw.id}|${targetMode}`;
   if (seen.has(key)) return false;
   seen.add(key);
-  return pointsOutside(target.valuesByMode[targetMode], target, targetMode, variableById, seen);
+  return pointsOutside(target.valuesByMode[targetMode], target, targetMode, variableById, seen, chain);
 }
 
 /**

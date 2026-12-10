@@ -15,16 +15,17 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint } from "./confirm.js";
 import {
+	type Candidate,
 	type CatalogEntry,
-	MATCH_THRESHOLD,
 	POSSIBLE_THRESHOLD,
 	type NeedResolution,
+	componentsNamedLike,
 	pairLibraries,
 	pickDefaultVariant,
 	resolveNeeds,
 	tokenize,
 } from "./adherence/matching.js";
-import { GAP_PREFIX, buildAuditCode } from "./adherence/audit-code.js";
+import { GAP_PREFIX, UI_VOCABULARY, buildAuditCode } from "./adherence/audit-code.js";
 import { type ComponentAnatomy, type PartCheck, anatomyCode, checkParts } from "./adherence/parts.js";
 import { extractFileKey } from "./figma-api.js";
 import { auditCode, type CodeSource, componentNamesFromFiles, scoreCodeAudit, tokenNamesFrom } from "./adherence/code-audit.js";
@@ -99,6 +100,35 @@ function libraryKeysFrom(args: { libraryFileKeys?: string[]; libraryFileUrls?: s
 		if (k) keys.push(k);
 	}
 	return [...new Set(keys)];
+}
+
+/**
+ * The catalog of the open file, from the cached design-system manifest (Local
+ * Mode). Properties are passed on, named as pluginCatalog names them (no "#id"
+ * suffix): without them a requested part could never be found in a property.
+ */
+export function manifestCatalog(manifest: { componentSets?: Record<string, any>; components?: Record<string, any> }): CatalogEntry[] {
+	const propertiesOf = (c: any): Pick<CatalogEntry, "properties"> =>
+		c.properties?.length ? { properties: c.properties.map((p: any) => ({ name: String(p.name).split("#")[0], type: p.type })) } : {};
+	const entries: CatalogEntry[] = [];
+	for (const set of Object.values<any>(manifest.componentSets ?? {})) {
+		const dv = pickDefaultVariant<any>(set.variants ?? []);
+		entries.push({
+			name: set.name,
+			key: set.key,
+			nodeId: set.nodeId,
+			type: "COMPONENT_SET",
+			description: set.description,
+			variantAxes: (set.variantAxes ?? []).map((a: any) => ({ name: a.name, values: a.values ?? [] })),
+			...propertiesOf(set),
+			...(dv ? { defaultVariant: { name: dv.name, key: dv.key, nodeId: dv.nodeId } } : {}),
+			source: "local",
+		});
+	}
+	for (const c of Object.values<any>(manifest.components ?? {})) {
+		entries.push({ name: c.name, key: c.key, nodeId: c.nodeId, type: "COMPONENT", description: c.description, ...propertiesOf(c), source: "local" });
+	}
+	return entries;
 }
 
 /**
@@ -215,7 +245,38 @@ async function loadCatalog(
 	return { catalog, sources, variantKeys };
 }
 
-const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (a person confirms), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
+/** The gap note for a need nothing clearly matches: it names the closest components. */
+function unclearNote(it: NeedResolution): string {
+	const closest = it.candidates.filter((c) => c.score >= POSSIBLE_THRESHOLD).slice(0, 3).map((c) => `"${c.name}"`);
+	return `${it.need}: no clear match in the design system (closest: ${closest.join(", ")}). This is where it would go.`;
+}
+
+/** What to instantiate for a component: a set's default variant, else the component itself. */
+function instantiable(c: Candidate): { name: string; key: string; nodeId?: string } {
+	const target = c.defaultVariant ?? c;
+	return { name: c.name, key: target.key, ...(target.nodeId ? { nodeId: target.nodeId } : {}) };
+}
+
+/**
+ * A component as a caller reads it. A set is instantiated through its default
+ * variant, so the set's own key isn't sent (passing it was only ever a mistake),
+ * and neither is `type`, which defaultVariant already tells. Both stay for a set
+ * whose variants weren't listed. `source` is sent only when several were searched:
+ * with one, the top-level `sources` names it.
+ */
+function slim(c: Candidate, severalSources: boolean): Record<string, unknown> {
+	const { name, key, type, source, ...rest } = c;
+	const listedSet = !!c.defaultVariant;
+	return {
+		name,
+		...(listedSet ? {} : { key }),
+		...(type === "COMPONENT_SET" && !listedSet ? { type } : {}),
+		...(severalSources ? { source } : {}),
+		...rest,
+	};
+}
+
+const RESOLVE_DESCRIPTION = `Before building from a design system, map each UI element the request needs (plain words, e.g. ["primary button", "date picker"]) to a REAL component. Each item comes back matched (build with it), possible (candidates to check; a person settles a real tie), or gap (the system lacks it: put the returned GAP note where it belongs, never a look-alike). Pass parts to check a matched component has what's needed (e.g. a card's image). Searches the active file; pass libraryFileKeys for published libraries. Verify the build with figma_audit_adherence.`;
 
 const AUDIT_DESCRIPTION = `Check a built frame against the design system: hand-built look-alikes of components and new components (errors), hand-drawn vectors, values not bound to variables or styles, instance style overrides, and GAP notes (must explain themselves; a note for a component the system has is an error). Returns componentCoverage, tokenCoverage, a 0–100 score and pass/fail (minScore default 90; any error fails). libraryFileKeys also fails instances from other libraries.`;
 
@@ -253,7 +314,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 				onUnclear: z
 					.enum(["ask", "placeholder"])
 					.optional()
-					.describe('"ask" (default) stops on unclear matches; "placeholder" marks them with a GAP note naming the candidates.'),
+					.describe('"ask" (default) leaves unclear matches as questions; "placeholder" marks them with a GAP note naming the candidates.'),
 				fileKey: z.string().optional().describe("Read local components from this open file instead of the active one."),
 			}),
 		},
@@ -354,6 +415,16 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						status: it.status,
 						...(it.component ? { component: it.component } : {}),
 						...(it.status !== "matched" && it.candidates.length ? { candidates: it.candidates } : {}),
+						...(it.alsoConsider ? { alsoConsider: it.alsoConsider } : {}),
+						...(it.via
+							? {
+									via: it.via,
+									note:
+										it.via === "text-content"
+											? "No component is named for this. It's text content, so the system's text components are offered: build it with one if it fits."
+											: "No component is named for this. These are the nearest general components: build it with one if it fits.",
+								}
+							: {}),
 					};
 					if (it.status === "matched") base.action = "build-with-component";
 					else if (d?.decision === "use") {
@@ -367,18 +438,24 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					} else if (d?.decision === "stop") {
 						base.action = "skip";
 						base.decidedBy = "user";
+					} else if (it.via) {
+						// Nothing is named for it, but the nearest components are known (text
+						// components for text content, a general component for a specific one):
+						// the agent builds with the one that fits. Not a question, and not a gap,
+						// so onUnclear doesn't turn it into a note.
+						base.action = "build-with-candidate";
 					} else if (it.status === "gap" || args.onUnclear === "placeholder") {
 						// Nobody chose otherwise: a missing piece is marked in place, never filled in.
 						base.action = "placeholder";
 						base.placeholderName = `${GAP_PREFIX} ${it.need}`;
 						base.decidedBy = it.status === "gap" ? "default" : "onUnclear";
-					} else base.action = "ask-user";
+					} else {
+						// A real question. When nobody can answer it, this is the note to place.
+						base.action = "ask-user";
+						base.fallbackNote = { name: `${GAP_PREFIX} ${it.need}`, note: unclearNote(it) };
+					}
 					if (base.action === "placeholder") {
-						const cands = it.candidates.filter((c) => c.score >= POSSIBLE_THRESHOLD).slice(0, 3).map((c) => `"${c.name}"`);
-						base.placeholderNote =
-							it.status === "gap"
-								? `${it.need}: the design system has no component for this. This is where it would go.`
-								: `${it.need}: no clear match in the design system (closest: ${cands.join(", ")}). This is where it would go.`;
+						base.placeholderNote = it.status === "gap" ? `${it.need}: the design system has no component for this. This is where it would go.` : unclearNote(it);
 					}
 					return base;
 				});
@@ -387,7 +464,18 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 				const partsByNeed = new Map((args.parts ?? []).map((p) => [p.need.trim().toLowerCase(), p.parts]));
 				if (partsByNeed.size) {
 					const toCheck = out.filter((o: any) => o.action === "build-with-component" && partsByNeed.has(String(o.need).trim().toLowerCase()));
-					const localIds = [...new Set(toCheck.map((o: any) => o.component?.source === "local" && o.component?.nodeId).filter(Boolean))] as string[];
+					// The close alternatives are read too: when the matched component has none
+					// of the parts, one of them may be the component that does.
+					const alternatives = (o: any): CatalogEntry[] =>
+						((o.alsoConsider ?? []) as string[]).map((name) => catalog.find((c) => c.name === name)).filter((c): c is CatalogEntry => !!c);
+					const localIds = [
+						...new Set(
+							toCheck
+								.flatMap((o: any) => [o.component, ...alternatives(o)])
+								.map((c: any) => c?.source === "local" && c?.nodeId)
+								.filter(Boolean),
+						),
+					] as string[];
 					let anatomy: Record<string, ComponentAnatomy> = {};
 					if (localIds.length) {
 						try {
@@ -398,42 +486,96 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					}
 					for (const o of toCheck as any[]) {
 						const entry = catalog.find((c) => c.key === o.component.key) ?? o.component;
-						const checks: PartCheck[] = checkParts(partsByNeed.get(String(o.need).trim().toLowerCase())!, entry, anatomy[o.component.nodeId]);
+						const wanted = partsByNeed.get(String(o.need).trim().toLowerCase())!;
+						const checks: PartCheck[] = checkParts(wanted, entry, anatomy[o.component.nodeId]);
+						// A part the component doesn't show may be a component of its own ("links" on a
+						// navigation bar → Link, a "photo" → Image). The audit rejects a gap note for any
+						// part that resolves to a component (gap-but-component-exists), whatever the
+						// score, so for a missing part the same test decides here: no note, and the
+						// part names the component to build it with. A part that could not be checked
+						// has no note at stake and may well be a layer of the component (a card's
+						// "title" is not a Heading to add): it is pointed only to a component named
+						// exactly for it. A part that resolves to this very component is what the
+						// component is.
+						for (const c of checks) {
+							if (c.status === "present") continue;
+							const hit = resolveNeeds([c.part], catalog)[0];
+							if (hit?.status !== "matched" || !hit.component) continue;
+							if (hit.component.name === o.component.name) Object.assign(c, { status: "present", foundIn: "the component itself" });
+							else if (c.status === "missing" || hit.component.score === 1) c.separateComponent = instantiable(hit.component);
+						}
 						o.parts = checks;
-						const missing = checks.filter((c) => c.status === "missing");
+						const elsewhere = new Set<string>();
+						if (checks.length && checks.every((c) => c.status === "missing")) {
+							for (const alt of alternatives(o)) {
+								const has = checkParts(wanted, alt, alt.nodeId ? anatomy[alt.nodeId] : undefined)
+									.filter((c) => c.status === "present")
+									.map((c) => c.part);
+								if (!has.length) continue;
+								(o.alsoConsiderHas ??= {})[alt.name] = has;
+								for (const part of has) elsewhere.add(part);
+							}
+						}
+						const missing = checks.filter((c) => c.status === "missing" && !c.separateComponent && !elsewhere.has(c.part));
 						if (missing.length) {
 							o.missingParts = missing.map((m) => ({
 								part: m.part,
 								placeholderName: `${GAP_PREFIX} ${o.need} — ${m.part}`,
-								placeholderNote: `${m.part}: "${o.component.name}" has no ${m.part} (no property, variant, slot or layer for it). This is where the ${m.part} would go.`,
+								placeholderNote: `${m.part}: "${o.component.name}" has no property, variant or layer named for it, and no slot to hold it. This is where the ${m.part} would go.`,
 							}));
 						}
 					}
 				}
 
+				// Parts are checked on a matched component only. Say which entries weren't,
+				// instead of returning them without a parts key.
+				const partsNotChecked = (args.parts ?? []).flatMap((p) => {
+					const o = out.find((x) => String(x.need).trim().toLowerCase() === p.need.trim().toLowerCase());
+					if (!o) return [{ need: p.need, reason: "not one of the needs" }];
+					return o.action === "build-with-component" ? [] : [{ need: p.need, reason: `action is ${o.action}: parts are checked once a component is matched` }];
+				});
+				const partGaps = out.reduce((n, o: any) => n + (o.missingParts?.length ?? 0), 0);
 				const counts = {
 					needs: items.length,
 					matched: items.filter((x) => x.status === "matched").length,
 					possible: items.filter((x) => x.status === "possible").length,
 					gaps: items.filter((x) => x.status === "gap").length,
+					// gaps counts whole needs; a missing part of a matched component is a note too.
+					...(partGaps ? { partGaps } : {}),
 				};
 				const awaitingUser = out.filter((x) => x.action === "ask-user").map((x) => x.need);
+				const severalSources = new Set(catalog.map((c) => c.source)).size > 1;
 				return text({
 					success: true,
 					summary: counts,
 					sources,
 					catalogSize: catalog.length,
-					thresholds: { matched: MATCH_THRESHOLD, possible: POSSIBLE_THRESHOLD },
 					decisionsBy: decisionSource,
-					items: out,
+					items: out.map((o: any) => ({
+						...o,
+						...(o.component ? { component: slim(o.component, severalSources) } : {}),
+						...(o.candidates ? { candidates: o.candidates.map((c: Candidate) => slim(c, severalSources)) } : {}),
+					})),
+					...(partsNotChecked.length ? { partsNotChecked } : {}),
 					rules: [
-						"Build ONLY items whose action is build-with-component, using that component: for a component set, instantiate component.defaultVariant (figma_instantiate_component with its key + nodeId, plus `variant` to pick other values from variantAxes); never the set key.",
+						"A match rests on the words in component.matchedOn; the need's other words were read as describing its content. If they name a different kind of control, treat the item as unclear. alsoConsider lists close alternatives.",
+						"Build items whose action is build-with-component with that component (figma_instantiate_component with its key + nodeId). A component set comes with defaultVariant: instantiate that key + nodeId, plus `variant` to pick other values from variantAxes.",
+						...(out.some((o) => o.action === "build-with-candidate")
+							? ["For action build-with-candidate, no component is named for the need and candidates lists the nearest ones (note says why): build with the one that fits, the same way, and say which and why."]
+							: []),
 						`For action placeholder, put one plain frame named exactly placeholderName IN THE SPOT where the missing element belongs (same parent, same position and roughly its size), holding one text layer: placeholderNote plus what it would contain for this request. No styling that imitates a real component.`,
 						`For missingParts on a built component, place each part's gap note directly next to that instance (wrap both in a layout frame named by role, e.g. "Article 1"), where the part would sit. Don't hand-build the part on top of the instance.`,
+						...(out.some((o: any) => (o.parts ?? []).some((c: PartCheck) => c.separateComponent))
+							? ["A part with separateComponent has a component of its own in the system (matched by name, like a need): build the part with that, in the instance's slot (foundIn names one) or beside the instance. Leave no gap note for it: the audit rejects one."]
+							: []),
+						...(out.some((o: any) => o.alsoConsiderHas)
+							? ["alsoConsiderHas names an alternative that has parts the matched component lacks: build with it instead if it fits the need."]
+							: []),
 						"For action skip, build nothing for it.",
 						"Never hand-build a look-alike, and never create a new component, for anything not matched.",
 						"Bind every color, spacing, radius and text style to the system's variables/styles; run figma_audit_adherence on the result.",
 					],
+					// Every note to place, in one list: the placeholders, then the missing parts.
 					...(out.some((o: any) => o.action === "placeholder" || o.missingParts)
 						? {
 								gapNotes: [
@@ -444,7 +586,7 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						: {}),
 					...(awaitingUser.length
 						? {
-								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, use it and say which and why. Ask the user only about items where several fit equally or none clearly does (list the candidates). Never hand-build them, and don't leave a gap note for something a candidate can do.`,
+								ai_instruction: `Before building, settle the unclear matches: ${awaitingUser.join(", ")}. Check each one's candidates with figma_get_component_details (inspect toolset — figma_enable_toolsets first if it isn't listed): if one clearly fits the need, build with it and say which and why. Where several fit equally or none clearly does, ask the user (list the candidates); if nobody can be asked, put the item's fallbackNote there as a gap note. Never hand-build them, and don't leave a gap note for something a candidate can do.`,
 							}
 						: {}),
 				});
@@ -487,7 +629,13 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 							.filter((n) => n.length >= 3),
 					),
 				];
-				const code = buildAuditCode({ nodeId: args.nodeId, maxNodes: args.maxNodes ?? 5000, componentNames });
+				const code = buildAuditCode({
+					nodeId: args.nodeId,
+					maxNodes: args.maxNodes ?? 5000,
+					componentNames,
+					// With no catalog there's no telling whether the system has a "sidebar".
+					...(catalog.length > 0 ? { vocabulary: componentsNamedLike(UI_VOCABULARY, catalog) } : {}),
+				});
 				const res = await connector.executeCodeViaUI(code, 120000, args.fileKey);
 				const raw = res && typeof res === "object" && "result" in res ? res.result : res;
 				if (!raw || raw.error) {
@@ -513,14 +661,18 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 						const ok = inLib || (u.source === "local" && allowLocal);
 						u.inAllowedLibraries = ok;
 						if (!ok) {
+							// A component swapped into another instance, or added to its slot, is checked too.
+							const how = [u.count ? `${u.count}×` : "", u.swappedIn ? `${u.swappedIn}× inside another instance` : ""].filter(Boolean).join(", ");
 							findings.push({
 								nodeId: u.nodeIds?.[0],
 								name: u.name,
 								type: "INSTANCE",
 								rule: "off-system-component",
 								severity: "error",
-								message: `"${u.name}" (${u.count}×) isn't from the allowed libraries.`,
+								// nodeIds holds at most five: say so, or five of six get replaced.
+								message: `"${u.name}" (${how}) isn't from the allowed libraries.${u.moreNodeIds ? ` The first ${u.nodeIds?.length ?? 0} ids are listed.` : ""}`,
 								nodeIds: u.nodeIds,
+								...(u.moreNodeIds ? { moreNodeIds: u.moreNodeIds } : {}),
 							});
 						}
 					}
@@ -584,8 +736,8 @@ export function registerAdherenceTools(server: McpServer, deps: AdherenceToolDep
 					findings: findings.slice(0, maxFindings),
 					findingsTruncated: findings.length > maxFindings,
 					scoring:
-						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors). tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated.",
-					...(s.truncated ? { warning: `Stopped after ${s.nodesVisited} nodes; raise maxNodes or audit a smaller frame. A truncated audit never passes.` } : {}),
+						"componentCoverage = instances ÷ (instances + imitations + hand-built suspects + new components + hand-drawn vectors); info-level name-only matches don't count. tokenCoverage = bound ÷ styled properties outside instances (fills, strokes, spacing, radius, effects, text styles). score = mean of the two × 100. Fails on any error, on score < minScore, or if the walk was truncated. In componentsUsed, count is instances placed in the frame and swappedIn those put inside another instance by a swap or a slot: not counted as instances, though a frame named after a component counts them as holding it. Layout (wrapping, overlap, clipping) is not checked: look at a screenshot.",
+					...(s.truncated ? { warning: `Stopped after ${s.nodesVisited} nodes${s.nestedChecked ? ` and ${s.nestedChecked} instances nested in them` : ""}; raise maxNodes or audit a smaller frame. A truncated audit never passes.` } : {}),
 					...(raw.gaps?.length ? { gapNote: `${raw.gaps.length} declared gap placeholder(s): ${raw.gaps.join(", ")}. These are reported, not scored.` } : {}),
 				});
 			} catch (err) {

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createChildLogger } from "./logger.js";
 import { confirmStep, fingerprint, notConfirmedResult } from "./confirm.js";
+import { sandboxSafeJson } from "./html-import/sandbox-source.js";
 
 const logger = createChildLogger({ component: "write-tools" });
 
@@ -86,6 +87,102 @@ if (P.fontSize !== undefined) node.fontSize = P.fontSize;
 if (P.textWrapStyle !== undefined) node.textWrapStyle = P.textWrapStyle;
 const fn = node.fontName !== figma.mixed ? node.fontName : 'mixed';
 return { node: { id: node.id, name: node.name }, fontName: fn, fontSize: node.fontSize !== figma.mixed ? node.fontSize : 'mixed', textWrapStyle: node.textWrapStyle };
+`;
+
+/**
+ * Where new nodes go. The Plugin API creates every node (figma.createFrame(),
+ * component.createInstance(), node.clone()) on figma.currentPage: the page
+ * open in Figma, which is not necessarily the page being worked on. With
+ * `parentId`, figma_execute runs the caller's code inside this wrapper: every
+ * node the script leaves at the top level of that page is moved into the
+ * target when it ends (also when it throws, so partial work is found where
+ * it's expected). The open page is never switched. It returns the caller's
+ * result with what was moved.
+ */
+export function wrapWithParent(code: string, parentId: string): string {
+	// The id is the caller's text: keep it from adding anything Figma's script scanner refuses.
+	const id = sandboxSafeJson(JSON.stringify(parentId));
+	return `const __fcTarget = await figma.getNodeByIdAsync(${id});
+if (!__fcTarget) throw new Error('parentId ' + ${id} + ' was not found in this file.');
+if (typeof __fcTarget.appendChild !== 'function') throw new Error('parentId ' + ${id} + ' is a ' + __fcTarget.type + ', which cannot hold other nodes. Pass a page, section or frame.');
+if (__fcTarget.type === 'PAGE' && typeof __fcTarget.loadAsync === 'function') await __fcTarget.loadAsync();
+const __fcPage = figma.currentPage;
+const __fcBefore = {};
+for (const n of __fcPage.children) __fcBefore[n.id] = true;
+const __fcPlace = () => {
+  const moved = [], notMoved = [];
+  if (__fcTarget.id === __fcPage.id) return { moved, notMoved };
+  for (const n of __fcPage.children.slice()) {
+    if (__fcBefore[n.id]) continue;
+    try { __fcTarget.appendChild(n); moved.push(n.id); }
+    catch (e) { notMoved.push({ id: n.id, name: n.name, error: e && e.message ? e.message : String(e) }); }
+  }
+  return { moved, notMoved };
+};
+let __fcResult;
+try {
+  __fcResult = await (async () => {
+${code}
+  })();
+} catch (e) {
+  __fcPlace();
+  throw e;
+}
+const __fcPlaced = __fcPlace();
+const __fcPlacement = { parentId: __fcTarget.id, parentName: __fcTarget.name, parentType: __fcTarget.type, fromPage: __fcPage.name, moved: __fcPlaced.moved, notMoved: __fcPlaced.notMoved };
+if (figma.currentPage.id !== __fcPage.id) __fcPlacement.note = 'The script changed the open page to "' + figma.currentPage.name + '". Only nodes left at the top level of "' + __fcPage.name + '" were moved; move anything created after the change yourself.';
+return { __figmaConsolePlacement: __fcPlacement, result: __fcResult };`;
+}
+
+/** The plugin's own check for results that usually mean "nothing found", for a result the wrapper returned inside an envelope. */
+export function analyzeExecuteResult(result: unknown): { type: string; isNull: boolean; isUndefined: boolean; isEmpty: boolean; warning: string | null } {
+	const analysis = { type: typeof result, isNull: result === null, isUndefined: result === undefined, isEmpty: false, warning: null as string | null };
+	if (Array.isArray(result)) {
+		analysis.isEmpty = result.length === 0;
+		if (analysis.isEmpty) analysis.warning = "Code returned an empty array. If you were searching for nodes, none were found.";
+	} else if (result !== null && typeof result === "object") {
+		const r = result as Record<string, any>;
+		analysis.isEmpty = Object.keys(r).length === 0;
+		if (analysis.isEmpty) analysis.warning = "Code returned an empty object. The operation may not have found what it was looking for.";
+		if (r.length === 0 || r.count === 0 || r.foundCount === 0 || (r.nodes && r.nodes.length === 0)) {
+			analysis.warning = "Code returned a result indicating nothing was found (count/length is 0).";
+		}
+	} else if (result === null) analysis.warning = "Code returned null. The requested node or resource may not exist.";
+	else if (result === undefined) analysis.warning = "Code returned undefined. Make sure your code has a return statement.";
+	return analysis;
+}
+
+/**
+ * Plugin script for figma_clone_node. node.clone() puts the copy on
+ * figma.currentPage whatever page the original is on, so the copy is placed
+ * explicitly: in `parentId` when given, else right after the original in its
+ * own parent.
+ */
+export const CLONE_NODE_BODY = `
+const node = await figma.getNodeByIdAsync(P.nodeId);
+if (!node) throw new Error('Node not found: ' + P.nodeId);
+if (typeof node.clone !== 'function') throw new Error('Node type ' + node.type + ' does not support cloning');
+let parent = node.parent;
+if (P.parentId) {
+  parent = await figma.getNodeByIdAsync(P.parentId);
+  if (!parent) throw new Error('parentId ' + P.parentId + ' was not found in this file.');
+  if (typeof parent.appendChild !== 'function') throw new Error('parentId ' + P.parentId + ' is a ' + parent.type + ', which cannot hold other nodes. Pass a page, section or frame.');
+  if (parent.type === 'PAGE' && typeof parent.loadAsync === 'function') await parent.loadAsync();
+}
+const clone = node.clone();
+if (parent && clone.parent !== parent) {
+  try {
+    const at = !P.parentId && typeof parent.insertChild === 'function' ? parent.children.indexOf(node) : -1;
+    if (at >= 0) parent.insertChild(at + 1, clone);
+    else parent.appendChild(clone);
+  } catch (e) {
+    clone.remove();
+    throw new Error('Could not place the copy in ' + parent.type + ' "' + parent.name + '": ' + (e && e.message ? e.message : String(e)) + (P.parentId ? '' : ' Pass parentId to put it somewhere else.'));
+  }
+}
+let page = clone;
+while (page && page.type !== 'PAGE') page = page.parent;
+return { id: clone.id, name: clone.name, x: clone.x, y: clone.y, parent: clone.parent ? { id: clone.parent.id, name: clone.parent.name, type: clone.parent.type } : null, page: page ? page.name : null };
 `;
 
 /**
@@ -184,7 +281,8 @@ export function registerWriteTools(
 		"figma_execute",
 		{
 			description: `Run JavaScript in the Figma plugin context (full figma API) for anything other tools don't cover. Can modify the document.
-- Instances: change content with figma_set_instance_properties; editing text inside an instance fails silently.
+- Instances: set content through component properties where the component has them (figma_set_instance_properties). Many components have no property for a text: then edit the text layer inside the instance, e.g. const t = instance.findOne(n => n.type === 'TEXT'); await figma.loadFontAsync(t.fontName); t.characters = '…'. It works once the font is loaded, and throws if it isn't.
+- New nodes (figma.createFrame(), createInstance(), clone()) land on the page open in Figma (figma.currentPage), which may not be the page you're working on. Pass parentId to have them moved into that page, section or frame when the script ends, without switching the open page.
 - Check resultAnalysis.warning for silent failures (empty or null results).
 - Before creating, screenshot the page and pick clear space; build inside a named Section or Frame, never overlapping existing work. Screenshot after.
 - Reuse an existing page with the same name instead of creating another. On failure, remove partial artifacts (node.remove()) before retrying.
@@ -208,16 +306,39 @@ export function registerWriteTools(
 					.describe(
 						"Local Mode: run in this open file (see figma_list_open_files) without changing the active file.",
 					),
+				parentId: z
+					.string()
+					.optional()
+					.describe(
+						"Page, section or frame id. Nodes the script leaves at the top level of the open page are moved here when it ends (placement.moved lists them).",
+					),
 			}),
 		},
-		async ({ code, timeout, fileKey }) => {
+		async ({ code, timeout, fileKey, parentId }) => {
 			try {
 				const connector = await getDesktopConnector();
 				const result = await connector.executeCodeViaUI(
-					code,
+					parentId ? wrapWithParent(code, parentId) : code,
 					Math.min(timeout, 300000),
 					fileKey,
 				);
+
+				// With parentId the script's own result comes back inside the
+				// wrapper's envelope, next to what was moved.
+				let scriptResult = result.result;
+				let resultAnalysis = result.resultAnalysis;
+				let placement: Record<string, unknown> | undefined;
+				if (
+					parentId &&
+					scriptResult &&
+					typeof scriptResult === "object" &&
+					"__figmaConsolePlacement" in scriptResult
+				) {
+					const p = (scriptResult as any).__figmaConsolePlacement;
+					placement = p.notMoved && p.notMoved.length ? p : { ...p, notMoved: undefined };
+					scriptResult = (scriptResult as any).result;
+					resultAnalysis = analyzeExecuteResult(scriptResult);
+				}
 
 				return {
 					content: [
@@ -225,9 +346,10 @@ export function registerWriteTools(
 							type: "text" as const,
 							text: JSON.stringify({
 								success: result.success,
-								result: result.result,
+								result: scriptResult,
 								error: result.error,
-								resultAnalysis: result.resultAnalysis,
+								resultAnalysis,
+								...(placement ? { placement } : {}),
 								fileContext: result.fileContext,
 								timestamp: Date.now(),
 							}),
@@ -1180,7 +1302,7 @@ return {
 									z.union([z.string(), z.number(), z.boolean()]),
 								)
 								.describe(
-									"Values keyed by mode NAME (not ID). Example: { 'Light': '#FFFFFF', 'Dark': '#000000' }. A string value wrapped in braces is an ALIAS reference resolved to another variable: '{color.blue.600}' matches variable name 'color/blue/600' — first among variables created in THIS call, then existing local variables (exact match, then case-insensitive). Set-qualified references ('{primitives.color.blue.600}') strip the leading collection name. Unresolvable references skip that value and surface in the response's warnings[].",
+									"Values keyed by mode NAME (not ID). Example: { 'Light': '#FFFFFF', 'Dark': '#000000' }. A string value wrapped in braces is an ALIAS reference resolved to another variable: '{color.blue.600}' matches variable name 'color/blue/600' — first among variables created in THIS call, then existing local variables (exact match, then case-insensitive). Set-qualified references ('{primitives.color.blue.600}') strip the leading collection name. Unresolvable references skip that value and surface in the response's warnings[]. A name that exists in several collections resolves to the first of them, and warnings[] names each with the reference that selects it.",
 								),
 						}),
 					)
@@ -1283,26 +1405,54 @@ async function resolveReference(raw) {
     if (match) return match;
   }
 
-  // 2. Existing local variables.
+  // 2. Existing local variables: exact name, then ignoring case. One name can
+  // exist in several collections. The first is taken, as documented, and the
+  // caller is told which that was and how to name each of the others: it used
+  // to be taken silently, so the alias could sit on the wrong collection's
+  // variable with nothing to show for it.
   await ensureExistingLoaded();
-  match = existingVars.find(function (v) { return v.name === fullName; });
-  if (match) return match;
-  const lowerName = fullName.toLowerCase();
-  match = existingVars.find(function (v) { return v.name.toLowerCase() === lowerName; });
-  if (match) return match;
+  let hits = existingVars.filter(function (v) { return v.name === fullName; });
+  if (hits.length === 0) {
+    const lowerName = fullName.toLowerCase();
+    hits = existingVars.filter(function (v) { return v.name.toLowerCase() === lowerName; });
+  }
   // 2b. Set-qualified: first segment names an existing collection.
-  if (segments.length > 1) {
+  if (hits.length === 0 && segments.length > 1) {
     const restName = segments.slice(1).join('/');
     const restLower = restName.toLowerCase();
     const setLower = segments[0].toLowerCase();
     for (const c of existingCollections) {
       if (c.name.toLowerCase() !== setLower) continue;
-      let m = existingVars.find(function (v) { return v.variableCollectionId === c.id && v.name === restName; });
-      if (!m) m = existingVars.find(function (v) { return v.variableCollectionId === c.id && v.name.toLowerCase() === restLower; });
-      if (m) return m;
+      let m = existingVars.filter(function (v) { return v.variableCollectionId === c.id && v.name === restName; });
+      if (m.length === 0) m = existingVars.filter(function (v) { return v.variableCollectionId === c.id && v.name.toLowerCase() === restLower; });
+      hits = hits.concat(m);
     }
   }
-  return null;
+  if (hits.length > 1) noteSeveral(raw.trim(), hits);
+  return hits.length > 0 ? hits[0] : null;
+}
+// The reference that selects exactly this variable: the collection first, or
+// the variable's id where that form cannot name it (two collections with one
+// name, a "." in the collection's name, or a variable that is itself named
+// "Collection/name").
+function selectingForm(v) {
+  let collection = null;
+  for (const c of existingCollections) if (c.id === v.variableCollectionId) collection = c;
+  if (!collection || !collection.name || /[.{}]/.test(collection.name)) return v.id;
+  const lower = collection.name.toLowerCase();
+  if (existingCollections.filter(function (c) { return c.name.toLowerCase() === lower; }).length !== 1) return v.id;
+  const qualified = collection.name + '/' + v.name;
+  const shadowed = findCreated(qualified) || (lower === collectionName.toLowerCase() && findCreated(v.name))
+    || existingVars.some(function (x) { return x.name.toLowerCase() === qualified.toLowerCase(); });
+  return shadowed ? v.id : '{' + collection.name + '.' + v.name.split('/').join('.') + '}';
+}
+const severalByReference = {};
+function noteSeveral(reference, hits) {
+  if (severalByReference[reference]) return;
+  severalByReference[reference] = true;
+  const others = hits.slice(1, 6).map(selectingForm);
+  warnings.push('Reference ' + reference + ' matches ' + hits.length + ' variables. The alias points at the first, ' + selectingForm(hits[0])
+    + '. To point it at another, use ' + others.join(' or ') + (hits.length > 6 ? ' (' + (hits.length - 6) + ' more not listed)' : '') + ' as the value.');
 }
 
 // Step 4: Apply values — literals directly, brace references as aliases.
@@ -1417,7 +1567,7 @@ return {
 	server.registerTool(
 		"figma_instantiate_component",
 		{
-			description: "Place an instance of a component. Pass BOTH componentKey and nodeId from a search or resolve result from this session (node IDs go stale between sessions); unpublished components need nodeId. Screenshot afterwards to check placement.",
+			description: "Place an instance of a component. Pass BOTH componentKey and nodeId from a search or resolve result from this session (node IDs go stale between sessions); unpublished components need nodeId. Pass parentId (a page, section or frame): without it the instance lands on the page open in Figma, which may not be the one you're working on. Screenshot afterwards to check placement.",
 			inputSchema: z.object({
 				componentKey: z
 					.string()
@@ -1453,7 +1603,7 @@ return {
 				parentId: z
 					.string()
 					.optional()
-					.describe("Parent to place it in."),
+					.describe("Page, section or frame to place it in (default: the page open in Figma)."),
 			}),
 		},
 		async ({
@@ -1848,7 +1998,7 @@ return {
 		"figma_resize_node",
 		{
 			description:
-				"Resize a node to specific dimensions. By default respects child constraints; use withConstraints=false to ignore them.",
+				"Resize a node to specific dimensions. By default respects child constraints; use withConstraints=false to ignore them. In auto layout, a width or height set to Hug or Fill is not resized: the call fails and changes nothing, because resizing would switch that axis to Fixed. Pass allowSizingChange=true to switch it to Fixed on purpose. For Hug/Fill/Fixed sizing itself, use figma_set_layout.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The node ID to resize"),
 				width: z.number().describe("New width in pixels"),
@@ -1860,9 +2010,16 @@ return {
 					.describe(
 						"Whether to apply child constraints during resize (default: true)",
 					),
+				allowSizingChange: z
+					.boolean()
+					.optional()
+					.default(false)
+					.describe(
+						"Switch a Hug or Fill axis to Fixed so the new size applies (default: false, which refuses instead)",
+					),
 			}),
 		},
-		async ({ nodeId, width, height, withConstraints }) => {
+		async ({ nodeId, width, height, withConstraints, allowSizingChange }) => {
 			try {
 				const connector = await getDesktopConnector();
 				const result = await connector.resizeNode(
@@ -1870,21 +2027,36 @@ return {
 					width,
 					height,
 					withConstraints,
+					allowSizingChange,
 				);
 
 				if (!result.success) {
 					throw new Error(result.error || "Failed to resize node");
 				}
 
+				// Report what the node is, not what was asked: an older plugin (or a
+				// min/max size) can leave it at a different size than requested.
+				const round = (n: number) => Math.round(n * 100) / 100;
+				const node = result.node ?? {};
+				const actualW = typeof node.width === "number" ? node.width : width;
+				const actualH = typeof node.height === "number" ? node.height : height;
+				const response: Record<string, unknown> = {
+					success: true,
+					message: `Node resized to ${round(actualW)}x${round(actualH)}`,
+					node: result.node,
+				};
+				if (Array.isArray(result.sizingChanged) && result.sizingChanged.length) {
+					response.sizingChanged = result.sizingChanged;
+				}
+				if (Math.abs(actualW - width) > 0.5 || Math.abs(actualH - height) > 0.5) {
+					response.warning = `Requested ${round(width)}x${round(height)}, but the node is ${round(actualW)}x${round(actualH)}. An axis set to Hug or Fill, or a min/max size, kept it from changing. Re-import the Desktop Bridge plugin if this version doesn't refuse Hug/Fill resizes.`;
+				}
+
 				return {
 					content: [
 						{
 							type: "text" as const,
-							text: JSON.stringify({
-								success: true,
-								message: `Node resized to ${width}x${height}`,
-								node: result.node,
-							}),
+							text: JSON.stringify(response),
 						},
 					],
 				};
@@ -2192,18 +2364,27 @@ return {
 		"figma_clone_node",
 		{
 			description:
-				"Duplicate a node. The clone is placed at a slight offset from the original.",
+				"Duplicate a node. The copy goes right after the original in the same parent, at the same position, or into parentId (a page, section or frame) when given. It never lands on whatever page happens to be open.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The node ID to clone"),
+				parentId: z
+					.string()
+					.optional()
+					.describe("Page, section or frame to put the copy in (default: the original's parent)."),
 			}),
 		},
-		async ({ nodeId }) => {
+		async ({ nodeId, parentId }) => {
 			try {
 				const connector = await getDesktopConnector();
-				const result = await connector.cloneNode(nodeId);
+				// Run as a script, not the plugin's CLONE_NODE command: that one calls
+				// node.clone() alone, which leaves the copy on figma.currentPage.
+				const result = await connector.executeCodeViaUI(
+					`const P = ${sandboxSafeJson(JSON.stringify({ nodeId, parentId: parentId ?? null }))};\n${CLONE_NODE_BODY}`,
+					15000,
+				);
 
-				if (!result.success) {
-					throw new Error(result.error || "Failed to clone node");
+				if (!result?.success) {
+					throw new Error(result?.error || "Failed to clone node");
 				}
 
 				return {
@@ -2213,7 +2394,7 @@ return {
 							text: JSON.stringify({
 								success: true,
 								message: "Node cloned",
-								clonedNode: result.node,
+								clonedNode: result.result,
 							}),
 						},
 					],
@@ -2335,7 +2516,7 @@ return {
 	server.registerTool(
 		"figma_set_text",
 		{
-			description: "Set a text node's content and optionally its font size, family/style ('Semi Bold'; no-space forms are auto-corrected), wrap style (BALANCE, PRETTY) and variable-font axes. Leave out text to change only styling. For text inside an instance use figma_set_instance_properties.",
+			description: "Set a text node's content and optionally its font size, family/style ('Semi Bold'; no-space forms are auto-corrected), wrap style (BALANCE, PRETTY) and variable-font axes. Leave out text to change only styling. Works on a text layer inside an instance too (its fonts are loaded first): use it when the component has no text property for that text, and figma_set_instance_properties when it has.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("The text node ID"),
 				text: z
@@ -3345,7 +3526,7 @@ SIZE GUIDANCE: hard cap 100 variants. The timeout auto-scales with variant count
 		"figma_lint_design",
 		{
 			description:
-				"Check a node tree (or the current page) for WCAG 2.2 problems — contrast, non-text contrast, color-only meaning, focus indicators, target size, alt text, headings, reflow, reading order, disabled context — plus design-system issues (hardcoded colors, missing text styles, detached components, wrong-role tokens) and layout issues. Findings carry severity and WCAG level. Readability hints (line height, letter spacing…) are opt-in via rules ['best-practice']; they are not WCAG failures.",
+				"Check a node tree (or the current page) for WCAG 2.2 problems — contrast, non-text contrast, color-only meaning, focus indicators, target size, alt text, headings, reflow, reading order, disabled context — plus design-system issues (hardcoded colors, missing text styles, detached components, wrong-role tokens) and layout issues. Findings carry severity, WCAG level, the node's type and path, and definedBy when a component defines the node (fix it there, not by overriding the instance). Naming, style and layout findings on layers inside instances come back apart in designSystemIssues. Hidden layers are skipped. Readability hints (line height, letter spacing…) are opt-in via rules ['best-practice']; they are not WCAG failures.",
 			inputSchema: z.object({
 				nodeId: z
 					.string()

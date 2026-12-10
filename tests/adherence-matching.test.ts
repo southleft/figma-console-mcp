@@ -29,11 +29,12 @@ describe("adherence matching", () => {
 	it("matches direct names and synonyms", () => {
 		expect(status("primary button")).toMatchObject({ status: "matched", component: { name: "Button" } });
 		expect(status("CTA")).toMatchObject({ status: "matched", component: { name: "Button" } });
-		expect(status("email text field")).toMatchObject({ status: "possible" });
+		// A word that only says what it's for ("email", "user") doesn't make a clear match a question.
+		expect(status("email text field")).toMatchObject({ status: "matched", component: { name: "Forms/Text Field" } });
 		expect(status("text input")).toMatchObject({ status: "matched", component: { name: "Forms/Text Field" } });
 		expect(status("dropdown")).toMatchObject({ status: "matched", component: { name: "Forms/Select" } });
 		expect(status("dialog")).toMatchObject({ status: "matched", component: { name: "Modal" } });
-		expect(status("user avatar")).toMatchObject({ status: "possible" });
+		expect(status("user avatar")).toMatchObject({ status: "matched", component: { name: "Avatar" } });
 		expect(status("avatar")).toMatchObject({ status: "matched" });
 		expect(status("tag")).toMatchObject({ status: "matched", component: { name: "Badge" } });
 	});

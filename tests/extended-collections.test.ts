@@ -142,10 +142,12 @@ function setup(opts: { executeFails?: boolean } = {}) {
 	const f = fixture();
 	const tools: Record<string, any> = {};
 	const server = { registerTool: (name: string, ...rest: any[]) => { tools[name] = rest[rest.length - 1]; } };
+	const payload = async () => ({ success: true, variables: JSON.parse(JSON.stringify(f.variables)), variableCollections: JSON.parse(JSON.stringify(f.variableCollections)) });
 	const connector = {
 		getTransportType: () => "websocket",
-		getVariablesFromPluginUI: jest.fn(async () => ({ success: true, variables: JSON.parse(JSON.stringify(f.variables)), variableCollections: JSON.parse(JSON.stringify(f.variableCollections)) })),
-		getVariables: jest.fn(),
+		getVariablesFromPluginUI: jest.fn(payload),
+		// The live read, which the tool tries first
+		getVariables: jest.fn(payload),
 		executeCodeViaUI: jest.fn(async () => {
 			if (opts.executeFails) throw new Error("Plugin timed out");
 			return { success: true, result: f.extensions };
@@ -178,6 +180,30 @@ describe("figma_get_variables — extended collections are visible", () => {
 		expect(pad.overriddenModeIds).toEqual(["h-light"]);
 		expect(pad.definedInCollectionId).toBe("c-brand");
 		expect(r.variableCollections.map((c: any) => c.name)).toContain("Brand B Holiday");
+	});
+
+	// The answer from the five-minute cache re-mapped each variable to a fixed
+	// list of fields and lost these three; the fresh answer kept them. Both now
+	// go through one function (shapeFilteredVariables).
+	it.each(["summary", "standard"])("an answer from the cache keeps what the extensions say about a variable (%s verbosity)", async (verbosity) => {
+		const { run, connector } = setup();
+		const base = { format: "filtered", verbosity, pageSize: 100 };
+		const fresh = await run(base);
+		const cached = await run(base);
+		const view = { ...base, collection: "Brand B Holiday" };
+		const freshView = await run(view);
+		const cachedView = await run(view);
+		// one read: every call after the first was answered from the cache
+		expect(connector.getVariables).toHaveBeenCalledTimes(1);
+		expect(cached).toEqual(fresh);
+		expect(cachedView).toEqual(freshView);
+		const bg = cached.variables.find((v: any) => v.id === "v-bg");
+		expect(bg.extendedCollectionOverrides).toEqual([
+			{ collectionId: "c-b", collectionName: "Brand B", overrides: [{ modeId: "b-light", modeName: "Light", value: RED }] },
+		]);
+		const pad = cachedView.variables.find((v: any) => v.id === "v-pad");
+		expect(pad.overriddenModeIds).toEqual(["h-light"]);
+		expect(pad.definedInCollectionId).toBe("c-brand");
 	});
 
 	it("the mode filter keeps variables whose value in that mode is 0 or false", async () => {

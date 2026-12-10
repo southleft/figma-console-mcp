@@ -38,10 +38,10 @@ You should only need this **once, right after upgrading**, to clear pre-v1.31.0 
 ```bash
 # Kill any stale Figma Console MCP servers, then clear their port-advertisement files
 pkill -f figma-console-mcp
-rm -f "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
+rm -f ~/.figma-console-mcp/ports/*.json "${TMPDIR:-/tmp}"/figma-console-mcp-*.json /tmp/figma-console-mcp-*.json
 ```
 
-Then reload the Desktop Bridge plugin in Figma — the watchdog reconnects to the clean server. (Port files live in the OS temp dir, which on macOS is `$TMPDIR` → `/var/folders/…`, not `/tmp`, so both paths are listed.) To inspect what's holding the range without killing anything: `lsof -i :9223-9232 | grep LISTEN`.
+Then reload the Desktop Bridge plugin in Figma — the watchdog reconnects to the clean server. (Port files live in `~/.figma-console-mcp/ports/`. Servers up to 2.5.1 kept them in the OS temp dir, which on macOS is `$TMPDIR` → `/var/folders/…` for some clients and `/tmp` for others, and newer servers still keep a copy there for them, so all three paths are listed.) To inspect what's holding the range without killing anything: `lsof -i :9223-9232 | grep LISTEN`.
 
 ---
 
@@ -131,11 +131,11 @@ If you see `"valid": false`, the AI will provide step-by-step setup instructions
 
 #### Port 9223 Already in Use
 **Cause:** Another MCP server instance or orphaned process is running on port 9223.
-**Fix:** The server automatically cleans up orphaned MCP processes on startup and falls back to the next available port in the range 9223–9232. The plugin scans the whole range on launch and picks up whichever port the server bound to. If all ten ports are in use, a new server ends the least recently used one — never one started or used in the last two minutes (v1.42.1). If every session was used recently, the new server starts without a bridge, and its tools say that all ten ports are taken and list the sessions holding them, with pid, start time and last tool call (v2.1.2). Close the sessions you don't need and restart. If you regularly run more than ten clients, consider [sharing one server over HTTP](#http-endpoint-issues).
+**Fix:** The server automatically cleans up orphaned MCP processes on startup and falls back to the next available port in the range 9223–9232. It takes a port on both loopback addresses (`127.0.0.1` and `::1`), so a number counts as in use when either one is taken and two servers never share a number. The plugin scans the whole range on launch and picks up whichever port the server bound to. If all ten ports are in use, a new server ends the least recently used one — never one started or used in the last two minutes (v1.42.1). If every session was used recently, the new server starts without a bridge, and its tools say that all ten ports are taken and list the sessions holding them, with pid, start time and last tool call (v2.1.2). Close the sessions you don't need and restart. If you regularly run more than ten clients, consider [sharing one server over HTTP](#http-endpoint-issues).
 
 #### Plugin keeps "Looking for connections" while the server is running
 **Cause:** On a Mac that has been up for a long time (past about 50 days), closed network connections can get stuck and never clear, until the Mac runs out of local ports. IPv6 loopback (`::1`) usually runs out first. The server is running, but nothing can connect to it. To check, run `netstat -an -p tcp | grep -c TIME_WAIT`: tens of thousands means you're out of ports.
-**Fix:** Restart the Mac. Since v2.5.1 the server notices when `::1` isn't reachable and listens on `127.0.0.1` instead, and `figma_get_status` shows a `loopbackFallback` note. That keeps the bridge working for a while, but other apps on the Mac will start failing too until you restart. On earlier versions, set `FIGMA_WS_HOST=127.0.0.1` in the MCP server's `env`.
+**Fix:** Restart the Mac. Since v2.5.1 the server notices when `::1` isn't reachable and is reached on `127.0.0.1` instead (it listens on both loopback addresses), and `figma_get_status` shows a `loopbackFallback` note. That keeps the bridge working for a while, but other apps on the Mac will start failing too until you restart. On earlier versions, set `FIGMA_WS_HOST=127.0.0.1` in the MCP server's `env`.
 
 #### Plugin Shows "MCP scanning" or "Retry"
 **Cause:** The MCP server is not running yet, or all ports 9223–9232 are occupied.
