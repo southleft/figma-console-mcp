@@ -147,9 +147,9 @@ export const TOKEN_MESSAGE = 'output "urls" needs a Figma access token (FIGMA_AC
 export const NO_FILE_KEY_MESSAGE = 'The file key isn\'t available, so output "urls" can\'t be used here.';
 export const NOTHING_MESSAGE = "Nothing to export: select layers in Figma or pass nodeIds.";
 export const VERSION_TOKEN_MESSAGE = "versionId renders through Figma's REST API, which needs a Figma access token (FIGMA_ACCESS_TOKEN in Local Mode).";
-/** Same advice as figma_get_file_at_version gives for a version id Figma doesn't know. */
+/** The advice figma_get_file_at_version gives for a version id Figma doesn't know. */
 export const VERSION_HINT =
-	"The version_id may have been pruned by Figma's plan-tier retention policy, or it may not belong to this file. Use figma_get_file_versions to list valid version IDs.";
+	"That version may have been pruned by Figma's plan-tier retention policy, or it may not belong to this file. Use figma_get_file_versions to list valid version IDs.";
 const VERSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const HASH = /^[0-9a-f]{40}$/;
@@ -195,7 +195,7 @@ export function validateExportArgs(n: NormalizedExportArgs, ctx: { hasFs: boolea
 		}
 		if (!n.nodeIds) return fail("versionId needs nodeIds: the current selection is in today's file, not in that version.", "Find ids with figma_get_file_at_version or figma_diff_versions.");
 		if (n.vectors !== "none" || n.images !== "none" || n.imageHashes.length) {
-			return fail("vectors, images and imageHashes come from the current file through the Desktop Bridge, so they can't be combined with versionId.");
+			return fail("vectors, images and imageHashes only read the current file, so they can't be combined with versionId.");
 		}
 	}
 	if (n.output === "urls") {
@@ -607,7 +607,7 @@ export function planExport(n: NormalizedExportArgs, pre: ExportPreflight, parts:
 	const registry = new FileNameRegistry();
 	let k = 0;
 
-	for (const id of pre.missing ?? []) skipped.push({ nodeId: id, reason: `Node ${id} not found.` });
+	for (const id of pre.missing ?? []) skipped.push({ nodeId: id, reason: n.versionId ? `Node ${id} isn't in this file at version ${n.versionId}.` : `Node ${id} not found.` });
 	for (const u of pre.unsupported ?? []) skipped.push({ nodeId: u.id, reason: `${u.type} layers can't be exported.` });
 	if (!n.nodeIds && (pre.selectionCount ?? 0) > MAX_EXPORT_NODES) {
 		notes.push(`Exported the first ${MAX_EXPORT_NODES} of the ${pre.selectionCount} selected layers. Pass nodeIds to export the rest.`);
@@ -923,26 +923,26 @@ export interface RestNode {
 	exportSettings?: NodeExportSetting[];
 }
 
+const restSize = (b: RestNode["absoluteBoundingBox"]) => ({ w: Math.max(0, Number(b?.width) || 0), h: Math.max(0, Number(b?.height) || 0) });
+
 /**
  * versionId: the preflight the plugin would return, built from the nodes as they were at that
  * version (REST), so planExport and the urls phase work unchanged. Names and Export settings are
- * the version's; a node deleted since then is still found, and one missing at that version is
- * reported as such. Component sets, variants and page names aren't in the response, so {set},
+ * the version's; a node deleted since then is still found, and one missing at that version goes
+ * to missing. Component sets, variants and page names aren't in the response, so {set},
  * {variant} and {page} fall back to the node name and an empty page.
  */
-export function preflightFromVersion(fileKey: string, ids: string[], nodes: Record<string, { document?: RestNode } | null | undefined>, versionId: string): { pre: ExportPreflight; skipped: SkipEntry[] } {
+export function preflightFromVersion(fileKey: string, ids: string[], nodes: Record<string, { document?: RestNode } | null | undefined>): ExportPreflight {
 	const out: PreflightExportNode[] = [];
-	const skipped: SkipEntry[] = [];
+	const missing: string[] = [];
 	for (const id of ids) {
 		const doc = nodes[id]?.document;
 		if (!doc) {
-			skipped.push({ nodeId: id, reason: `Node ${id} isn't in this file at version ${versionId}.` });
+			missing.push(id);
 			continue;
 		}
-		const size = (b: RestNode["absoluteBoundingBox"]) => ({ w: Math.max(0, Number(b?.width) || 0), h: Math.max(0, Number(b?.height) || 0) });
-		const box = size(doc.absoluteBoundingBox);
-		const render = doc.absoluteRenderBounds ? size(doc.absoluteRenderBounds) : box;
-		const settings = Array.isArray(doc.exportSettings) ? doc.exportSettings : [];
+		const box = restSize(doc.absoluteBoundingBox);
+		const render = doc.absoluteRenderBounds ? restSize(doc.absoluteRenderBounds) : box;
 		out.push({
 			id,
 			name: typeof doc.name === "string" ? doc.name : id,
@@ -951,14 +951,10 @@ export function preflightFromVersion(fileKey: string, ids: string[], nodes: Reco
 			height: box.h,
 			renderW: render.w,
 			renderH: render.h,
-			exportSettings: settings,
-			settingsTotal: settings.length,
+			exportSettings: Array.isArray(doc.exportSettings) ? doc.exportSettings : [],
 		});
 	}
-	return {
-		pre: { fileKey, nodes: out, missing: [], unsupported: [], vectors: [], vectorTotal: 0, images: [], imageTotal: 0, scanned: 0, scanTruncated: false },
-		skipped,
-	};
+	return { fileKey, nodes: out, missing, unsupported: [], vectors: [], vectorTotal: 0, images: [], imageTotal: 0, scanned: 0, scanTruncated: false };
 }
 
 /** One request per option set and ≤ REST_IDS_PER_REQUEST distinct ids. */

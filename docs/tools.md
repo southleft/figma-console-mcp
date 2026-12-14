@@ -4089,7 +4089,7 @@ figma_export_assets({ nodeIds: ["40:2"], versionId: "2332825592044334783", forma
 - `overwrite` (optional): replace existing files (default false: existing files are skipped)
 - `inlineSvgKB` (optional): SVG text budget for `inline` (default 96, up to 512)
 - `fileKey` (optional, Local Mode only): export from another open file
-- `versionId` (optional): render the nodes as they were at this saved version: an `id` from `figma_get_file_versions`, or the `version-id` value of a version link. Implies `output: "urls"`, needs `nodeIds`, and can't be combined with `vectors`, `images` or `imageHashes`. Names and Export settings are read at that version, so a node deleted since still exports. With `fileKey`, the Desktop Bridge isn't needed. See [Past versions](/import-export#past-versions)
+- `versionId` (optional): render the nodes as they were at this saved version (an `id` from `figma_get_file_versions`). Implies `output: "urls"` and needs `nodeIds`. See [Past versions](/import-export#past-versions)
 
 **Returns:** JSON with `assets`, `vectors` and `images` (each with path, link or inline data reference, size and bytes), `skipped` with reasons, `notes`, `incomplete` and `totals`. With `output: "inline"`, PNG/JPG images follow as image content blocks and small PDFs as embedded resources.
 

@@ -366,14 +366,17 @@ describe("versionId", () => {
 	});
 
 	it("points at the id when given a version link, and refuses other text", () => {
-		const r = validate({ nodeIds: ["1:2"], versionId: "https://www.figma.com/design/KEY/Name?node-id=1-2&version-id=2241913826" });
+		// A real-length link must get past the schema, or this message is unreachable over MCP.
+		const link = "https://www.figma.com/design/k4Pq7KhjoCu3yXo8FLcvAK/Figma-Console-MCP-neutral-History-Frame?node-id=1-2&t=1NpNVwjb5fn62gRe-11&version-id=2241913826";
+		expect(EXPORT_ASSETS_SCHEMA.safeParse({ nodeIds: ["1:2"], versionId: link }).success).toBe(true);
+		const r = validate({ nodeIds: ["1:2"], versionId: link });
 		expect(r.error).toBe('Pass the version id itself ("2241913826"), not the link.');
 		expect(r.hint).toMatch(/figma_get_file_versions/);
 		expect(validate({ nodeIds: ["1:2"], versionId: "12 34" }).error).toBe("versionId isn't a Figma version id.");
 	});
 
 	it("builds the preflight from the nodes at that version, so names and Export settings are the version's", () => {
-		const { pre: p, skipped } = preflightFromVersion(
+		const p = preflightFromVersion(
 			"FILE",
 			["1:2", "3:4", "5:6"],
 			{
@@ -390,15 +393,15 @@ describe("versionId", () => {
 				"3:4": null,
 				"5:6": { document: { name: "Card", type: "COMPONENT", absoluteBoundingBox: null } },
 			},
-			"123",
 		);
-		expect(skipped).toEqual([{ nodeId: "3:4", reason: "Node 3:4 isn't in this file at version 123." }]);
 		expect(p.fileKey).toBe("FILE");
+		expect(p.missing).toEqual(["3:4"]);
 		expect(p.nodes).toEqual([
-			{ id: "1:2", name: "Checkout (old)", type: "FRAME", width: 375, height: 812, renderW: 395, renderH: 832, exportSettings: [{ format: "PNG", suffix: "", constraint: { type: "SCALE", value: 2 } }], settingsTotal: 1 },
-			{ id: "5:6", name: "Card", type: "COMPONENT", width: 0, height: 0, renderW: 0, renderH: 0, exportSettings: [], settingsTotal: 0 },
+			{ id: "1:2", name: "Checkout (old)", type: "FRAME", width: 375, height: 812, renderW: 395, renderH: 832, exportSettings: [{ format: "PNG", suffix: "", constraint: { type: "SCALE", value: 2 } }] },
+			{ id: "5:6", name: "Card", type: "COMPONENT", width: 0, height: 0, renderW: 0, renderH: 0, exportSettings: [] },
 		]);
-		const plan = planExport(normalizeExportArgs({ nodeIds: ["1:2", "5:6"], versionId: "123" }, { hasFs: true }), p, (compileFileName("{name}") as any).parts);
+		const plan = planExport(normalizeExportArgs({ nodeIds: ["1:2", "3:4", "5:6"], versionId: "123" }, { hasFs: true }), p, parts());
+		expect(plan.skipped).toEqual([{ nodeId: "3:4", reason: "Node 3:4 isn't in this file at version 123." }]);
 		expect(plan.assets.map((a) => [a.segments.join("/"), a.scale])).toEqual([
 			["Checkout-old@2x.png", 2],
 			["Card.png", 1],

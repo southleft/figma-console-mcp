@@ -68,7 +68,7 @@ import {
 	formatMB,
 	scaledTimeout,
 } from "./assets/limits.js";
-import { EXPORT_IMAGE_BODY, EXPORT_NODE_BODY, EXPORT_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
+import { EXPORT_FILE_KEY_BODY, EXPORT_IMAGE_BODY, EXPORT_NODE_BODY, EXPORT_PREFLIGHT_BODY, assetScript } from "./assets/plugin-scripts.js";
 import { Budget, type BridgeOutcome, type StopReason, type WriteStep, classifyBridgeOutcome, runWritePhase } from "./assets/run-control.js";
 import { toCodeSvg } from "./assets/svg-code.js";
 import { utf8Length } from "./assets/svg-sanitize.js";
@@ -130,11 +130,12 @@ export const EXPORT_ASSETS_SCHEMA = z.object({
 		.describe("File name template without extension. Tokens: {name}, {path}, {leaf}, {set}, {variant}, {id}, {page}. '/' in the template makes subfolders. Default '{name}'."),
 	overwrite: z.boolean().optional().describe("Replace existing files (default false)."),
 	inlineSvgKB: z.number().int().min(8).max(512).optional().describe("output inline: SVG text budget per call in KB (default 96)."),
-	fileKey: z.string().max(100).optional().describe("Local Mode: export from this open file. Rejected in Cloud Mode."),
+	fileKey: z.string().max(100).optional().describe("Local Mode: export from this open file (any file with versionId). Rejected in Cloud Mode."),
 	versionId: z
 		.string()
 		.min(1)
-		.max(100)
+		// Long enough for a pasted version link, so validation can point at the id inside it.
+		.max(2000)
 		.optional()
 		.describe('Render the nodes as they were at this saved version (an id from figma_get_file_versions). Implies output "urls"; needs nodeIds.'),
 });
@@ -308,7 +309,6 @@ async function versionExport(
 	remote: boolean,
 ): Promise<ExportToolResult> {
 	const versionId = n.versionId as string;
-	const ids = n.nodeIds ?? [];
 	let fileKey = n.fileKey ?? null;
 	if (!fileKey) {
 		const noBridge = remote
@@ -320,31 +320,28 @@ async function versionExport(
 		} catch (e) {
 			return errorResult(`Can't tell which file to read: ${errMessage(e)}`, noBridge);
 		}
-		// The preflight with no nodes only reports which file is open.
-		const payload = { nodeIds: [], useSelection: false, maxNodes: 0, maxSettings: 0, scanImages: false, scanVectors: false, maxScan: 0, maxVectors: 0, maxImages: 0 };
-		const o = await classifyBridgeOutcome(() =>
-			connector.executeCodeViaUI(assetScript("Export assets: resolve nodes", payload, EXPORT_PREFLIGHT_BODY), scaledTimeout(EXPORT_PREFLIGHT_TIMEOUT_MS)),
-		);
-		fileKey = o.kind === "ok" ? ((o.result as ExportPreflight | null)?.fileKey ?? null) : null;
-		if (!fileKey) return errorResult(o.kind === "ok" ? NO_FILE_KEY_MESSAGE : `Can't tell which file to read: ${o.error}`, noBridge);
+		const o = await classifyBridgeOutcome(() => connector.executeCodeViaUI(assetScript("Export assets: file key", {}, EXPORT_FILE_KEY_BODY), scaledTimeout(EXPORT_PREFLIGHT_TIMEOUT_MS)));
+		fileKey = o.kind === "ok" ? ((o.result as { fileKey?: string | null } | null)?.fileKey ?? null) : null;
+		// The plugin answered without a key: connecting it again won't help.
+		if (!fileKey) return o.kind === "ok" ? errorResult(NO_FILE_KEY_MESSAGE, remote ? undefined : "Pass fileKey.") : errorResult(`Can't tell which file to read: ${o.error}`, noBridge);
 	}
 
 	let nodes: Record<string, { document?: RestNode } | null>;
 	try {
 		// depth 1: the nodes and their direct children, the smallest response that has the nodes.
-		nodes = (await api.getNodes(fileKey, ids, { version: versionId, depth: 1 }))?.nodes ?? {};
+		nodes = (await api.getNodes(fileKey, n.nodeIds ?? [], { version: versionId, depth: 1 }))?.nodes ?? {};
 	} catch (e) {
-		const msg = errMessage(e).slice(0, 300);
-		return errorResult(`Figma's REST API couldn't read version ${versionId}: ${msg}`, /\((400|404)\)/.test(msg) ? VERSION_HINT : undefined);
+		// FigmaAPI appends token and scope guidance after the body; keep it.
+		const msg = errMessage(e).slice(0, 1000);
+		const status = (e as { status?: unknown } | null)?.status;
+		return errorResult(`Figma's REST API couldn't read version ${versionId}: ${msg}`, status === 400 || status === 404 ? VERSION_HINT : undefined);
 	}
-	const { pre, skipped } = preflightFromVersion(fileKey, ids, nodes, versionId);
+	const pre = preflightFromVersion(fileKey, n.nodeIds ?? [], nodes);
 	const plan = planExport(n, pre, parts);
-	plan.skipped.unshift(...skipped);
 	notes.push(...plan.notes);
 	// The version was read, so the skip reasons say why; VERSION_HINT is only for a version Figma rejects.
 	if (!plan.assets.length) return errorResult("None of the nodes could be exported.", undefined, { versionId, skipped: plan.skipped });
-	const exec = () => Promise.reject(new Error("versionId exports don't use the Desktop Bridge."));
-	return urlsPhase({ n, pre, plan, notes, exec, remote }, api);
+	return urlsPhase({ n, pre, plan, notes, remote }, api);
 }
 
 interface ExportContext {
@@ -676,7 +673,7 @@ function pdfUri(nodeId: string, rel: string): string {
 }
 
 function respond(
-	c: ExportContext,
+	c: Omit<ExportContext, "exec">,
 	r: {
 		assets: Array<Record<string, unknown>>;
 		vectors: Array<Record<string, unknown>>;
@@ -720,7 +717,7 @@ function respond(
  * options (≤ 50 ids per request); images come from one getImageFills call.
  * These render the last saved version of the file, or versionId.
  */
-async function urlsPhase(c: ExportContext, api: FigmaAPI): Promise<ExportToolResult> {
+async function urlsPhase(c: Omit<ExportContext, "exec">, api: FigmaAPI): Promise<ExportToolResult> {
 	const { n, pre, plan } = c;
 	const fileKey = pre.fileKey ?? n.fileKey;
 	if (!fileKey) return errorResult(NO_FILE_KEY_MESSAGE);
