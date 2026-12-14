@@ -31,8 +31,11 @@ import {
 	type NormalizedExportArgs,
 	type PlannedAsset,
 	type PlannedImage,
+	type RestNode,
 	type SkipEntry,
 	TOKEN_MESSAGE,
+	VERSION_HINT,
+	VERSION_TOKEN_MESSAGE,
 	base64Prefix,
 	compileFileName,
 	decodeBase64,
@@ -40,6 +43,7 @@ import {
 	imageSegments,
 	normalizeExportArgs,
 	planExport,
+	preflightFromVersion,
 	rasterSize,
 	restOptionsFor,
 	sniffImage,
@@ -72,7 +76,7 @@ import { utf8Length } from "./assets/svg-sanitize.js";
 const logger = createChildLogger({ component: "asset-export-tools" });
 
 export const EXPORT_ASSETS_DESCRIPTION =
-	'Export layers for code: PNG, JPG, SVG or PDF renders of up to 50 nodes, the SVGs of icon and logo layers found inside them (vectors), and the original image files behind image fills (images). Renders come from the live file through the Desktop Bridge (any plan, no token, includes unsaved changes). With no format or scale, each node uses its own Export panel settings, or PNG at 1x. Local Mode writes files to outputDir (default: a new temp folder) and returns their paths; existing files are kept unless overwrite is true. output "inline" returns PNG/JPG as images you can see, SVG as text (96 KB per call by default) and small PDFs; output "urls" returns Figma-hosted links (needs a Figma token; renders the last saved version; render and vector links expire after 30 days, image-file links within 14). Cloud Mode: inline or urls. svg.currentColor makes single-color icons recolorable in code. To just look at a design, use figma_capture_screenshot. Call this tool directly.';
+	'Export layers for code: PNG, JPG, SVG or PDF renders of up to 50 nodes, the SVGs of icon and logo layers found inside them (vectors), and the original image files behind image fills (images). Renders come from the live file through the Desktop Bridge (any plan, no token, includes unsaved changes). With no format or scale, each node uses its own Export panel settings, or PNG at 1x. Local Mode writes files to outputDir (default: a new temp folder) and returns their paths; existing files are kept unless overwrite is true. output "inline" returns PNG/JPG as images you can see, SVG as text (96 KB per call by default) and small PDFs; output "urls" returns Figma-hosted links (needs a Figma token; renders the last saved version; render and vector links expire after 30 days, image-file links within 14). Cloud Mode: inline or urls. versionId renders nodes as they were at a past version (from figma_get_file_versions), through urls only, even nodes deleted since. svg.currentColor makes single-color icons recolorable in code. To just look at a design, use figma_capture_screenshot. Call this tool directly.';
 
 export const EXPORT_ASSETS_SCHEMA = z.object({
 	nodeIds: z
@@ -127,6 +131,12 @@ export const EXPORT_ASSETS_SCHEMA = z.object({
 	overwrite: z.boolean().optional().describe("Replace existing files (default false)."),
 	inlineSvgKB: z.number().int().min(8).max(512).optional().describe("output inline: SVG text budget per call in KB (default 96)."),
 	fileKey: z.string().max(100).optional().describe("Local Mode: export from this open file. Rejected in Cloud Mode."),
+	versionId: z
+		.string()
+		.min(1)
+		.max(100)
+		.optional()
+		.describe('Render the nodes as they were at this saved version (an id from figma_get_file_versions). Implies output "urls"; needs nodeIds.'),
 });
 
 type TextBlock = { type: "text"; text: string };
@@ -181,8 +191,9 @@ export async function handleExportAssets(deps: HandlerDeps, rawArgs: ExportAsset
 	let api: FigmaAPI | null = null;
 	if (n.output === "urls") {
 		api = await restApi(options);
-		if (!api) return errorResult(TOKEN_MESSAGE);
+		if (!api) return errorResult(n.versionId !== undefined ? VERSION_TOKEN_MESSAGE : TOKEN_MESSAGE);
 	}
+	if (n.versionId !== undefined) return versionExport(deps, n, tpl.parts, notes, api as FigmaAPI, remote);
 
 	let connector: ExecConnector;
 	try {
@@ -280,6 +291,60 @@ export async function handleExportAssets(deps: HandlerDeps, rawArgs: ExportAsset
 	});
 	synchronous = false;
 	return result;
+}
+
+/**
+ * versionId: names, sizes and Export settings come from Figma's REST API at that version, and
+ * so do the renders (urlsPhase). The Desktop Bridge only sees the current file, so it's asked
+ * for nothing but the file key, and only when fileKey isn't given. A node deleted since that
+ * version still exports; one that didn't exist yet is skipped.
+ */
+async function versionExport(
+	deps: HandlerDeps,
+	n: NormalizedExportArgs,
+	parts: Parameters<typeof planExport>[2],
+	notes: string[],
+	api: FigmaAPI,
+	remote: boolean,
+): Promise<ExportToolResult> {
+	const versionId = n.versionId as string;
+	const ids = n.nodeIds ?? [];
+	let fileKey = n.fileKey ?? null;
+	if (!fileKey) {
+		const noBridge = remote
+			? "Keep the Desktop Bridge plugin connected to the file, so the server knows which file to read."
+			: "Pass fileKey, or open the file in Figma with the Desktop Bridge plugin running.";
+		let connector: ExecConnector;
+		try {
+			connector = (await deps.getDesktopConnector()) as ExecConnector;
+		} catch (e) {
+			return errorResult(`Can't tell which file to read: ${errMessage(e)}`, noBridge);
+		}
+		// The preflight with no nodes only reports which file is open.
+		const payload = { nodeIds: [], useSelection: false, maxNodes: 0, maxSettings: 0, scanImages: false, scanVectors: false, maxScan: 0, maxVectors: 0, maxImages: 0 };
+		const o = await classifyBridgeOutcome(() =>
+			connector.executeCodeViaUI(assetScript("Export assets: resolve nodes", payload, EXPORT_PREFLIGHT_BODY), scaledTimeout(EXPORT_PREFLIGHT_TIMEOUT_MS)),
+		);
+		fileKey = o.kind === "ok" ? ((o.result as ExportPreflight | null)?.fileKey ?? null) : null;
+		if (!fileKey) return errorResult(o.kind === "ok" ? NO_FILE_KEY_MESSAGE : `Can't tell which file to read: ${o.error}`, noBridge);
+	}
+
+	let nodes: Record<string, { document?: RestNode } | null>;
+	try {
+		// depth 1: the nodes and their direct children, the smallest response that has the nodes.
+		nodes = (await api.getNodes(fileKey, ids, { version: versionId, depth: 1 }))?.nodes ?? {};
+	} catch (e) {
+		const msg = errMessage(e).slice(0, 300);
+		return errorResult(`Figma's REST API couldn't read version ${versionId}: ${msg}`, /\((400|404)\)/.test(msg) ? VERSION_HINT : undefined);
+	}
+	const { pre, skipped } = preflightFromVersion(fileKey, ids, nodes, versionId);
+	const plan = planExport(n, pre, parts);
+	plan.skipped.unshift(...skipped);
+	notes.push(...plan.notes);
+	// The version was read, so the skip reasons say why; VERSION_HINT is only for a version Figma rejects.
+	if (!plan.assets.length) return errorResult("None of the nodes could be exported.", undefined, { versionId, skipped: plan.skipped });
+	const exec = () => Promise.reject(new Error("versionId exports don't use the Desktop Bridge."));
+	return urlsPhase({ n, pre, plan, notes, exec, remote }, api);
 }
 
 interface ExportContext {
@@ -634,6 +699,7 @@ function respond(
 		// including a re-run where every file already exists.
 		success: r.skipped.every((sk) => sk.exists) && !r.incomplete && (exported > 0 || onlyExisting),
 		output: c.n.output,
+		...(c.n.versionId ? { versionId: c.n.versionId } : {}),
 		...(c.root ? { outputDir: c.root } : {}),
 		assets: r.assets,
 		vectors: r.vectors,
@@ -652,7 +718,7 @@ function respond(
 /**
  * output "urls": no plugin renders. Renders and vectors are grouped by REST
  * options (≤ 50 ids per request); images come from one getImageFills call.
- * These render the last saved version of the file.
+ * These render the last saved version of the file, or versionId.
  */
 async function urlsPhase(c: ExportContext, api: FigmaAPI): Promise<ExportToolResult> {
 	const { n, pre, plan } = c;
@@ -673,7 +739,7 @@ async function urlsPhase(c: ExportContext, api: FigmaAPI): Promise<ExportToolRes
 	const failures = new Map<string, string>();
 	for (const g of groupForRest(items)) {
 		try {
-			const res = await api.getImages(fileKey, g.ids, g.options);
+			const res = await api.getImages(fileKey, g.ids, n.versionId ? { ...g.options, version: n.versionId } : g.options);
 			for (const id of g.ids) urls.set(resultKey(g.options, id), res?.images?.[id] ?? null);
 		} catch (e) {
 			for (const id of g.ids) failures.set(resultKey(g.options, id), short(e));
@@ -705,7 +771,7 @@ async function urlsPhase(c: ExportContext, api: FigmaAPI): Promise<ExportToolRes
 			entry.width = a.vector.width;
 			entry.height = a.vector.height;
 		}
-		Object.assign(entry, { mimeType: a.mimeType, file: a.segments.join("/"), url, expiresInDays: 30, renderedFrom: "saved version" });
+		Object.assign(entry, { mimeType: a.mimeType, file: a.segments.join("/"), url, expiresInDays: 30, renderedFrom: n.versionId ? `version ${n.versionId}` : "saved version" });
 		(a.kind === "vector" ? vectors : assets).push(entry);
 	}
 

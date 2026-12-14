@@ -198,7 +198,7 @@ export function registerVersionTools(
 		"figma_get_file_versions",
 		{
 			description:
-				"List a Figma file's version history with metadata (label, description, author, timestamp). Auto-paginates up to max_versions. By default returns only labeled versions (skips auto-saves). Pass include_autosaves=true to see every saved state. Use the returned pagination.next_cursor to continue paging. Required scope: file_versions:read (OAuth) or 'Versions' Read (PAT).",
+				"List a Figma file's version history with metadata (label, description, author, timestamp). Auto-paginates up to max_versions. By default returns only labeled versions (skips auto-saves). Pass include_autosaves=true to see every saved state. Use the returned pagination.next_cursor to continue paging. Pass a version's id to figma_export_assets as versionId to render nodes as they looked then. Required scope: file_versions:read (OAuth) or 'Versions' Read (PAT).",
 			inputSchema: z.object({
 				fileUrl: z
 					.string()

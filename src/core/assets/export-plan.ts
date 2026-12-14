@@ -57,6 +57,7 @@ export interface ExportAssetsArgs {
 	overwrite?: boolean;
 	inlineSvgKB?: number;
 	fileKey?: string;
+	versionId?: string;
 }
 
 export interface NormalizedExportArgs {
@@ -85,6 +86,8 @@ export interface NormalizedExportArgs {
 	overwriteGiven: boolean;
 	inlineSvgKB: number;
 	fileKey?: string;
+	/** Render the file as it was at this saved version (REST only). */
+	versionId?: string;
 	/** Node renders are produced (neither vectors nor images is "only"). */
 	renders: boolean;
 }
@@ -94,6 +97,8 @@ export function normalizeExportArgs(a: ExportAssetsArgs, ctx: { hasFs: boolean }
 	const hashes = (a.imageHashes ?? []).map((h) => String(h).trim().toLowerCase());
 	const vectors = a.vectors ?? "none";
 	const images = a.images ?? "none";
+	// A blank versionId stays "" so validation refuses it, instead of silently exporting the current file.
+	const versionId = a.versionId === undefined ? undefined : String(a.versionId).trim();
 	return {
 		nodeIds: ids.length ? [...new Set(ids)] : null,
 		format: a.format,
@@ -121,7 +126,8 @@ export function normalizeExportArgs(a: ExportAssetsArgs, ctx: { hasFs: boolean }
 		vectors,
 		images,
 		imageHashes: [...new Set(hashes)],
-		output: a.output ?? (ctx.hasFs ? "files" : "inline"),
+		// A past version can only be rendered by Figma's REST API, so versionId defaults to urls.
+		output: a.output ?? (versionId !== undefined ? "urls" : ctx.hasFs ? "files" : "inline"),
 		outputGiven: a.output !== undefined,
 		outputDir: a.outputDir,
 		fileName: a.fileName ?? "{name}",
@@ -129,6 +135,7 @@ export function normalizeExportArgs(a: ExportAssetsArgs, ctx: { hasFs: boolean }
 		overwriteGiven: a.overwrite !== undefined,
 		inlineSvgKB: a.inlineSvgKB ?? DEFAULT_INLINE_SVG_KB,
 		fileKey: a.fileKey,
+		versionId,
 		renders: vectors !== "only" && images !== "only",
 	};
 }
@@ -139,6 +146,11 @@ export const CLOUD_WRITE_MESSAGE =
 export const TOKEN_MESSAGE = 'output "urls" needs a Figma access token (FIGMA_ACCESS_TOKEN in Local Mode). Use output "files" or "inline".';
 export const NO_FILE_KEY_MESSAGE = 'The file key isn\'t available, so output "urls" can\'t be used here.';
 export const NOTHING_MESSAGE = "Nothing to export: select layers in Figma or pass nodeIds.";
+export const VERSION_TOKEN_MESSAGE = "versionId renders through Figma's REST API, which needs a Figma access token (FIGMA_ACCESS_TOKEN in Local Mode).";
+/** Same advice as figma_get_file_at_version gives for a version id Figma doesn't know. */
+export const VERSION_HINT =
+	"The version_id may have been pruned by Figma's plan-tier retention policy, or it may not belong to this file. Use figma_get_file_versions to list valid version IDs.";
+const VERSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const HASH = /^[0-9a-f]{40}$/;
 const isAbsolutePath = (p: string) => p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\");
@@ -169,6 +181,23 @@ export function validateExportArgs(n: NormalizedExportArgs, ctx: { hasFs: boolea
 		if (!HASH.test(h)) return fail(`"${h.slice(0, 60)}" isn't an image hash (40 hexadecimal characters, the imageHash in a node's fills).`);
 	}
 	if (n.outputDir !== undefined && n.output !== "files") return fail('outputDir only applies to output "files".');
+	if (n.versionId !== undefined) {
+		if (!VERSION_ID.test(n.versionId)) {
+			const link = /version-id=([A-Za-z0-9_-]+)/.exec(n.versionId);
+			return fail(
+				link ? `Pass the version id itself ("${link[1]}"), not the link.` : "versionId isn't a Figma version id.",
+				"Version ids are the id field from figma_get_file_versions, or the version-id value in a link copied from Figma's version history.",
+			);
+		}
+		// The Desktop Bridge renders, scans and reads the selection in the live file only.
+		if (n.output !== "urls") {
+			return fail('versionId only works with output "urls": files and inline renders come from the Desktop Bridge, which only sees the current file.', 'Drop output, or pass output "urls", and download the returned links.');
+		}
+		if (!n.nodeIds) return fail("versionId needs nodeIds: the current selection is in today's file, not in that version.", "Find ids with figma_get_file_at_version or figma_diff_versions.");
+		if (n.vectors !== "none" || n.images !== "none" || n.imageHashes.length) {
+			return fail("vectors, images and imageHashes come from the current file through the Desktop Bridge, so they can't be combined with versionId.");
+		}
+	}
 	if (n.output === "urls") {
 		if (n.width !== undefined || n.height !== undefined || n.colorProfile !== undefined) {
 			return fail('output "urls" renders through Figma\'s REST API, which takes a scale but not width, height or colorProfile.');
@@ -882,6 +911,54 @@ export function restOptionsFor(a: PlannedAsset, notes: string[]): { options: Res
 		scale = clamped;
 	}
 	return { options: { format: s.format === "JPG" ? "jpg" : "png", scale, contents_only: s.contentsOnly }, scale };
+}
+
+/** A node from GET /v1/files/:key/nodes (only the fields read here). */
+export interface RestNode {
+	id?: string;
+	name?: string;
+	type?: string;
+	absoluteBoundingBox?: { width?: number; height?: number } | null;
+	absoluteRenderBounds?: { width?: number; height?: number } | null;
+	exportSettings?: NodeExportSetting[];
+}
+
+/**
+ * versionId: the preflight the plugin would return, built from the nodes as they were at that
+ * version (REST), so planExport and the urls phase work unchanged. Names and Export settings are
+ * the version's; a node deleted since then is still found, and one missing at that version is
+ * reported as such. Component sets, variants and page names aren't in the response, so {set},
+ * {variant} and {page} fall back to the node name and an empty page.
+ */
+export function preflightFromVersion(fileKey: string, ids: string[], nodes: Record<string, { document?: RestNode } | null | undefined>, versionId: string): { pre: ExportPreflight; skipped: SkipEntry[] } {
+	const out: PreflightExportNode[] = [];
+	const skipped: SkipEntry[] = [];
+	for (const id of ids) {
+		const doc = nodes[id]?.document;
+		if (!doc) {
+			skipped.push({ nodeId: id, reason: `Node ${id} isn't in this file at version ${versionId}.` });
+			continue;
+		}
+		const size = (b: RestNode["absoluteBoundingBox"]) => ({ w: Math.max(0, Number(b?.width) || 0), h: Math.max(0, Number(b?.height) || 0) });
+		const box = size(doc.absoluteBoundingBox);
+		const render = doc.absoluteRenderBounds ? size(doc.absoluteRenderBounds) : box;
+		const settings = Array.isArray(doc.exportSettings) ? doc.exportSettings : [];
+		out.push({
+			id,
+			name: typeof doc.name === "string" ? doc.name : id,
+			type: typeof doc.type === "string" ? doc.type : "UNKNOWN",
+			width: box.w,
+			height: box.h,
+			renderW: render.w,
+			renderH: render.h,
+			exportSettings: settings,
+			settingsTotal: settings.length,
+		});
+	}
+	return {
+		pre: { fileKey, nodes: out, missing: [], unsupported: [], vectors: [], vectorTotal: 0, images: [], imageTotal: 0, scanned: 0, scanTruncated: false },
+		skipped,
+	};
 }
 
 /** One request per option set and ≤ REST_IDS_PER_REQUEST distinct ids. */

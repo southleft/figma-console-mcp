@@ -400,13 +400,30 @@ figma_export_assets({ nodeIds: ["40:2"], images: "only" })
 |---|---|---|
 | `files` | Files written to `outputDir` (absolute), or to a new folder in the OS temp directory. Paths come back in the response | Local Mode (default) |
 | `inline` | PNG and JPG as images the AI can see, SVG as text (96 KB per call by default, `inlineSvgKB` up to 512), small PDFs | Local and Cloud (Cloud default) |
-| `urls` | Figma-hosted links. Needs a Figma token, renders the last saved version, and links expire (renders and vectors after 30 days, image files within 14) | Local (with `FIGMA_ACCESS_TOKEN`) and Cloud |
+| `urls` | Figma-hosted links. Needs a Figma token, renders the last saved version (or `versionId`, see [Past versions](#past-versions)), and links expire (renders and vectors after 30 days, image files within 14) | Local (with `FIGMA_ACCESS_TOKEN`) and Cloud |
 
 **File names.** `fileName` is a template without extension. Tokens: `{name}` (layer name; variants as set name plus values), `{path}` (the name with `/` kept, so `Icon/arrow-left` becomes a subfolder), `{leaf}` (the part after the last `/`), `{set}`, `{variant}`, `{id}`, `{page}`. A `/` in the template makes subfolders. Names are cleaned for every operating system, and two assets that would get the same name (ignoring case) get `-2`, `-3`.
 
 **Existing files are kept.** A file that already exists is skipped with a note unless you pass `overwrite: true`. Files are only ever written inside `outputDir`, never through a symbolic link. See [Security](/security#asset-export-files).
 
 Renders larger than 16,384 px on a side are skipped with the largest scale that works. To just look at a design, use `figma_capture_screenshot` instead.
+
+### Past versions
+
+`versionId` renders nodes as they looked at a saved version, for example to put a screen's "before" and "after" side by side:
+
+```javascript
+// The same frame then and now
+figma_export_assets({ nodeIds: ["12:41"], versionId: "2332825592044334783", format: "PNG", scale: 2 })
+figma_export_assets({ nodeIds: ["12:41"], format: "PNG", scale: 2, output: "urls" })
+```
+
+- **Where version ids come from:** the `id` of an entry from `figma_get_file_versions`, or the `version-id` value in a version link. To copy a version link in Figma, open the version history, click **•••** next to a version and choose **Copy link**. A link copied from the address bar has no `version-id`.
+- **Figma's REST API does the work**, because the Desktop Bridge only sees the current file. So `versionId` returns links (`output` defaults to `"urls"`, and `files` and `inline` are refused). It needs a Figma token with `file_content:read`, the same scope as other export links. Download the links you want to keep: they expire after 30 days.
+- **The nodes are read at that version.** Names, sizes and Export panel settings are the ones the version had, and a node deleted since then still exports. A node that didn't exist yet is skipped.
+- **`nodeIds` is required.** The selection is in today's file, not in the version. `figma_diff_versions` and `figma_get_file_at_version` return node ids.
+- **Not available with `versionId`:** `vectors`, `images` and `imageHashes`, which scan the live file. `{set}`, `{variant}` and `{page}` in `fileName` use the layer name and an empty page.
+- **Which file is read:** pass `fileKey` (Local Mode); the Desktop Bridge isn't needed. Without it, the server asks the Desktop Bridge which file is open.
 
 ---
 
