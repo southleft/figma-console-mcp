@@ -1511,12 +1511,20 @@ return Object.assign({ base64: figma.base64Encode(bytes) }, info);
 
 export const EXPORT_IMAGE_BODY = EXPORT_HELPERS + EXPORT_IMAGE_MAIN;
 
+/** The open file's key, for versionId exports (everything else comes from REST). */
+export const EXPORT_FILE_KEY_BODY = `
+let fk = null;
+try { fk = figma.fileKey || null; } catch (e) { fk = null; }
+return { fileKey: fk };
+`;
+
 /** Export bodies, for the same static checks. */
 export const ALL_EXPORT_BODIES: Readonly<Record<string, string>> = {
 	EXPORT_HELPERS,
 	EXPORT_PREFLIGHT_BODY,
 	EXPORT_NODE_BODY,
 	EXPORT_IMAGE_BODY,
+	EXPORT_FILE_KEY_BODY,
 };
 
 /** Every body, for the static checks in the tests. */

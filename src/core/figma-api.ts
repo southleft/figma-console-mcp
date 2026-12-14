@@ -469,6 +469,7 @@ export class FigmaAPI {
 			svg_include_node_id?: boolean; // default false
 			svg_simplify_stroke?: boolean; // default true
 			contents_only?: boolean; // default true
+			version?: string; // a version id from getFileVersions; default: the current file
 		}
 	): Promise<{ images: Record<string, string | null> }> {
 		const params = new URLSearchParams();
@@ -494,6 +495,7 @@ export class FigmaAPI {
 			params.append('svg_simplify_stroke', options.svg_simplify_stroke.toString());
 		if (options?.contents_only !== undefined)
 			params.append('contents_only', options.contents_only.toString());
+		if (options?.version) params.append('version', options.version);
 
 		const endpoint = `/images/${fileKey}?${params.toString()}`;
 

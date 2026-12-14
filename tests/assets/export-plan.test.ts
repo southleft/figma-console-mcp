@@ -17,6 +17,7 @@ import {
 	groupForRest,
 	normalizeExportArgs,
 	planExport,
+	preflightFromVersion,
 	rasterCheck,
 	rasterSize,
 	restOptionsFor,
@@ -339,5 +340,71 @@ describe("REST grouping (output urls)", () => {
 		expect(huge.options).toEqual({ format: "jpg", scale: 4, contents_only: false });
 		expect(notes[0]).toBe("n: width 200 became scale 2 for Figma's REST render.");
 		expect(notes).toHaveLength(2);
+	});
+});
+
+describe("versionId", () => {
+	it("defaults to output urls, keeps an explicit urls, and trims the id", () => {
+		const n = normalizeExportArgs({ nodeIds: ["1:2"], versionId: " 123 " }, { hasFs: true });
+		expect(n.output).toBe("urls");
+		expect(n.versionId).toBe("123");
+		expect(validate({ nodeIds: ["1:2"], versionId: "123" })).toEqual({ notes: [] });
+		expect(validate({ nodeIds: ["1:2"], versionId: "123", output: "urls" }, cloud)).toEqual({ notes: [] });
+		// A blank id is refused, never silently dropped (that would export the current file instead).
+		expect(normalizeExportArgs({ versionId: "  " }, { hasFs: true })).toMatchObject({ versionId: "", output: "urls" });
+		expect(validate({ nodeIds: ["1:2"], versionId: "  " }).error).toBe("versionId isn't a Figma version id.");
+		expect(normalizeExportArgs({ nodeIds: ["1:2"] }, { hasFs: true })).toMatchObject({ versionId: undefined, output: "files" });
+	});
+
+	it("rejects files and inline, a missing nodeIds, and the bridge-only scans", () => {
+		expect(validate({ nodeIds: ["1:2"], versionId: "123", output: "files" }).error).toMatch(/^versionId only works with output "urls"/);
+		expect(validate({ nodeIds: ["1:2"], versionId: "123", output: "inline" }, cloud).error).toMatch(/^versionId only works with output "urls"/);
+		expect(validate({ versionId: "123" }).error).toMatch(/^versionId needs nodeIds/);
+		for (const extra of [{ vectors: "include" as const }, { images: "only" as const }, { imageHashes: ["a".repeat(40)] }]) {
+			expect(validate({ nodeIds: ["1:2"], versionId: "123", ...extra }).error).toMatch(/can't be combined with versionId/);
+		}
+	});
+
+	it("points at the id when given a version link, and refuses other text", () => {
+		// A real-length link must get past the schema, or this message is unreachable over MCP.
+		const link = "https://www.figma.com/design/k4Pq7KhjoCu3yXo8FLcvAK/Figma-Console-MCP-neutral-History-Frame?node-id=1-2&t=1NpNVwjb5fn62gRe-11&version-id=2241913826";
+		expect(EXPORT_ASSETS_SCHEMA.safeParse({ nodeIds: ["1:2"], versionId: link }).success).toBe(true);
+		const r = validate({ nodeIds: ["1:2"], versionId: link });
+		expect(r.error).toBe('Pass the version id itself ("2241913826"), not the link.');
+		expect(r.hint).toMatch(/figma_get_file_versions/);
+		expect(validate({ nodeIds: ["1:2"], versionId: "12 34" }).error).toBe("versionId isn't a Figma version id.");
+	});
+
+	it("builds the preflight from the nodes at that version, so names and Export settings are the version's", () => {
+		const p = preflightFromVersion(
+			"FILE",
+			["1:2", "3:4", "5:6"],
+			{
+				"1:2": {
+					document: {
+						id: "1:2",
+						name: "Checkout (old)",
+						type: "FRAME",
+						absoluteBoundingBox: { width: 375, height: 812 },
+						absoluteRenderBounds: { width: 395, height: 832 },
+						exportSettings: [{ format: "PNG", suffix: "", constraint: { type: "SCALE", value: 2 } }],
+					},
+				},
+				"3:4": null,
+				"5:6": { document: { name: "Card", type: "COMPONENT", absoluteBoundingBox: null } },
+			},
+		);
+		expect(p.fileKey).toBe("FILE");
+		expect(p.missing).toEqual(["3:4"]);
+		expect(p.nodes).toEqual([
+			{ id: "1:2", name: "Checkout (old)", type: "FRAME", width: 375, height: 812, renderW: 395, renderH: 832, exportSettings: [{ format: "PNG", suffix: "", constraint: { type: "SCALE", value: 2 } }] },
+			{ id: "5:6", name: "Card", type: "COMPONENT", width: 0, height: 0, renderW: 0, renderH: 0, exportSettings: [] },
+		]);
+		const plan = planExport(normalizeExportArgs({ nodeIds: ["1:2", "3:4", "5:6"], versionId: "123" }, { hasFs: true }), p, parts());
+		expect(plan.skipped).toEqual([{ nodeId: "3:4", reason: "Node 3:4 isn't in this file at version 123." }]);
+		expect(plan.assets.map((a) => [a.segments.join("/"), a.scale])).toEqual([
+			["Checkout-old@2x.png", 2],
+			["Card.png", 1],
+		]);
 	});
 });

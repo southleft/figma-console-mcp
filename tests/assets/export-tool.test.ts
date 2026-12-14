@@ -514,6 +514,110 @@ describe('output "urls"', () => {
 	});
 });
 
+describe("versionId", () => {
+	const restNodes = (docs: Record<string, Record<string, unknown> | null>) => ({ nodes: Object.fromEntries(Object.entries(docs).map(([id, d]) => [id, d ? { document: { id, ...d } } : null])) });
+	const versionApi = (docs: Record<string, Record<string, unknown> | null>) => ({
+		getNodes: jest.fn(async () => restNodes(docs)),
+		getImages: jest.fn(async (_k: string, ids: string[]) => ({ images: Object.fromEntries(ids.map((id) => [id, `https://figma-alpha-api.s3/v/${id}`])) })),
+		getImageFills: jest.fn(),
+	});
+
+	it("with fileKey: reads names and Export settings at that version, renders at it, and never asks the Desktop Bridge", async () => {
+		const api = versionApi({
+			"10:1": { name: "Checkout", type: "FRAME", absoluteBoundingBox: { width: 375, height: 812 }, exportSettings: [{ format: "PNG", suffix: "", constraint: { type: "SCALE", value: 2 } }] },
+			"10:2": null,
+		});
+		const { tool, conn } = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => api as any } });
+		const r = body(await tool({ nodeIds: ["10-1", "10:2"], versionId: "2241913826", fileKey: "KEY" }));
+		expect(conn.calls).toEqual([]);
+		expect(api.getNodes.mock.calls).toEqual([["KEY", ["10:1", "10:2"], { version: "2241913826", depth: 1 }]]);
+		expect(api.getImages.mock.calls).toEqual([["KEY", ["10:1"], { format: "png", scale: 2, contents_only: true, version: "2241913826" }]]);
+		expect(r).toMatchObject({ success: false, output: "urls", versionId: "2241913826" });
+		expect(r.assets).toEqual([
+			{ nodeId: "10:1", name: "Checkout", format: "PNG", scale: 2, suffix: "@2x", mimeType: "image/png", file: "Checkout@2x.png", url: "https://figma-alpha-api.s3/v/10:1", expiresInDays: 30, renderedFrom: "version 2241913826" },
+		]);
+		expect(r.skipped).toEqual([{ nodeId: "10:2", reason: "Node 10:2 isn't in this file at version 2241913826." }]);
+	});
+
+	it("without fileKey: asks the bridge only for the file key, so a node deleted since that version still exports", async () => {
+		const fake = new FakeFigma();
+		const api = versionApi({ "99:9": { name: "Old banner", type: "FRAME", absoluteBoundingBox: { width: 100, height: 50 } } });
+		const { tool, conn } = setup({ fake, options: { isRemoteMode: true, getFigmaAPI: async () => api as any } });
+		const r = body(await tool({ nodeIds: ["99:9"], versionId: "123", format: "JPG" }));
+		expect(conn.labels()).toEqual(["Export assets: file key"]);
+		expect(conn.calls[0].P).toEqual({});
+		expect(api.getNodes).toHaveBeenCalledWith("FILE123", ["99:9"], { version: "123", depth: 1 });
+		expect(r.success).toBe(true);
+		expect(r.assets).toEqual([expect.objectContaining({ nodeId: "99:9", name: "Old banner", format: "JPG", file: "Old-banner.jpg", renderedFrom: "version 123" })]);
+	});
+
+	it("explains a missing token, an unknown version, a missing file key, and a version where no node exists", async () => {
+		const noToken = setup({ options: { fs: createNodeAssetFs() } });
+		expect(body(await noToken.tool({ nodeIds: ["1:2"], versionId: "123" })).error).toBe(
+			"versionId renders through Figma's REST API, which needs a Figma access token (FIGMA_ACCESS_TOKEN in Local Mode).",
+		);
+
+		const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+		const bad = { getNodes: jest.fn(async () => Promise.reject(httpError(400, 'Figma API error (400): {"status":400,"err":"Invalid version"}'))), getImages: jest.fn() };
+		const b = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => bad as any } });
+		const rb = body(await b.tool({ nodeIds: ["1:2"], versionId: "999", fileKey: "KEY" }));
+		expect(rb.error).toMatch(/^Figma's REST API couldn't read version 999: Figma API error \(400\)/);
+		expect(rb.hint).toMatch(/figma_get_file_versions/);
+		expect(bad.getImages).not.toHaveBeenCalled();
+
+		// A 403 keeps FigmaAPI's scope guidance whole, and isn't blamed on the version.
+		const scope = " — GET /v1/files/KEY/nodes needs the file_content:read scope. If your personal access token was created without it, generate a new one that includes it (figma.com → Settings → Security → Personal access tokens) and update FIGMA_ACCESS_TOKEN.";
+		const denied = { getNodes: jest.fn(async () => Promise.reject(httpError(403, `Figma API error (403): {"status":403,"err":"Invalid scope"}${scope}`))), getImages: jest.fn() };
+		const g = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => denied as any } });
+		const rg = body(await g.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY" }));
+		expect(rg.error.endsWith(scope)).toBe(true);
+		expect(rg.hint).toBeUndefined();
+
+		const fake = new FakeFigma();
+		fake.fileKey = "";
+		const c = setup({ fake, options: { isRemoteMode: true, getFigmaAPI: async () => versionApi({}) as any } });
+		const rc = body(await c.tool({ nodeIds: ["1:2"], versionId: "123" }));
+		expect(rc.error).toBe('The file key isn\'t available, so output "urls" can\'t be used here.');
+		// The plugin answered (without a key), so "connect the plugin" would be the wrong advice.
+		expect(rc.hint).toBeUndefined();
+
+		// fileKey goes into the REST path, so only a plain file key is accepted.
+		const traversal = versionApi({});
+		const t = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => traversal as any } });
+		const rt = body(await t.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY/../../me" }));
+		expect(rt.error).toBe("fileKey isn't a Figma file key.");
+		expect(traversal.getNodes).not.toHaveBeenCalled();
+
+		const none = versionApi({ "1:2": null });
+		const d = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => none as any } });
+		const rd = body(await d.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY" }));
+		expect(rd).toMatchObject({ error: "None of the nodes could be exported.", versionId: "123", skipped: [{ nodeId: "1:2", reason: "Node 1:2 isn't in this file at version 123." }] });
+		expect(rd.hint).toBeUndefined();
+		expect(none.getImages).not.toHaveBeenCalled();
+
+		// Read fine but too large to render: the raster reason, not a "pruned version" hint.
+		const huge = versionApi({ "1:2": { name: "Poster", type: "FRAME", absoluteBoundingBox: { width: 5000, height: 5000 } } });
+		const e = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => huge as any } });
+		const re = body(await e.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY", format: "PNG", scale: 4 }));
+		expect(re.error).toBe("None of the nodes could be exported.");
+		expect(re.hint).toBeUndefined();
+		expect(re.skipped).toEqual([{ nodeId: "1:2", reason: expect.stringMatching(/^A 4x PNG would be 20,000 px wide; the limit is 16,384\./) }]);
+		expect(huge.getImages).not.toHaveBeenCalled();
+	});
+
+	it("leaves exports without versionId unchanged (no version parameter)", async () => {
+		const fake = new FakeFigma();
+		const f = frame(fake, "a");
+		const api = versionApi({});
+		const { tool } = setup({ fake, options: { fs: createNodeAssetFs(), getFigmaAPI: async () => api as any } });
+		const r = body(await tool({ nodeIds: [f.id], output: "urls" }));
+		expect(api.getNodes).not.toHaveBeenCalled();
+		expect(api.getImages.mock.calls[0][2]).not.toHaveProperty("version");
+		expect(r.versionId).toBeUndefined();
+		expect(r.assets[0].renderedFrom).toBe("saved version");
+	});
+});
+
 describe("run control", () => {
 	it("a maybeRunning outcome stops further renders and lists notAttempted", async () => {
 		const fake = new FakeFigma();

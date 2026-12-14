@@ -39,3 +39,17 @@ describe("FigmaAPI.getImageFills", () => {
 		expect(requiredScopeFor("GET", "https://api.figma.com/v1/files/K/images")).toBe("file_content:read");
 	});
 });
+
+describe("FigmaAPI.getImages version", () => {
+	it("passes version to GET /v1/images/:key only when given", async () => {
+		const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ images: { "1:2": "https://s3/x" } }), { status: 200 }));
+		const api = new FigmaAPI({ accessToken: TOKEN });
+		await api.getImages("K", ["1-2"], { format: "png", version: "2241913826" });
+		await api.getImages("K", ["1:2"], { format: "png" });
+		const urls = fetchSpy.mock.calls.map((c) => new URL(c[0] as string));
+		expect(urls[0].pathname).toBe("/v1/images/K");
+		expect(urls[0].searchParams.get("ids")).toBe("1:2");
+		expect(urls[0].searchParams.get("version")).toBe("2241913826");
+		expect(urls[1].searchParams.has("version")).toBe(false);
+	});
+});
