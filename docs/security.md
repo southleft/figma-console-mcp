@@ -98,6 +98,7 @@ Code runs in Figma's **plugin sandbox**, not your system. It cannot access your 
 - **Default folder.** Without `outputDir`, files go into a new folder in the OS temp directory with a random name.
 - **Case-insensitive names.** Two assets whose names differ only in case get distinct file names, so one can't replace the other on macOS or Windows.
 - **Tokens.** Renders come from the plugin and need no token. Only `output: "urls"` calls Figma's REST API, through the same client as every other REST tool, which never logs the token; the error for a missing token doesn't repeat any part of it.
+- **Past versions.** With `versionId`, the nodes are also read through Figma's REST API (`api.figma.com`), and nothing is written to disk. In Local Mode, `fileKey` can then name any file your token can read, like `figma_get_file_at_version`, not only a file open in Figma. File keys are checked to be letters and digits before they go into a request.
 
 `figma_export_assets` is marked as writing files, so `figma_call` won't run it.
 

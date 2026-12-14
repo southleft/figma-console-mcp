@@ -326,6 +326,9 @@ async function versionExport(
 		if (!fileKey) return o.kind === "ok" ? errorResult(NO_FILE_KEY_MESSAGE, remote ? undefined : "Pass fileKey.") : errorResult(`Can't tell which file to read: ${o.error}`, noBridge);
 	}
 
+	// fileKey goes into the REST path: letters and digits only, as resolve-library checks it.
+	if (!/^[A-Za-z0-9]{1,128}$/.test(fileKey)) return errorResult("fileKey isn't a Figma file key.", "Use the part after /design/ in the file's link (letters and digits).");
+
 	let nodes: Record<string, { document?: RestNode } | null>;
 	try {
 		// depth 1: the nodes and their direct children, the smallest response that has the nodes.

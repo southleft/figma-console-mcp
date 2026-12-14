@@ -581,6 +581,13 @@ describe("versionId", () => {
 		// The plugin answered (without a key), so "connect the plugin" would be the wrong advice.
 		expect(rc.hint).toBeUndefined();
 
+		// fileKey goes into the REST path, so only a plain file key is accepted.
+		const traversal = versionApi({});
+		const t = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => traversal as any } });
+		const rt = body(await t.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY/../../me" }));
+		expect(rt.error).toBe("fileKey isn't a Figma file key.");
+		expect(traversal.getNodes).not.toHaveBeenCalled();
+
 		const none = versionApi({ "1:2": null });
 		const d = setup({ options: { fs: createNodeAssetFs(), getFigmaAPI: async () => none as any } });
 		const rd = body(await d.tool({ nodeIds: ["1:2"], versionId: "123", fileKey: "KEY" }));
