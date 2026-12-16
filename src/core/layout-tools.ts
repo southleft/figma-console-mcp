@@ -63,11 +63,28 @@ const node = await figma.getNodeByIdAsync(P.nodeId);
 if (!node) throw new Error('Node not found: ' + P.nodeId);
 if (!('layoutMode' in node)) throw new Error(node.type + ' nodes have no layout. Use a frame, component or instance.');
 const before = { mode: node.layoutMode, width: node.width, height: node.height };
+const STACKS = ['HORIZONTAL', 'VERTICAL'];
+// Figma stores sizing per primary/counter axis, so switching between HORIZONTAL and
+// VERTICAL swaps Hug/Fixed/Fill between width and height, on the frame and on every
+// in-flow child. Record sizing per width/height before the switch and restore it after.
+const flips = !!P.mode && P.mode !== before.mode && STACKS.includes(before.mode) && STACKS.includes(P.mode);
+const sizingOf = (n) => ({ n, w: n.width, h: n.height, H: n.layoutSizingHorizontal, V: n.layoutSizingVertical });
+const kept = flips ? [sizingOf(node)].concat(node.children.filter(c => 'layoutSizingHorizontal' in c && c.layoutPositioning !== 'ABSOLUTE').map(sizingOf)) : [];
 if (P.mode) node.layoutMode = P.mode;
 const mode = node.layoutMode;
 const isGrid = mode === 'GRID';
 const isStack = mode === 'HORIZONTAL' || mode === 'VERTICAL';
 const notes = [];
+if (flips) {
+  const restored = [];
+  for (const k of kept) {
+    // Fixed sizes first (resize), then the sizing modes, which Hug/Fill recompute from.
+    if (k.H === 'FIXED' || k.V === 'FIXED') k.n.resize(k.H === 'FIXED' ? k.w : k.n.width, k.V === 'FIXED' ? k.h : k.n.height);
+    if (k.n.layoutSizingHorizontal !== k.H) { k.n.layoutSizingHorizontal = k.H; restored.push(k.n); }
+    if (k.n.layoutSizingVertical !== k.V) { k.n.layoutSizingVertical = k.V; if (restored[restored.length - 1] !== k.n) restored.push(k.n); }
+  }
+  if (restored.length) notes.push('Kept width and height sizing (Fixed/Hug/Fill) across the switch to ' + mode + ' on ' + restored.length + ' layer(s); Figma would otherwise swap them between width and height.');
+}
 // Figma makes a frame hug its children when layout is switched on, which resizes it. Keep its size; sizing passed below still wins.
 if (before.mode === 'NONE' && isStack) {
   node.primaryAxisSizingMode = 'FIXED';
