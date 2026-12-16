@@ -302,6 +302,38 @@ function hexToFigmaRGB(hex) {
   return { r: r, g: g, b: b, a: a };
 }
 
+// Opacity of a solid paint from a hex color and an optional `opacity` (0-1).
+// The hex alpha (#RRGGBBAA, #RGBA; 1 for #RRGGBB/#RGB) and `opacity` multiply,
+// so { color: '#FF0000', opacity: 0.5 } gives 50% and '#FF000080' with
+// opacity 0.5 gives 25%.
+function paintOpacity(hexAlpha, opacity) {
+  var a = hexAlpha !== undefined ? hexAlpha : 1;
+  var o = typeof opacity === 'number' ? Math.max(0, Math.min(1, opacity)) : 1;
+  return a * o;
+}
+
+// Figma resets a paint's opacity to 1 when the paint has a bound color
+// variable: setBoundVariableForPaint returns a paint that still carries the
+// requested opacity, but assigning it to node.fills/strokes stores 1.
+// Assigning a copy with the opacity again keeps both the binding and the
+// opacity. Only the paints whose read-back opacity differs are touched.
+function reapplyPaintOpacity(node, prop, requested) {
+  var stored = node[prop];
+  if (!Array.isArray(stored) || stored.length !== requested.length) return;
+  var fixed = [];
+  var changed = false;
+  for (var i = 0; i < stored.length; i++) {
+    var want = requested[i] && typeof requested[i].opacity === 'number' ? requested[i].opacity : undefined;
+    if (want !== undefined && stored[i].type === 'SOLID' && Math.abs((stored[i].opacity !== undefined ? stored[i].opacity : 1) - want) > 1e-6) {
+      fixed.push(Object.assign({}, stored[i], { opacity: want }));
+      changed = true;
+    } else {
+      fixed.push(stored[i]);
+    }
+  }
+  if (changed) node[prop] = fixed;
+}
+
 // Build the ordered list of font-style names to try for a requested style.
 // Figma style names are exact and space-sensitive: Inter's semibold is
 // "Semi Bold" (with a space), not "SemiBold". We try the value as-is first
@@ -3677,7 +3709,7 @@ figma.ui.onmessage = async (msg) => {
           var paint = {
             type: 'SOLID',
             color: { r: rgb.r, g: rgb.g, b: rgb.b },
-            opacity: rgb.a !== undefined ? rgb.a : (fill.opacity !== undefined ? fill.opacity : 1)
+            opacity: paintOpacity(rgb.a, fill.opacity)
           };
           if (fill.variableId) {
             var fillVar = await figma.variables.getVariableByIdAsync(fill.variableId);
@@ -3693,6 +3725,7 @@ figma.ui.onmessage = async (msg) => {
       }
 
       node.fills = processedFills;
+      reapplyPaintOpacity(node, 'fills', processedFills);
 
       console.log('🌉 [Desktop Bridge] Fills set successfully');
 
@@ -3810,7 +3843,7 @@ figma.ui.onmessage = async (msg) => {
           var spaint = {
             type: 'SOLID',
             color: { r: srgb.r, g: srgb.g, b: srgb.b },
-            opacity: srgb.a !== undefined ? srgb.a : (stroke.opacity !== undefined ? stroke.opacity : 1)
+            opacity: paintOpacity(srgb.a, stroke.opacity)
           };
           if (stroke.variableId) {
             var strokeVar = await figma.variables.getVariableByIdAsync(stroke.variableId);
@@ -3826,6 +3859,7 @@ figma.ui.onmessage = async (msg) => {
       }
 
       node.strokes = processedStrokes;
+      reapplyPaintOpacity(node, 'strokes', processedStrokes);
 
       if (msg.strokeWeight !== undefined) {
         node.strokeWeight = msg.strokeWeight;

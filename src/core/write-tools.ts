@@ -31,7 +31,8 @@ for (const item of P.paints) {
   let paint;
   try { paint = figma.util.solidPaint(item.color || '#000000'); requested.push(paint.color.sourceColor ? paint.color.sourceColor.space : 'SRGB'); }
   catch (e) { throw new Error('Could not read color ' + JSON.stringify(item.color) + '. Use hex or a CSS color such as oklch(60% 0.2 250) or color(display-p3 1 0 0).'); }
-  if (paint.opacity === 1 && item.opacity !== undefined) paint = Object.assign({}, paint, { opacity: item.opacity });
+  // A color's own alpha and the paint's opacity multiply (same rule as the hex path).
+  if (typeof item.opacity === 'number') paint = Object.assign({}, paint, { opacity: (paint.opacity === undefined ? 1 : paint.opacity) * Math.max(0, Math.min(1, item.opacity)) });
   if (item.variableId) {
     const v = await figma.variables.getVariableByIdAsync(item.variableId);
     if (!v) throw new Error('Variable not found: "' + item.variableId + '". Pass a local variable id from figma_get_variables (e.g. "VariableID:1:23"). Library variables must be imported first via figma_import_library_variable.');
@@ -40,6 +41,11 @@ for (const item of P.paints) {
   paints.push(paint);
 }
 node[P.target] = paints;
+// Figma stores opacity 1 for a paint with a bound color variable, whatever the
+// paint carried. Assigning a copy with the opacity again keeps the binding.
+if (node[P.target].some((p, i) => p.type === 'SOLID' && Math.abs((p.opacity === undefined ? 1 : p.opacity) - (paints[i].opacity === undefined ? 1 : paints[i].opacity)) > 1e-6)) {
+  node[P.target] = node[P.target].map((p, i) => (p.type === 'SOLID' ? Object.assign({}, p, { opacity: paints[i].opacity === undefined ? 1 : paints[i].opacity }) : p));
+}
 if (P.strokeWeight !== undefined) node.strokeWeight = P.strokeWeight;
 const spaces = node[P.target].map(p => (p.color && p.color.sourceColor ? p.color.sourceColor.space : 'SRGB'));
 const out = { node: { id: node.id, name: node.name }, colorSpaces: spaces };
