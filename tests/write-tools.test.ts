@@ -64,7 +64,7 @@ function createMockConnector(overrides: Record<string, jest.Mock> = {}) {
 		editComponentProperty: jest.fn().mockResolvedValue({ success: true, property: { name: "prop1" } }),
 		deleteComponentProperty: jest.fn().mockResolvedValue({ success: true, deleted: true }),
 		resizeNode: jest.fn().mockResolvedValue({ success: true, node: { id: "n1", width: 200, height: 100 } }),
-		moveNode: jest.fn().mockResolvedValue({ success: true, node: { id: "n1", x: 10, y: 20 } }),
+		moveNode: jest.fn(async (id: string, x: number, y: number) => ({ success: true, node: { id, x, y } })),
 		setNodeFills: jest.fn().mockResolvedValue({ success: true, node: { id: "n1" } }),
 		setImageFill: jest.fn().mockResolvedValue({ success: true, imageHash: "hash123" }),
 		setNodeStrokes: jest.fn().mockResolvedValue({ success: true, node: { id: "n1" } }),

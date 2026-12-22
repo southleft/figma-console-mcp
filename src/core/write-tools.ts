@@ -2097,17 +2097,24 @@ return {
 					throw new Error(result.error || "Failed to move node");
 				}
 
+				// Report where the node is, not where it was asked to go: Figma can
+				// ignore the write (auto layout parent on plugins older than this check).
+				const at = result.node ?? { x, y };
+				const moved = Math.abs(at.x - x) < 0.01 && Math.abs(at.y - y) < 0.01;
 				return {
 					content: [
 						{
 							type: "text" as const,
 							text: JSON.stringify({
-								success: true,
-								message: `Node moved to (${x}, ${y})`,
+								success: moved,
+								message: moved
+									? `Node moved to (${x}, ${y})`
+									: `Node is at (${at.x}, ${at.y}), not (${x}, ${y}): Figma did not apply the move. If its parent uses auto layout, reorder it or set positioning: "ABSOLUTE" with figma_set_layout.`,
 								node: result.node,
 							}),
 						},
 					],
+					...(moved ? {} : { isError: true }),
 				};
 			} catch (error) {
 				logger.error({ error }, "Failed to move node");
