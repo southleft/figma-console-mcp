@@ -127,6 +127,18 @@ describe("figma_bind_tokens library variables (#219)", () => {
 			"No variable with this key in a library enabled for this file.",
 		]);
 	});
+	it("says when a key import times out rather than calling the key unknown", async () => {
+		jest.useFakeTimers();
+		try {
+			const figma: any = mockFigma([]);
+			figma.variables.importVariableByKeyAsync = () => new Promise(() => {});
+			const pending = new AsyncFunction("figma", buildCode({ nodeId: "2:1", fields: { paddingLeft: "c".repeat(40) } }))(figma);
+			await jest.advanceTimersByTimeAsync(10_000);
+			expect((await pending).results[0].error).toBe("Figma didn't finish importing this variable within 10 s.");
+		} finally {
+			jest.useRealTimers();
+		}
+	});
 	it("points name lookups that miss at the id/key route", async () => {
 		const r = await run({ paddingLeft: "Spacing/space/md" }, []);
 		expect(r.results[0].error).toMatch(/pass its id or key/);

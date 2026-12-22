@@ -70,8 +70,10 @@ async function findVar(ref) {
     return lib ? { v: lib } : { error: "No variable with this id in this file or its enabled libraries." };
   }
   if (/^[0-9a-f]{40}$/i.test(String(ref))) {
-    const lib = await deadline(figma.variables.importVariableByKeyAsync(ref), 10000).catch(() => null);
-    return lib ? { v: lib } : { error: "No variable with this key in a library enabled for this file." };
+    let lib = null, why = "No variable with this key in a library enabled for this file.";
+    try { lib = await deadline(figma.variables.importVariableByKeyAsync(ref), 10000); }
+    catch (e) { if (String(e && e.message) === "timed out") why = "Figma didn't finish importing this variable within 10 s."; }
+    return lib ? { v: lib } : { error: why };
   }
   let hits = vars.filter(v => v.name === ref || (collName[v.variableCollectionId] + "/" + v.name) === ref);
   if (hits.length === 0) hits = vars.filter(v => norm(v.name) === norm(ref));
