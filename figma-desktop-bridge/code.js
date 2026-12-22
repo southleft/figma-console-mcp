@@ -3625,6 +3625,13 @@ figma.ui.onmessage = async (msg) => {
         throw new Error('Node type ' + node.type + ' does not support positioning');
       }
 
+      // Auto layout owns its children's x/y: writing them is a silent no-op.
+      var moveParent = node.parent;
+      if (moveParent && moveParent.layoutMode && moveParent.layoutMode !== 'NONE' && node.layoutPositioning !== 'ABSOLUTE') {
+        throw new Error('"' + moveParent.name + '" uses auto layout, which sets this node\'s position. ' +
+          'Reorder it among its siblings, or set positioning: "ABSOLUTE" on it with figma_set_layout first.');
+      }
+
       node.x = msg.x;
       node.y = msg.y;
 
