@@ -1247,9 +1247,13 @@
 
       /**
        * Remove a connection from the active list and update compat state.
+       * Match the socket, not the port: when the server replaces an old socket
+       * with a newer one on the same port, the old socket's close must not
+       * drop the new one (it stayed open but untracked, so discovery dialed
+       * again, the server replaced it, and the loop repeated).
        */
-      function removeConnection(port) {
-        activeConnections = activeConnections.filter(function(c) { return c.port !== port; });
+      function removeConnection(socket) {
+        activeConnections = activeConnections.filter(function(c) { return c.ws !== socket; });
         updateCompatState();
         // Re-pace the health discovery loop: dropping to zero connections
         // switches it to the fast (3s) cadence immediately.
@@ -1509,7 +1513,7 @@
         };
 
         activeWs.onclose = function(event) {
-          removeConnection(port);
+          removeConnection(activeWs);
           console.log('[MCP Bridge] WebSocket disconnected from port ' + port + ' (' + activeConnections.length + ' server(s) remaining)');
 
           // If replaced by same file reconnecting (e.g., plugin reloaded), stop
