@@ -53,19 +53,38 @@ const vars = await figma.variables.getLocalVariablesAsync();
 const collections = await figma.variables.getLocalVariableCollectionsAsync();
 const collName = {}; for (const c of collections) collName[c.id] = c.name;
 const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
-function findVar(ref) {
+// Library variables aren't local: resolve ids and keys the way figma_set_fills does.
+const deadline = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error("timed out")), ms); })]).finally(() => clearTimeout(t)); };
+async function label(v) {
+  if (!(v.variableCollectionId in collName)) {
+    const c = await figma.variables.getVariableCollectionByIdAsync(v.variableCollectionId).catch(() => null);
+    collName[v.variableCollectionId] = c ? c.name : "";
+  }
+  return (collName[v.variableCollectionId] ? collName[v.variableCollectionId] + "/" : "") + v.name;
+}
+async function findVar(ref) {
   const byId = vars.find(v => v.id === ref);
   if (byId) return { v: byId };
+  if (String(ref).startsWith("VariableID:")) {
+    const lib = await figma.variables.getVariableByIdAsync(ref).catch(() => null);
+    return lib ? { v: lib } : { error: "No variable with this id in this file or its enabled libraries." };
+  }
+  if (/^[0-9a-f]{40}$/i.test(String(ref))) {
+    let lib = null, why = "No variable with this key in a library enabled for this file.";
+    try { lib = await deadline(figma.variables.importVariableByKeyAsync(ref), 10000); }
+    catch (e) { if (String(e && e.message) === "timed out") why = "Figma didn't finish importing this variable within 10 s."; }
+    return lib ? { v: lib } : { error: why };
+  }
   let hits = vars.filter(v => v.name === ref || (collName[v.variableCollectionId] + "/" + v.name) === ref);
   if (hits.length === 0) hits = vars.filter(v => norm(v.name) === norm(ref));
   if (hits.length === 1) return { v: hits[0] };
-  if (hits.length > 1) return { error: "ambiguous", options: hits.slice(0, 5).map(v => collName[v.variableCollectionId] + "/" + v.name) };
+  if (hits.length > 1) return { error: "Several variables match — use the collection/name or id.", options: hits.slice(0, 5).map(v => collName[v.variableCollectionId] + "/" + v.name) };
   const words = String(ref).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const close = vars
     .map(v => ({ v, s: words.filter(w => v.name.toLowerCase().includes(w)).length }))
     .filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 5)
     .map(x => collName[x.v.variableCollectionId] + "/" + x.v.name);
-  return { error: "not-found", options: close };
+  return { error: "No local variable with this name. For a library variable pass its id or key (figma_get_library_variables lists them).", options: close };
 }
 const results = [];
 // A text style resets the font fields it defines, so apply it BEFORE any
@@ -95,8 +114,8 @@ for (const [field, ref] of Object.entries(FIELDS)) {
   const textField = node.type === "TEXT" && TEXT_FIELDS.includes(field);
   // TextNode exposes fontName, not fontFamily/fontStyle — range binding handles those.
   if (!textField && !(field in node)) { results.push({ field, ok: false, error: "This " + node.type + " has no " + field + "." }); continue; }
-  const f = findVar(ref);
-  if (!f.v) { results.push({ field, ok: false, token: ref, error: f.error === "ambiguous" ? "Several variables match — use the collection/name or id." : "No variable with this name exists.", options: f.options }); continue; }
+  const f = await findVar(ref);
+  if (!f.v) { results.push({ field, ok: false, token: ref, error: f.error, options: f.options }); continue; }
   const v = f.v;
   const isText = node.type === "TEXT";
   const wantsString = field === "fontFamily" || field === "fontStyle";
@@ -112,7 +131,7 @@ for (const [field, ref] of Object.entries(FIELDS)) {
     } else {
       node.setBoundVariable(field, v);
     }
-    results.push({ field, ok: true, token: collName[v.variableCollectionId] + "/" + v.name });
+    results.push({ field, ok: true, token: await label(v) });
   } catch (e) { results.push({ field, ok: false, token: v.name, error: String(e && e.message || e) }); }
 }
 const EFFECT_STYLE = ${JSON.stringify(args.effectStyle ?? null)};
@@ -131,7 +150,7 @@ export function registerTokenBindingTools(server: McpServer, getDesktopConnector
 		"figma_bind_tokens",
 		{
 			description:
-				"Bind a node's spacing, radius, size, stroke weight, opacity and typography to EXISTING variables, and apply a text or effect style, by name or id. Fields: padding, paddingX, paddingY, gap, cornerRadius (shorthands) or exact ones (paddingLeft, itemSpacing, topLeftRadius, width, minWidth, strokeWeight, opacity; on text fontSize, fontFamily, lineHeight, letterSpacing…). Colors go through figma_set_fills / figma_set_strokes. Never creates tokens: an unknown name fails with the closest real names — report the missing token instead of using a raw value. Local variables only (import library ones first).",
+				"Bind a node's spacing, radius, size, stroke weight, opacity and typography to EXISTING variables, and apply a text or effect style, by name or id. Fields: padding, paddingX, paddingY, gap, cornerRadius (shorthands) or exact ones (paddingLeft, itemSpacing, topLeftRadius, width, minWidth, strokeWeight, opacity; on text fontSize, fontFamily, lineHeight, letterSpacing…). Colors go through figma_set_fills / figma_set_strokes. Never creates tokens: an unknown name fails with the closest real names — report the missing token instead of using a raw value. Names match local variables; library variables bind by id or key.",
 			inputSchema: z.object({
 				nodeId: z.string().describe("Node to bind."),
 				bindings: z

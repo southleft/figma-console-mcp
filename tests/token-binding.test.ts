@@ -87,3 +87,60 @@ describe("figma_bind_tokens plugin script", () => {
 		expect(r.error).toBe('Node x" + 1 + " not found in this file.');
 	});
 });
+
+describe("figma_bind_tokens library variables (#219)", () => {
+	const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+	const libVar = { id: "VariableID:abc123/1:2", key: "a".repeat(40), name: "space/md", resolvedType: "FLOAT", variableCollectionId: "LIB" };
+	function mockFigma(calls: string[]) {
+		const frame: any = { id: "2:1", name: "Card", type: "FRAME", paddingLeft: 0, paddingRight: 0, setBoundVariable: (f: string, v: any) => calls.push(`bind:${f}=${v.id}`) };
+		return {
+			getNodeByIdAsync: async () => frame,
+			variables: {
+				getLocalVariablesAsync: async () => [],
+				getLocalVariableCollectionsAsync: async () => [],
+				getVariableByIdAsync: async (id: string) => (id === libVar.id ? libVar : null),
+				importVariableByKeyAsync: async (key: string) => { if (key === libVar.key) return libVar; throw new Error("not found"); },
+				getVariableCollectionByIdAsync: async (id: string) => (id === "LIB" ? { id, name: "Spacing" } : null),
+			},
+			getLocalTextStylesAsync: async () => [],
+			getLocalEffectStylesAsync: async () => [],
+		};
+	}
+	const run = (fields: Record<string, string>, calls: string[]) =>
+		new AsyncFunction("figma", buildCode({ nodeId: "2:1", fields }))(mockFigma(calls));
+
+	it("binds an imported library variable by id, labelled with its collection", async () => {
+		const calls: string[] = [];
+		const r = await run({ paddingLeft: libVar.id }, calls);
+		expect(r.results).toEqual([{ field: "paddingLeft", ok: true, token: "Spacing/space/md" }]);
+		expect(calls).toEqual([`bind:paddingLeft=${libVar.id}`]);
+	});
+	it("imports and binds a library variable by key", async () => {
+		const calls: string[] = [];
+		const r = await run({ paddingRight: libVar.key }, calls);
+		expect(r.results[0]).toMatchObject({ ok: true, token: "Spacing/space/md" });
+	});
+	it("says which lookup failed instead of a name error for an id or key", async () => {
+		const r = await run({ paddingLeft: "VariableID:nope/9:9", paddingRight: "b".repeat(40) }, []);
+		expect(r.results.map((x: any) => x.error)).toEqual([
+			"No variable with this id in this file or its enabled libraries.",
+			"No variable with this key in a library enabled for this file.",
+		]);
+	});
+	it("says when a key import times out rather than calling the key unknown", async () => {
+		jest.useFakeTimers();
+		try {
+			const figma: any = mockFigma([]);
+			figma.variables.importVariableByKeyAsync = () => new Promise(() => {});
+			const pending = new AsyncFunction("figma", buildCode({ nodeId: "2:1", fields: { paddingLeft: "c".repeat(40) } }))(figma);
+			await jest.advanceTimersByTimeAsync(10_000);
+			expect((await pending).results[0].error).toBe("Figma didn't finish importing this variable within 10 s.");
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+	it("points name lookups that miss at the id/key route", async () => {
+		const r = await run({ paddingLeft: "Spacing/space/md" }, []);
+		expect(r.results[0].error).toMatch(/pass its id or key/);
+	});
+});
